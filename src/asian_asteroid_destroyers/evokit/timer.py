@@ -1,17 +1,17 @@
 import time
 
 
-class TrainingTimer:
+class Timer:
     __slots__: tuple[str, ...] = ("_start_time",)
     _start_time: float | None
 
     def __init__(self) -> None:
         self._start_time = None
 
-    def start_timer(self) -> None:
+    def start(self) -> None:
         self._start_time = time.perf_counter()
 
-    def stop_timer(self) -> float:
+    def stop(self) -> float:
         if self._start_time is None:
             raise ValueError("timer has not been started")
 
