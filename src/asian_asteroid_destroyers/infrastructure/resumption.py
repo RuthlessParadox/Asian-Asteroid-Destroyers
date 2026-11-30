@@ -10,6 +10,7 @@ import polars as pl
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
+    TimeSaver,
     TrainingResult,
 )
 
@@ -42,7 +43,6 @@ class ResumptionWorkspace(NamedTuple):
     last_generation: int
     saved_state: TrainingResult
     rng: np.random.Generator
-    time_saver: TimeSaver
     master_seed: int
 
 
@@ -102,19 +102,7 @@ def load_resumption_workspace(
             last_generation,
         )
         times_path = experiment_directory / get_periodic_times_filename(
-            last_generation
-        )
-
-    time_saver = TimeSaver()
-    workspace = load_resumption_workspace(experiment_directory)
-
-    if times_path.exists():
-        time_saver.hydrate(
-            pl.read_parquet(
-                times_path,
-                memory_map=True,
-                low_memory=True,
-            )
+            last_generation,
         )
 
     rebuilt_logbook = None
@@ -139,6 +127,17 @@ def load_resumption_workspace(
             )
         )
 
+    rebuilt_times = None
+    if times_path.exists():
+        rebuilt_times = TimeSaver()
+        rebuilt_times.hydrate(
+            pl.read_parquet(
+                times_path,  # type: ignore[arg-type]
+                memory_map=True,  # type: ignore[arg-type]
+                low_memory=True,  # type: ignore[arg-type]
+            )
+        )
+
     hydrated_state = TrainingResult(
         final_population=payload["final_population"],
         logbook=rebuilt_logbook,
@@ -149,14 +148,11 @@ def load_resumption_workspace(
     bit_generator = np.random.PCG64()
     setattr(bit_generator, "state", payload["rng_state"])
     rng = np.random.Generator(bit_generator)
-    time_saver = workspace.time_saver
-    training_timer = TrainingTimer()
-    start_generation = workspace.last_generation + 1
+
     return ResumptionWorkspace(
         algorithm=algorithm,
         last_generation=last_generation,
         saved_state=hydrated_state,
         rng=rng,
         master_seed=payload["master_seed"],
-        time_saver=time_saver,
     )
