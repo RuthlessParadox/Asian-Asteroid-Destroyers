@@ -7,8 +7,6 @@ import numpy as np
 from pathos.multiprocessing import ProcessPool
 
 from .seeding import derive_generation_seed
-from .time_saver import TimeSaver
-from .timer import Timer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, MutableSequence
@@ -18,6 +16,8 @@ if TYPE_CHECKING:
     from .individual import Individual
     from .logbook import Logbook
     from .statistics import Statistics
+    from .time_saver import TimeSaver
+    from .timer import Timer
     from .toolbox import Toolbox
     from .types import Population
 
