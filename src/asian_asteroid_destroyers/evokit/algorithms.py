@@ -223,23 +223,6 @@ def _validate_parameters(
         )
 
 
-def _evaluate_invalid_fitness(
-    toolbox: Toolbox, population: Population, generation_seed: int
-) -> None:
-    invalid_individuals = [
-        individual for individual in population if not individual.fitness.valid
-    ]
-    if not invalid_individuals:
-        return
-
-    fitness = toolbox.map(
-        lambda individual: toolbox.evaluate(individual, generation_seed),
-        invalid_individuals,
-    )
-    for individual, fitness in zip(invalid_individuals, fitness):
-        individual.fitness.values = fitness
-
-
 def _create_process_pool(workers: int | None) -> ProcessPool:
     if workers is not None:
         if workers <= 0:
