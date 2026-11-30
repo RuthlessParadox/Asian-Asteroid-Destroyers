@@ -59,7 +59,7 @@ class KesslerGameSettings:
             )
         if self.mine_fuse_time < 0.0:
             raise ValueError(
-                f"mine_arm_time must be >= 0.0, got {self.mine_fuse_time}."
+                f"mine_fuse_time must be >= 0.0, got {self.mine_fuse_time}."
             )
         if self.max_asteroid_speed <= 0.0:
             raise ValueError(
