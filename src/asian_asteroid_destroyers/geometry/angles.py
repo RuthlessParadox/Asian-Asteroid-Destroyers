@@ -18,5 +18,6 @@ def trim_angle_array(
     angles: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]:
     """Vectorized angle normalization mapping angles in degrees into `(-180.0, 180.0]`."""
-    wrapped = ((angles + 180.0) % 360.0) - 180.0
-    return np.where(wrapped <= -180.0, wrapped + 360.0, wrapped)
+    with np.errstate(invalid="ignore"):
+        wrapped = ((angles + 180.0) % 360.0) - 180.0
+        return np.where(wrapped <= -180.0, wrapped + 360.0, wrapped)
