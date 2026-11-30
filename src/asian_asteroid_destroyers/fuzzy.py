@@ -120,10 +120,10 @@ class TrapezoidalMF:
         return self._right_base
 
     def evaluate(self, crisp_value: float) -> float:
-        if crisp_value <= self._left_base or crisp_value >= self._right_base:
-            return 0.0
         if self._left_peak <= crisp_value <= self._right_peak:
             return 1.0
+        if crisp_value < self._left_base or crisp_value > self._right_base:
+            return 0.0
         if crisp_value < self._left_peak:
             return (crisp_value - self._left_base) / (
                 self._left_peak - self._left_base
