@@ -120,8 +120,10 @@ def run_nsga_evolution(
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=None,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=None,
                 checkpoint_callback=checkpoint_callback,
             )
 
@@ -149,16 +151,15 @@ def run_nsga_evolution(
                 population_size,
             )
 
-            if training_timer is not None and time_saver is not None:
-                time_saver.record(generation, training_timer.stop())
-
             _record_generation_metrics(
                 generation=generation,
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=training_timer,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=time_saver,
                 checkpoint_callback=checkpoint_callback,
             )
 
@@ -298,10 +299,15 @@ def _record_generation_metrics(
     population: Population,
     hall_of_fame: HallOfFame | None,
     statistics: Statistics | None,
+    training_timer: Timer | None,
     logbook: Logbook | None,
     history_logger: HistoryLogger | None,
+    time_saver: TimeSaver | None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None,
 ) -> None:
+    if training_timer is not None and time_saver is not None:
+        time_saver.record(generation, training_timer.stop())
+
     if hall_of_fame is not None:
         hall_of_fame.update(population)
 
