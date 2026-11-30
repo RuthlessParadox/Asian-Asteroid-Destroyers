@@ -15,6 +15,7 @@ from asian_asteroid_destroyers.geometry import (
     norm_turn_rate_ship,
     norm_wrapped_distance,
     trim_angle,
+    trim_angle_array,
 )
 
 if TYPE_CHECKING:
@@ -199,8 +200,6 @@ def compute_asteroid_kinematics(
     )
 
     # 4. Path alignment danger score in [0, 1]
-    # Combines how directly the asteroid's velocity points toward the ship
-    # and how aligned the asteroid is with the ship's current nose heading.
     asteroid_speeds = np.linalg.norm(asteroid_velocities, axis=1)
     to_ship_vectors = -relative_positions
     to_ship_unit_vectors = to_ship_vectors / safe_distances[:, np.newaxis]
@@ -260,7 +259,6 @@ def compute_asteroid_kinematics(
 
     hit_t = fallback_hit_t.copy()
 
-    # Case A: |quadratic_formula_a| > 1e-9 and discriminant >= 0
     non_linear_mask = (np.abs(quadratic_formula_a) > 1e-9) & (
         discriminant >= 0.0
     )
@@ -285,7 +283,6 @@ def compute_asteroid_kinematics(
         valid_root = np.isfinite(best_position_t)
         hit_t = np.where(non_linear_mask & valid_root, best_position_t, hit_t)
 
-    # Case B: |quadratic_formula_a| <= 1e-9 (asteroid speed ≈ bullet speed), linear root -c / b
     near_linear_mask = (np.abs(quadratic_formula_a) <= 1e-9) & (
         np.abs(quadratic_formula_b) > 1e-9
     )
@@ -304,12 +301,8 @@ def compute_asteroid_kinematics(
         np.arctan2(aim_delta[:, 1], aim_delta[:, 0])
     )
 
-    signed_lead_errors_degrees = np.array(
-        [
-            trim_angle(float(angle - ship_heading))
-            for angle in lead_bearings_degrees
-        ],
-        dtype=np.float64,
+    signed_lead_errors_degrees = trim_angle_array(
+        lead_bearings_degrees - ship_heading
     )
     aim_error_norm = np.clip(
         np.abs(signed_lead_errors_degrees) / 180.0,
