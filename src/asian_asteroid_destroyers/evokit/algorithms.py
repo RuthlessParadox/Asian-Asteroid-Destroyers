@@ -87,10 +87,6 @@ def run_nsga_evolution(
         initial_population,
         start_generation,
     )
-    if training_timer is None:
-        training_timer = TrainingTimer()
-    if time_saver is None:
-        time_saver = TimeSaver()
 
     resolved_master_seed = (
         master_seed
