@@ -11,15 +11,12 @@ from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
     TrainingResult,
-    time_saver,
-    training_timer,
 )
 
 from .checkpointing import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
     EMERGENCY_TIMES_FILENAME,
-    CheckpointPayload,
     get_periodic_history_filename,
     get_periodic_logbook_filename,
     get_periodic_times_filename,
@@ -38,8 +35,6 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import EvolutionAlgorithm
 
     from .checkpointing import CheckpointPayload
-
-    from asian_asteroid_destroyers.evokit import TimeSaver, TrainingTimer
 
 
 class ResumptionWorkspace(NamedTuple):
@@ -107,7 +102,8 @@ def load_resumption_workspace(
             last_generation,
         )
         times_path = experiment_directory / get_periodic_times_filename(
-            last_generation)
+            last_generation
+        )
 
     time_saver = TimeSaver()
     workspace = load_resumption_workspace(experiment_directory)
