@@ -208,7 +208,7 @@ def _safely_delete_generation_files(directory: Path, generation: int) -> None:
         directory / get_periodic_runtime_filename(generation),
         directory / get_periodic_logbook_filename(generation),
         directory / get_periodic_history_filename(generation),
-        directory / get_periodic_history_filename(generation),
+        directory / get_periodic_times_filename(generation),
     ]
     for target in targets:
         try:
