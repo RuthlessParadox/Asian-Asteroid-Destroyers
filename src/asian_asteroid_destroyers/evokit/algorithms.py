@@ -126,8 +126,9 @@ def run_nsga_evolution(
             )
 
         for generation in range(start_generation, generations + 1):
-            if training_timer is not None:
+            if training_timer is not None and time_saver is not None:
                 training_timer.start()
+
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
