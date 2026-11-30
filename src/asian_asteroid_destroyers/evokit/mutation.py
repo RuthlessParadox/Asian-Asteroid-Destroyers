@@ -10,16 +10,14 @@ from asian_asteroid_destroyers.chromosomes import (
     clamp_gate_array_in_place,
     create_gate_indices,
     create_geometry_repair_maps,
+    flatten_chromosome,
     repair_geometry_array_in_place,
 )
 
 from .individual import Individual
 
 if TYPE_CHECKING:
-    from asian_asteroid_destroyers.chromosomes import (
-        ControllerChromosome,
-        FlatGenome,
-    )
+    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
     from .types import MutationOperator
 
@@ -34,18 +32,22 @@ def mut_fuzzy_gaussian(
 ) -> MutationOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
+    genome_length = len(flatten_chromosome(template))
+
+    non_gate_mask = np.ones(genome_length, dtype=bool)
+    if gate_indices.size > 0:
+        non_gate_mask[gate_indices] = False
 
     def mut_fuzzy_gaussian_wrapper(
         individual: Individual,
     ) -> tuple[Individual]:
         genes = np.array(individual, dtype=np.float64)
-        param_mask = rng.random(size=genes.size) < independent_probability
-        if gate_indices.size > 0:
-            param_mask[gate_indices] = False
+        mutation_draws = rng.random(size=genes.size) < independent_probability
+        param_mask = mutation_draws & non_gate_mask
 
-        if np.any(param_mask):
-            noise = rng.normal(mu, sigma, size=genes.size)
-            genes[param_mask] += noise[param_mask]
+        active_count = np.count_nonzero(param_mask)
+        if active_count > 0:
+            genes[param_mask] += rng.normal(mu, sigma, size=active_count)
 
         if gate_indices.size > 0:
             flip_mask = (
@@ -62,8 +64,7 @@ def mut_fuzzy_gaussian(
             trapezoidal_array,
         )
 
-        genes_flat: FlatGenome = genes.tolist()
-        individual[:] = genes_flat
+        individual[:] = genes.tolist()
 
         return (individual,)
 
