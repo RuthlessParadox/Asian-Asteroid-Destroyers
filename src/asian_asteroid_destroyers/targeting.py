@@ -505,6 +505,7 @@ def summarize_threat_and_target(
             "threat_danger_time_norm": 0.0,
             "best_target_score": 0.0,
             "target_aim_error_norm": 1.0,
+            "target_aim_error_signed": 0.0,
             "target_aim_align_unit": 0.0,
             "target_lead_error_signed": 0.0,
             "target_range_norm": 1.0,
@@ -560,6 +561,13 @@ def summarize_threat_and_target(
     target_aim_error_norm = float(
         max(0.0, min(1.0, kinematics.aim_error_norm[target_index]))
     )
+    target_bearing_error_degrees = trim_angle(
+        kinematics.wrapped_bearings_degrees[target_index] - ship_heading
+    )
+    target_aim_error_signed = max(
+        -1.0,
+        min(1.0, target_bearing_error_degrees / settings.max_turn_rate),
+    )
     target_aim_align_unit = max(0.0, min(1.0, 1.0 - target_aim_error_norm))
     target_lead_error_signed = float(
         max(
@@ -604,6 +612,7 @@ def summarize_threat_and_target(
         "threat_danger_time_norm": threat_danger_time_norm,
         "best_target_score": best_target_score,
         "target_aim_error_norm": target_aim_error_norm,
+        "target_aim_error_signed": target_aim_error_signed,
         "target_aim_align_unit": target_aim_align_unit,
         "target_lead_error_signed": target_lead_error_signed,
         "target_range_norm": target_range_norm,
