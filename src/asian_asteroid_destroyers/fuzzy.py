@@ -59,10 +59,10 @@ class TriangularMF:
         return self._right
 
     def evaluate(self, crisp_value: float) -> float:
-        if crisp_value <= self._left or crisp_value >= self._right:
-            return 0.0
         if crisp_value == self._center:
             return 1.0
+        if crisp_value < self._left or crisp_value > self._right:
+            return 0.0
         if crisp_value < self._center:
             return (crisp_value - self._left) / (self._center - self._left)
         return (self._right - crisp_value) / (self._right - self._center)
