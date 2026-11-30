@@ -33,8 +33,10 @@ EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
 EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
 EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
 
+
 def get_periodic_times_filename(generation: int) -> str:
-    return f"logbook_{generation}_times.parquet"
+    return f"times_gen_{generation}.parquet"
+
 
 def get_periodic_logbook_filename(generation: int) -> str:
     return f"logbook_gen_{generation}.parquet"
@@ -53,6 +55,7 @@ class CheckpointPayload(TypedDict):
     master_seed: int
 
     _time_saver: TimeSaver
+
 
 class EmergencySaver:
     __slots__: tuple[str, ...] = (
@@ -79,8 +82,7 @@ class EmergencySaver:
         rng: np.random.Generator,
         algorithm: EvolutionAlgorithm[TrainingResult],
         master_seed: int,
-        time_saver: TimeSaver
-
+        time_saver: TimeSaver,
     ) -> None:
         self.output_directory = Path(output_directory)
         self._last_known_state = None
@@ -166,7 +168,9 @@ def make_checkpoint_saver(
         if generation % save_interval == 0:
             print(f"Saving periodic checkpoint for generation {generation}...")
 
-            current_times_path = path / get_periodic_history_filename(generation)
+            current_times_path = path / get_periodic_history_filename(
+                generation
+            )
             time_saver.save_parquet(current_times_path)
 
             current_logbook = current_state.logbook
