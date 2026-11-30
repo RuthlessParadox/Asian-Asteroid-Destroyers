@@ -31,9 +31,6 @@ class HistoryLogger:
     _flush_interval: int
 
     def __init__(self, flush_interval: int = 100) -> None:
-        if flush_interval <= 0:
-            raise ValueError("flush_interval must be positive")
-        self._flush_interval = flush_interval
         self._buffer = []
         self._dataframes = []
         self._flush_interval = flush_interval
