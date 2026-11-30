@@ -8,7 +8,7 @@ from pathos.multiprocessing import ProcessPool
 
 from .seeding import derive_generation_seed
 from .time_saver import TimeSaver
-from .training_timer import TrainingTimer
+from .timer import Timer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, MutableSequence
@@ -18,11 +18,7 @@ if TYPE_CHECKING:
     from .individual import Individual
     from .logbook import Logbook
     from .statistics import Statistics
-
-    # from .time_saver import TimeSaver
     from .toolbox import Toolbox
-
-    # from .training_timer import TrainingTimer
     from .types import Population
 
 
@@ -75,13 +71,13 @@ def run_nsga_evolution(
     workers: int | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
+    training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
-    training_timer: TrainingTimer | None = None,
-    time_saver: TimeSaver | None = None,
 ) -> TrainingResult:
     _validate_parameters(
         cx_pb,
