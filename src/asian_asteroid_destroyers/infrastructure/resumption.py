@@ -12,14 +12,18 @@ from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
     TrainingResult,
+    time_saver,
+    training_timer,
 )
 
 from .checkpointing import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
+    EMERGENCY_TIMES_FILENAME,
     CheckpointPayload,
     get_periodic_history_filename,
     get_periodic_logbook_filename,
+    get_periodic_times_filename,
 )
 from .parsing import extract_generation_number
 from .unpickling import MainHydratingUnpickler
@@ -32,13 +36,15 @@ from .workspace import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from asian_asteroid_destroyers.evokit import TimeSaver, TrainingTimer
+
 
 class ResumptionWorkspace(NamedTuple):
     algorithm: EvolutionAlgorithm[TrainingResult]
     last_generation: int
     saved_state: TrainingResult
     rng: np.random.Generator
-
+    time_saver: TimeSaver
 
 def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
     try:
@@ -91,12 +97,27 @@ def load_resumption_workspace(
     if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME:
         logbook_path = experiment_directory / EMERGENCY_LOGBOOK_FILENAME
         history_path = experiment_directory / EMERGENCY_HISTORY_FILENAME
+        times_path = experiment_directory / EMERGENCY_TIMES_FILENAME
     else:
         logbook_path = experiment_directory / get_periodic_logbook_filename(
             last_generation,
         )
         history_path = experiment_directory / get_periodic_history_filename(
             last_generation,
+        )
+        times_path = experiment_directory / get_periodic_times_filename(
+            last_generation)
+
+    time_saver = TimeSaver()
+    workspace = load_resumption_workspace(experiment_directory)
+
+    if times_path.exists():
+        time_saver.hydrate(
+            pl.read_parquet(
+                times_path,
+                memory_map=True,
+                low_memory=True,
+            )
         )
 
     rebuilt_logbook = None
@@ -131,10 +152,13 @@ def load_resumption_workspace(
     bit_generator = np.random.PCG64()
     setattr(bit_generator, "state", payload["rng_state"])
     rng = np.random.Generator(bit_generator)
-
+    time_saver = workspace.time_saver
+    training_timer = TrainingTimer()
+    start_generation = workspace.last_generation + 1
     return ResumptionWorkspace(
         algorithm=algorithm,
         last_generation=last_generation,
         saved_state=hydrated_state,
         rng=rng,
+        time_saver=time_saver,
     )

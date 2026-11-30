@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import signal
 import sys
+from threading import Timer
 from typing import TYPE_CHECKING, NamedTuple, Protocol, TypeVar
 
 import numpy as np
 from pathos.multiprocessing import ProcessPool
+
+from asian_asteroid_destroyers.evokit import time_saver, training_timer
+
+from .time_saver import TimeSaver
+from .training_timer import TrainingTimer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, MutableSequence
@@ -15,8 +21,35 @@ if TYPE_CHECKING:
     from .individual import Individual
     from .logbook import Logbook
     from .statistics import Statistics
+
+    # from .time_saver import TimeSaver
     from .toolbox import Toolbox
+
+    # from .training_timer import TrainingTimer
     from .types import Population
+
+
+class TimedEvolutionAlgorithm(Protocol):
+    def __call__(
+        self,
+        toolbox: Toolbox,
+        cx_pb: float,
+        mut_pb: float,
+        generations: int,
+        population_size: int,
+        *,
+        seed: int | np.random.Generator | None = None,
+        hall_of_fame: HallOfFame | None = None,
+        statistics: Statistics | None = None,
+        logbook: Logbook | None = None,
+        history_logger: HistoryLogger | None = None,
+        checkpoint_callback: Callable[[int, TrainingResult], None]
+        | None = None,
+        initial_population: Population | None = None,
+        start_generation: int = 1,
+        training_timer: TrainingTimer | None = None,
+        time_saver: TimeSaver | None = None,
+    ) -> TrainingResult: ...
 
 
 class TrainingResult(NamedTuple):
@@ -67,6 +100,8 @@ def run_simple_evolution(
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
+    time_saver: TimeSaver | None = None,
+    training_timer: TrainingTimer | None = None,
 ) -> TrainingResult:
     _validate_parameters(
         cx_pb,
@@ -76,7 +111,10 @@ def run_simple_evolution(
         initial_population,
         start_generation,
     )
-
+    if training_timer is None:
+        training_timer = TrainingTimer()
+    if time_saver is None:
+        time_saver = TimeSaver()
     rng = (
         seed
         if isinstance(seed, np.random.Generator)
@@ -141,6 +179,8 @@ def run_nsga_evolution(
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
+    training_timer: TrainingTimer | None = None,
+    time_saver: TimeSaver | None = None,
 ) -> TrainingResult:
     _validate_parameters(
         cx_pb,
@@ -150,7 +190,10 @@ def run_nsga_evolution(
         initial_population,
         start_generation,
     )
-
+    if training_timer is None:
+        training_timer = TrainingTimer()
+    if time_saver is None:
+        time_saver = TimeSaver()
     rng = (
         seed
         if isinstance(seed, np.random.Generator)
@@ -196,6 +239,7 @@ def run_nsga_evolution(
             )
 
         for generation in range(start_generation, generations + 1):
+            training_timer.start_timer()
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
@@ -223,7 +267,8 @@ def run_nsga_evolution(
                 [*population, *offspring],
                 population_size,
             )
-
+            elapsed_time = training_timer.stop_timer()
+            time_saver.record(generation, elapsed_time)
             _record_generation_metrics(
                 generation=generation,
                 population=population,
