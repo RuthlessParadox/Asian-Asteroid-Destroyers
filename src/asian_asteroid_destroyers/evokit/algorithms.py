@@ -26,29 +26,6 @@ if TYPE_CHECKING:
     from .types import Population
 
 
-class TimedEvolutionAlgorithm(Protocol):
-    def __call__(
-        self,
-        toolbox: Toolbox,
-        cx_pb: float,
-        mut_pb: float,
-        generations: int,
-        population_size: int,
-        *,
-        seed: int | np.random.Generator | None = None,
-        hall_of_fame: HallOfFame | None = None,
-        statistics: Statistics | None = None,
-        logbook: Logbook | None = None,
-        history_logger: HistoryLogger | None = None,
-        checkpoint_callback: Callable[[int, TrainingResult], None]
-        | None = None,
-        initial_population: Population | None = None,
-        start_generation: int = 1,
-        training_timer: TrainingTimer | None = None,
-        time_saver: TimeSaver | None = None,
-    ) -> TrainingResult: ...
-
-
 class TrainingResult(NamedTuple):
     final_population: Population
     logbook: Logbook | None
@@ -76,8 +53,10 @@ class EvolutionAlgorithm(Protocol[R_co]):
         workers: int | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
+        training_timer: Timer | None = None,
         logbook: Logbook | None = None,
         history_logger: HistoryLogger | None = None,
+        time_saver: TimeSaver | None = None,
         checkpoint_callback: Callable[[int, R_co], None] | None = None,
         initial_population: Population | None = None,
         start_generation: int = 1,
