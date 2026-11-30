@@ -148,8 +148,10 @@ def run_nsga_evolution(
                 [*population, *offspring],
                 population_size,
             )
-            elapsed_time = training_timer.stop_timer()
-            time_saver.record(generation, elapsed_time)
+
+            if training_timer is not None and time_saver is not None:
+                time_saver.record(generation, training_timer.stop())
+
             _record_generation_metrics(
                 generation=generation,
                 population=population,
