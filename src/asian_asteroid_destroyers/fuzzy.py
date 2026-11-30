@@ -383,7 +383,7 @@ class TSKInferenceEngine:
         )
         consequents = np.where(
             np.isnan(consequents) | np.isinf(consequents),
-            0.0,
+            np.nan,
             consequents,
         )
 
