@@ -7,6 +7,7 @@ from kesslergame import TrainerEnvironment
 
 from asian_asteroid_destroyers.chromosomes import hydrate_chromosome_blueprint
 from asian_asteroid_destroyers.controllers import FuzzyController
+from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
 from asian_asteroid_destroyers.scenarios import load_scenario_suite
 
 if TYPE_CHECKING:
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.evokit import Individual
+    from asian_asteroid_destroyers.game_settings import KesslerGameSettings
     from asian_asteroid_destroyers.scenarios import RootJsonSchema
 
 __all__ = ["FuzzyFitnessEvaluator"]
@@ -24,18 +26,22 @@ class FuzzyFitnessEvaluator:
         "_template",
         "_cached_json_data",
         "_environment",
+        "_settings",
     )
     _template: Final[ControllerChromosome]
     _cached_json_data: Final[RootJsonSchema]
     _environment: Final[TrainerEnvironment]
+    _settings: Final[KesslerGameSettings]
 
     def __init__(
         self,
         template: ControllerChromosome,
         profile_path: Path,
+        settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._template = template
         self._environment = TrainerEnvironment()
+        self._settings = settings
 
         if not profile_path.is_file():
             raise FileNotFoundError(
@@ -75,7 +81,7 @@ class FuzzyFitnessEvaluator:
         run_simulation = self._environment.run
 
         for scenario in scenarios_pool:
-            controller = FuzzyController(chromosome)
+            controller = FuzzyController(chromosome, settings=self._settings)
 
             try:
                 score_object, _ = run_simulation(

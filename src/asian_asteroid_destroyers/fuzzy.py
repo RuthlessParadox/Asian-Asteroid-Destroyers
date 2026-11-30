@@ -7,6 +7,8 @@ import numpy as np
 from typing_extensions import override
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import numpy.typing as npt
 
 __all__ = [
@@ -43,6 +45,18 @@ class TriangularMF:
         self._left = left
         self._center = center
         self._right = right
+
+    @property
+    def left(self) -> float:
+        return self._left
+
+    @property
+    def center(self) -> float:
+        return self._center
+
+    @property
+    def right(self) -> float:
+        return self._right
 
     def evaluate(self, crisp_value: float) -> float:
         if crisp_value <= self._left or crisp_value >= self._right:
@@ -88,6 +102,22 @@ class TrapezoidalMF:
         self._left_peak = left_peak
         self._right_peak = right_peak
         self._right_base = right_base
+
+    @property
+    def left_base(self) -> float:
+        return self._left_base
+
+    @property
+    def left_peak(self) -> float:
+        return self._left_peak
+
+    @property
+    def right_peak(self) -> float:
+        return self._right_peak
+
+    @property
+    def right_base(self) -> float:
+        return self._right_base
 
     def evaluate(self, crisp_value: float) -> float:
         if crisp_value <= self._left_base or crisp_value >= self._right_base:
@@ -153,7 +183,7 @@ class TSKRule:
         self._consequent_coefficients = consequent_coefficients
         self._consequent_offset = consequent_offset
 
-    def evaluate(self, inputs: list[float]) -> RuleEvaluationResult:
+    def evaluate(self, inputs: Sequence[float]) -> RuleEvaluationResult:
         firing_strength = 1.0
         for clause in self._antecedents:
             firing_strength *= clause.membership_function.evaluate(
@@ -189,17 +219,16 @@ class TSKInferenceEngine:
         "_activation_masks",
     )
 
-    _rules_count: int
-    _inputs_count: int
+    _rules_count: Final[int]
+    _inputs_count: Final[int]
 
-    _antecedent_map: npt.NDArray[np.intp]
+    _antecedent_map: Final[npt.NDArray[np.intp]]
+    _membership_function_types: Final[npt.NDArray[np.int8]]
+    _membership_function_params: Final[npt.NDArray[np.float64]]
 
-    _membership_function_types: npt.NDArray[np.int8]
-    _membership_function_params: npt.NDArray[np.float64]
-
-    _coefficients: npt.NDArray[np.float64]
-    _offsets: npt.NDArray[np.float64]
-    _activation_masks: npt.NDArray[np.float64]
+    _coefficients: Final[npt.NDArray[np.float64]]
+    _offsets: Final[npt.NDArray[np.float64]]
+    _activation_masks: Final[npt.NDArray[np.float64]]
 
     def __init__(
         self,
@@ -215,106 +244,176 @@ class TSKInferenceEngine:
         self._rules_count = rules_count
         self._inputs_count = inputs_count
 
-        # Maps shape: (rules_count, inputs_count) -> stores MF pool index
+        # Shape: (rules_count, inputs_count) -> MF pool index
         self._antecedent_map = antecedent_map
 
-        # Parallel arrays for MF pool lookups
-        self._membership_function_types = (
-            mf_types  # 0 = Triangular, 1 = Trapezoidal
-        )
-        self._membership_function_params = mf_params  # Shape: (pool_size, 4)
+        # Shape: (pool_size,) where 0 = Triangular, 1 = Trapezoidal
+        self._membership_function_types = mf_types
+        # Shape: (pool_size, 4)
+        self._membership_function_params = mf_params
 
-        # Consequent parameters
-        self._coefficients = coefficients  # Shape: (rules_count, inputs_count)
-        self._offsets = offsets  # Shape: (rules_count,)
+        # Shape: (rules_count, inputs_count)
+        self._coefficients = coefficients
+        # Shape: (rules_count,)
+        self._offsets = offsets
+        # Shape: (rules_count,)
         self._activation_masks = activation_masks
+
+    @property
+    def rules_count(self) -> int:
+        return self._rules_count
+
+    @property
+    def inputs_count(self) -> int:
+        return self._inputs_count
 
     def infer(
         self,
-        inputs: list[float],
+        inputs: Sequence[float],
         fallback_default: float = 0.0,
     ) -> float:
-        input_array = np.array(inputs, dtype=np.float64)
+        """Evaluates a single input vector of length `inputs_count`."""
+        input_1d = np.asarray(inputs, dtype=np.float64)
+        if input_1d.ndim != 1 or input_1d.shape[0] != self._inputs_count:
+            raise ValueError(
+                f"Expected 1D input of length {self._inputs_count}, "
+                + f"got shape {input_1d.shape}."
+            )
+        batch_result = self.infer_batch(
+            input_1d.reshape(1, self._inputs_count),
+            fallback_default=fallback_default,
+        )
+        value = float(batch_result.item(0))
+        if math.isnan(value) or math.isinf(value):
+            return fallback_default
+        return value
 
-        mapped_membership_function_indices = self._antecedent_map
-        params = self._membership_function_params[
-            mapped_membership_function_indices
-        ]
-        types = self._membership_function_types[
-            mapped_membership_function_indices
-        ]
+    def infer_batch(
+        self,
+        inputs_batch: npt.NDArray[np.float64],
+        fallback_default: float = 0.0,
+    ) -> npt.NDArray[np.float64]:
+        """Evaluates a 2D batch of inputs with shape `(batch_size, inputs_count)`.
 
-        input_array_broadcasting = input_array[np.newaxis, :]
+        Returns a 1D array of shape `(batch_size,)`.
+        """
+        batch_array = np.asarray(inputs_batch, dtype=np.float64)
+        if batch_array.ndim != 2 or batch_array.shape[1] != self._inputs_count:
+            raise ValueError(
+                f"Expected 2D input batch with shape (N, {self._inputs_count}), "
+                + f"got shape {batch_array.shape}."
+            )
 
-        t_left = params[:, :, 0]
-        t_center = params[:, :, 1]
-        t_right = params[:, :, 2]
+        batch_size = batch_array.shape[0]
+        if batch_size == 0 or self._rules_count == 0:
+            return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        tri_mu = np.where(
-            (input_array_broadcasting <= t_left)
-            | (input_array_broadcasting >= t_right),
+        # params: (R, I, 4), types: (R, I)
+        params = self._membership_function_params[self._antecedent_map]
+        types = self._membership_function_types[self._antecedent_map]
+
+        # x: (B, 1, I) broadcasts against (1, R, I)
+        x = batch_array[:, np.newaxis, :]
+
+        t_left = params[np.newaxis, :, :, 0]
+        t_center = params[np.newaxis, :, :, 1]
+        t_right = params[np.newaxis, :, :, 2]
+
+        triangular_denominator_left = np.maximum(t_center - t_left, 1e-10)
+        triangular_denominator_right = np.maximum(t_right - t_center, 1e-10)
+
+        triangular_mu = np.where(
+            (x <= t_left) | (x >= t_right),
             0.0,
             np.where(
-                input_array_broadcasting < t_center,
-                (input_array_broadcasting - t_left)
-                / np.maximum(t_center - t_left, 1e-10),
-                (t_right - input_array_broadcasting)
-                / np.maximum(t_right - t_center, 1e-10),
+                x < t_center,
+                (x - t_left) / triangular_denominator_left,
+                (t_right - x) / triangular_denominator_right,
             ),
         )
 
-        z_left_b = params[:, :, 0]
-        z_left_p = params[:, :, 1]
-        z_right_p = params[:, :, 2]
-        z_right_b = params[:, :, 3]
+        z_left_b = params[np.newaxis, :, :, 0]
+        z_left_p = params[np.newaxis, :, :, 1]
+        z_right_p = params[np.newaxis, :, :, 2]
+        z_right_b = params[np.newaxis, :, :, 3]
 
-        trap_mu = np.where(
-            (input_array_broadcasting <= z_left_b)
-            | (input_array_broadcasting >= z_right_b),
+        trapezoidal_denominator_left = np.maximum(z_left_p - z_left_b, 1e-10)
+        trapezoidal_denominator_right = np.maximum(
+            z_right_b - z_right_p,
+            1e-10,
+        )
+
+        trapezoidal_mu = np.where(
+            (x <= z_left_b) | (x >= z_right_b),
             0.0,
             np.where(
-                (input_array_broadcasting >= z_left_p)
-                & (input_array_broadcasting <= z_right_p),
+                (x >= z_left_p) & (x <= z_right_p),
                 1.0,
                 np.where(
-                    input_array_broadcasting < z_left_p,
-                    (input_array_broadcasting - z_left_b)
-                    / np.maximum(z_left_p - z_left_b, 1e-10),
-                    (z_right_b - input_array_broadcasting)
-                    / np.maximum(z_right_b - z_right_p, 1e-10),
+                    x < z_left_p,
+                    (x - z_left_b) / trapezoidal_denominator_left,
+                    (z_right_b - x) / trapezoidal_denominator_right,
                 ),
             ),
         )
 
-        clause_mu = np.where(np.equal(types, 0), tri_mu, trap_mu)
+        # clause_mu: (B, R, I)
+        clause_mu = np.where(
+            types[np.newaxis, :, :] == 0,  # pyright: ignore[reportAny]
+            triangular_mu,
+            trapezoidal_mu,
+        )
 
-        raw_strengths: npt.NDArray[np.float64] = np.prod(clause_mu, axis=1)  # pyright: ignore[reportAny]
-        firing_strengths = raw_strengths * self._activation_masks
-        firing_strengths: npt.NDArray[np.float64] = np.where(
+        # Product t-norm across inputs per rule -> (B, R)
+        raw_strengths: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
+            np.prod(clause_mu, axis=2)
+        )
+        firing_strengths = (
+            raw_strengths * self._activation_masks[np.newaxis, :]
+        )
+        firing_strengths = np.where(
             np.isnan(firing_strengths) | np.isinf(firing_strengths),
             0.0,
             firing_strengths,
         )
-        total_weight = float(np.sum(firing_strengths))
 
-        if total_weight == 0.0:
-            return fallback_default
-
-        consequent_values: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-            np.sum(self._coefficients * input_array, axis=1) + self._offsets
+        # First-order TSK linear consequents per rule -> (B, R)
+        consequents = (
+            batch_array @ self._coefficients.T + self._offsets[np.newaxis, :]
         )
-        consequent_values = np.where(
-            np.isnan(consequent_values) | np.isinf(consequent_values),
+        consequents = np.where(
+            np.isnan(consequents) | np.isinf(consequents),
             0.0,
-            consequent_values,
+            consequents,
         )
-        weighted_sum = float(np.sum(firing_strengths * consequent_values))
 
-        if math.isnan(weighted_sum) or math.isinf(weighted_sum):
-            return fallback_default
+        total_weights: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = np.sum(firing_strengths, axis=1)  # (B,)
+        weighted_sums: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = np.sum(firing_strengths * consequents, axis=1)  # (B,)
 
-        return weighted_sum / total_weight
+        safe_weights = np.where(
+            total_weights == 0.0,  # pyright: ignore[reportAny]
+            1.0,
+            total_weights,
+        )
+        outputs = np.where(
+            total_weights == 0.0,  # pyright: ignore[reportAny]
+            fallback_default,
+            weighted_sums / safe_weights,
+        )
+        outputs = np.where(
+            np.isnan(outputs) | np.isinf(outputs),
+            fallback_default,
+            outputs,
+        )
+        return outputs
 
     @override
     def __repr__(self) -> str:
-        return f"TSKInferenceEngine(rules_count={self._rules_count})"
+        return (
+            f"TSKInferenceEngine(rules_count={self._rules_count}, "
+            + f"inputs_count={self._inputs_count})"
+        )

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Callable, cast
 
 import numpy as np
 from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
+    clamp_gate_array_in_place,
+    create_gate_indices,
     create_geometry_repair_maps,
-    repair_geometry_invariants,
+    repair_geometry_array_in_place,
 )
 
 from .individual import Individual
@@ -30,22 +31,16 @@ def cx_fuzzy_blend(
     alpha: float = 0.25,
 ) -> CrossoverOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
+    gate_indices = create_gate_indices(template)
     membership_function_blocks: list[npt.NDArray[np.intp]] = []
     rule_blocks: list[npt.NDArray[np.intp]] = []
 
-    subsystems = (
-        template.thrust_offensive,
-        template.thrust_defensive,
-        template.turn_offensive,
-        template.turn_defensive,
-        template.threat_gate,
-    )
-
     current_index = 0
-    for blueprint in subsystems:
+    for node in template.nodes:
+        blueprint = node.subsystem
         membership_function_pool_start = current_index
         for param in blueprint.membership_function_pool:
-            current_index += len(param)
+            current_index += param.gene_count
         membership_function_blocks.append(
             np.arange(
                 membership_function_pool_start,
@@ -71,9 +66,8 @@ def cx_fuzzy_blend(
         output_1 = array_1.copy()
         output_2 = array_2.copy()
 
-        membership_function_random = cast(
-            Iterable[float],
-            rng.random(size=len(membership_function_blocks)),
+        membership_function_random = rng.random(
+            size=len(membership_function_blocks),
         )
         membership_function_blend_indices: list[int] = []
         membership_function_swap_indices: list[int] = []
@@ -116,7 +110,7 @@ def cx_fuzzy_blend(
             output_1[swap_indices] = array_2[swap_indices]
             output_2[swap_indices] = array_1[swap_indices]
 
-        rule_random = cast(Iterable[float], rng.random(size=len(rule_blocks)))
+        rule_random = rng.random(size=len(rule_blocks))
         rule_swap_indices: list[int] = []
 
         for index, random_value in enumerate(rule_random):
@@ -128,23 +122,19 @@ def cx_fuzzy_blend(
             output_1[rule_indices] = array_2[rule_indices]
             output_2[rule_indices] = array_1[rule_indices]
 
-        output_1_flat: FlatGenome = (  # pyright: ignore[reportAny]
-            output_1.tolist()
-        )
-        output_2_flat: FlatGenome = (  # pyright: ignore[reportAny]
-            output_2.tolist()
-        )
+        for output_array in (output_1, output_2):
+            clamp_gate_array_in_place(output_array, gate_indices)
+            repair_geometry_array_in_place(
+                output_array,
+                triangular_array,
+                trapezoidal_array,
+            )
 
-        individual_1[:] = repair_geometry_invariants(
-            output_1_flat,
-            triangular_array,
-            trapezoidal_array,
-        )
-        individual_2[:] = repair_geometry_invariants(
-            output_2_flat,
-            triangular_array,
-            trapezoidal_array,
-        )
+        output_1_flat: FlatGenome = output_1.tolist()
+        output_2_flat: FlatGenome = output_2.tolist()
+
+        individual_1[:] = output_1_flat
+        individual_2[:] = output_2_flat
 
         return individual_1, individual_2
 
