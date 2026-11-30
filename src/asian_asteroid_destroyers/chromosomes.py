@@ -52,11 +52,11 @@ class MFParamTriangular(NamedTuple):
     center: float
     right: float
 
-    _GENE_COUNT: Final[int] = 3
+    GENE_COUNT: Final[int] = 3
 
     @property
     def gene_count(self) -> int:
-        return self._GENE_COUNT
+        return self.GENE_COUNT
 
 
 class MFParamTrapezoidal(NamedTuple):
@@ -67,11 +67,11 @@ class MFParamTrapezoidal(NamedTuple):
     right_peak: float
     right_base: float
 
-    _GENE_COUNT: Final[int] = 4
+    GENE_COUNT: Final[int] = 4
 
     @property
     def gene_count(self) -> int:
-        return self._GENE_COUNT
+        return self.GENE_COUNT
 
 
 class RuleGene(NamedTuple):
