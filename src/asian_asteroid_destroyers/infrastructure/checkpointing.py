@@ -32,8 +32,6 @@ EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
 EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
 EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
 
-def get_periodic_times_filename(generation: int) -> str:
-    return f"logbook_{generation}_times.parquet"
 
 def get_periodic_logbook_filename(generation: int) -> str:
     return f"logbook_gen_{generation}.parquet"
