@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import (
         FlatGenome,
         MFParam,
+        NodeRole,
         NodeScope,
     )
 
@@ -122,6 +123,7 @@ def _make_controller(
         input_keys=("in_x", "in_y"),
         subsystem=_make_subsystem(inputs_count=2),
         fallback_default=0.25,
+        role="threat",
     )
     node_b = SubsystemNode(
         name="node_b",
@@ -170,6 +172,73 @@ class TestValidateDagTopology:
     def test_valid_controller_passes(self) -> None:
         controller = _make_controller()
         validate_dag_topology(controller)
+
+    @pytest.mark.parametrize("role", ["threat", "target"])
+    def test_duplicate_role_raises(self, role: NodeRole) -> None:
+        node_1 = SubsystemNode(
+            name="first_role_node",
+            scope="per_asteroid",
+            input_keys=("x",),
+            subsystem=_make_subsystem(
+                inputs_count=1,
+                rules=[
+                    RuleGene(
+                        antecedents=[(0, 0)],
+                        consequent_coefficients=[1.0],
+                        consequent_offset=0.0,
+                        activation_gate=1.0,
+                    )
+                ],
+            ),
+            role=role,
+        )
+        node_2 = SubsystemNode(
+            name="second_role_node",
+            scope="per_asteroid",
+            input_keys=("y",),
+            subsystem=_make_subsystem(
+                inputs_count=1,
+                rules=[
+                    RuleGene(
+                        antecedents=[(0, 0)],
+                        consequent_coefficients=[1.0],
+                        consequent_offset=0.0,
+                        activation_gate=1.0,
+                    )
+                ],
+            ),
+            role=role,
+        )
+        with pytest.raises(
+            ValueError,
+            match=f"Duplicate SubsystemNode role '{role}'",
+        ):
+            validate_dag_topology(ControllerChromosome(nodes=(node_1, node_2)))
+
+    @pytest.mark.parametrize("role", ["threat", "target"])
+    def test_role_with_ship_scope_raises(self, role: NodeRole) -> None:
+        bad_node = SubsystemNode(
+            name="ship_scoped_role",
+            scope="ship",
+            input_keys=("x",),
+            subsystem=_make_subsystem(
+                inputs_count=1,
+                rules=[
+                    RuleGene(
+                        antecedents=[(0, 0)],
+                        consequent_coefficients=[1.0],
+                        consequent_offset=0.0,
+                        activation_gate=1.0,
+                    )
+                ],
+            ),
+            role=role,
+        )
+        with pytest.raises(
+            ValueError,
+            match=f"role '{role}' must have scope='per_asteroid'",
+        ):
+            validate_dag_topology(ControllerChromosome(nodes=(bad_node,)))
 
     def test_empty_node_name_raises(self) -> None:
         bad_node = SubsystemNode(
@@ -328,7 +397,7 @@ class TestValidateDagTopology:
     @pytest.mark.parametrize("bad_membership_function_index", [-1, 1, 4])
     def test_out_of_range_antecedent_mf_index_raises(
         self,
-        bad_membership_function_index,
+        bad_membership_function_index: int,
     ) -> None:
         node = SubsystemNode(
             name="bad_antecedent_membership_function",
@@ -423,6 +492,7 @@ class TestFlattenAndHydrate:
         ):
             assert rebuilt_node.name == original_node.name
             assert rebuilt_node.scope == original_node.scope
+            assert rebuilt_node.role == original_node.role
             assert rebuilt_node.input_keys == original_node.input_keys
             assert (
                 rebuilt_node.fallback_default == original_node.fallback_default
@@ -664,6 +734,12 @@ class TestDefaultControllerTemplate:
         validate_dag_topology(default_controller_template)
 
         assert len(default_controller_template.nodes) == 9
+        roles_by_name = {
+            node.name: node.role for node in default_controller_template.nodes
+        }
+        assert roles_by_name["asteroid_threat"] == "threat"
+        assert roles_by_name["asteroid_target"] == "target"
+
         rebuilt = hydrate_chromosome_blueprint(
             default_flat_genome,
             default_controller_template,
@@ -671,6 +747,9 @@ class TestDefaultControllerTemplate:
         assert flatten_chromosome(rebuilt) == pytest.approx(
             default_flat_genome
         )
+        assert [node.role for node in rebuilt.nodes] == [
+            n.role for n in default_controller_template.nodes
+        ]
 
         expected_rules = sum(
             len(node.subsystem.rules)
@@ -759,10 +838,20 @@ def _valid_subsystems(draw: st.DrawFn) -> SubsystemChromosome:
 @st.composite
 def _valid_controllers(draw: st.DrawFn) -> ControllerChromosome:
     node_count = draw(st.integers(min_value=1, max_value=4))
+    available_roles = list(draw(st.permutations(["threat", "target"])))
+    available_roles: list[NodeRole]
+
     nodes: list[SubsystemNode] = []
     for index in range(node_count):
         subsystem = draw(_valid_subsystems())
-        scope = draw(_SCOPES)
+        role = (
+            available_roles.pop()
+            if available_roles and draw(st.booleans())
+            else None
+        )
+        scope: NodeScope = (
+            "per_asteroid" if role in ("threat", "target") else draw(_SCOPES)
+        )
         input_keys = tuple(
             f"in_{index}_{k}" for k in range(subsystem.inputs_count)
         )
@@ -774,6 +863,7 @@ def _valid_controllers(draw: st.DrawFn) -> ControllerChromosome:
                 input_keys=input_keys,
                 subsystem=subsystem,
                 fallback_default=fallback,
+                role=role,
             )
         )
     return ControllerChromosome(nodes=tuple(nodes))
@@ -815,6 +905,7 @@ def test_flatten_hydrate_round_trip_and_genome_length(
     ):
         assert rebuilt.name == original.name
         assert rebuilt.scope == original.scope
+        assert rebuilt.role == original.role
         assert rebuilt.input_keys == original.input_keys
         assert rebuilt.fallback_default == original.fallback_default
         assert (
