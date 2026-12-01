@@ -116,6 +116,12 @@ class EmergencySaver:
             last_known_history_logger.save_parquet(history_path)
             print(f"   -> Hall of fame history saved to: {history_path}")
 
+        last_known_time_saver = self._last_known_state.time_saver
+        if last_known_time_saver is not None:
+            times_path = self.output_directory / EMERGENCY_TIMES_FILENAME
+            last_known_time_saver.save_parquet(times_path)
+            print(f"   -> Training times saved to: {times_path}")
+
         runtime_path = self.output_directory / EMERGENCY_RUNTIME_FILENAME
         payload_data: CheckpointPayload = {
             "algorithm_path": self._algorithm_path,
@@ -167,6 +173,12 @@ def make_checkpoint_saver(
             if current_history_logger is not None:
                 current_history_logger.save_parquet(
                     path / get_periodic_history_filename(generation)
+                )
+
+            current_time_saver = current_state.time_saver
+            if current_time_saver is not None:
+                current_time_saver.save_parquet(
+                    path / get_periodic_times_filename(generation)
                 )
 
             runtime_name = get_periodic_runtime_filename(generation)

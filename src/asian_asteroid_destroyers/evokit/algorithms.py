@@ -26,6 +26,7 @@ class TrainingResult(NamedTuple):
     final_population: Population
     logbook: Logbook | None
     history_logger: HistoryLogger | None
+    time_saver: TimeSaver | None
     hall_of_fame: HallOfFame | None
 
 
@@ -167,6 +168,7 @@ def run_nsga_evolution(
         final_population=population,
         logbook=logbook,
         history_logger=history_logger,
+        time_saver=time_saver,
         hall_of_fame=hall_of_fame,
     )
 
@@ -324,6 +326,7 @@ def _record_generation_metrics(
                 final_population=population,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=time_saver,
                 hall_of_fame=hall_of_fame,
             ),
         )

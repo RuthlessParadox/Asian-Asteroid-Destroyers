@@ -142,6 +142,7 @@ def load_resumption_workspace(
         final_population=payload["final_population"],
         logbook=rebuilt_logbook,
         history_logger=rebuilt_history,
+        time_saver=rebuilt_times,
         hall_of_fame=payload["hall_of_fame"],
     )
 
