@@ -32,6 +32,8 @@ from asian_asteroid_destroyers.sa import SituationalAwareness
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from asian_asteroid_destroyers.chromosomes import NodeRole
+
 
 _ShipList = list[float | int | bool]
 _AsteroidList = list[float | int]
@@ -204,6 +206,7 @@ def _make_per_asteroid_node(
     offset: float,
     *,
     fallback_default: float = 0.0,
+    role: NodeRole | None = None,
 ) -> SubsystemNode:
     return SubsystemNode(
         name=name,
@@ -215,6 +218,7 @@ def _make_per_asteroid_node(
             offset=offset,
         ),
         fallback_default=fallback_default,
+        role=role,
     )
 
 
@@ -225,6 +229,7 @@ def _make_ship_node(
     offset: float,
     *,
     fallback_default: float = 0.0,
+    role: NodeRole | None = None,
 ) -> SubsystemNode:
     return SubsystemNode(
         name=name,
@@ -236,6 +241,7 @@ def _make_ship_node(
             offset=offset,
         ),
         fallback_default=fallback_default,
+        role=role,
     )
 
 
@@ -351,6 +357,7 @@ class TestFuzzyDagExecutorMultiAsteroid:
             input_keys=("asteroid_size_norm",),
             coefficients=[1.0],
             offset=0.5,
+            role="threat",
         )
         max_wrapped = 0.5 * math.hypot(1000.0, 1000.0)
         expected_ranges = [
@@ -363,6 +370,7 @@ class TestFuzzyDagExecutorMultiAsteroid:
             input_keys=("asteroid_range_norm",),
             coefficients=[-1.0],
             offset=1.0,
+            role="target",
         )
         ship_summary_node = _make_ship_node(
             name="summary_probe",
