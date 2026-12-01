@@ -173,17 +173,18 @@ def compute_asteroid_kinematics(
     )
     times_closest_point_of_approach_raw = np.where(
         relative_speed_squared > 1e-9,
-        -np.sum(p_relative * asteroid_velocity_relative_to_ship, axis=1)
+        np.sum(p_relative * asteroid_velocity_relative_to_ship, axis=1)
         / np.maximum(relative_speed_squared, 1e-9),
         0.0,
     )
     times_closest_point_of_approach = np.maximum(
-        times_closest_point_of_approach_raw, 0.0
+        times_closest_point_of_approach_raw,
+        0.0,
     )
 
     closest_point_of_approach_offset = (
         p_relative
-        + asteroid_velocity_relative_to_ship
+        - asteroid_velocity_relative_to_ship
         * times_closest_point_of_approach[:, np.newaxis]
     )
     miss_distances_closest_point_of_approach = np.linalg.norm(
