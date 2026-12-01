@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Callable, cast
 
 import numpy as np
 from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
+    clamp_gate_array_in_place,
+    create_gate_indices,
     create_geometry_repair_maps,
-    repair_geometry_invariants,
+    repair_geometry_array_in_place,
 )
 
 from .individual import Individual
@@ -16,10 +17,7 @@ from .individual import Individual
 if TYPE_CHECKING:
     import numpy.typing as npt
 
-    from asian_asteroid_destroyers.chromosomes import (
-        ControllerChromosome,
-        FlatGenome,
-    )
+    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
     from .types import CrossoverOperator
 
@@ -30,36 +28,70 @@ def cx_fuzzy_blend(
     alpha: float = 0.25,
 ) -> CrossoverOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
-    membership_function_blocks: list[npt.NDArray[np.intp]] = []
-    rule_blocks: list[npt.NDArray[np.intp]] = []
+    gate_indices = create_gate_indices(template)
 
-    subsystems = (
-        template.thrust_offensive,
-        template.thrust_defensive,
-        template.turn_offensive,
-        template.turn_defensive,
-        template.threat_gate,
-    )
+    membership_function_arrays: list[npt.NDArray[np.intp]] = []
+    membership_function_block_ids: list[npt.NDArray[np.intp]] = []
+    rule_arrays: list[npt.NDArray[np.intp]] = []
+    rule_block_ids: list[npt.NDArray[np.intp]] = []
 
     current_index = 0
-    for blueprint in subsystems:
+    membership_function_block_count = 0
+    rule_block_count = 0
+
+    for node in template.nodes:
+        blueprint = node.subsystem
         membership_function_pool_start = current_index
         for param in blueprint.membership_function_pool:
-            current_index += len(param)
-        membership_function_blocks.append(
-            np.arange(
+            current_index += param.gene_count
+        if current_index > membership_function_pool_start:
+            block = np.arange(
                 membership_function_pool_start,
                 current_index,
                 dtype=np.intp,
             )
-        )
+            membership_function_arrays.append(block)
+            membership_function_block_ids.append(
+                np.full(
+                    block.size,
+                    membership_function_block_count,
+                    dtype=np.intp,
+                )
+            )
+            membership_function_block_count += 1
 
         for rule in blueprint.rules:
             rule_start = current_index
             current_index += len(rule.consequent_coefficients) + 2
-            rule_blocks.append(
-                np.arange(rule_start, current_index, dtype=np.intp)
-            )
+            if current_index > rule_start:
+                block = np.arange(rule_start, current_index, dtype=np.intp)
+                rule_arrays.append(block)
+                rule_block_ids.append(
+                    np.full(block.size, rule_block_count, dtype=np.intp)
+                )
+                rule_block_count += 1
+
+    membership_function_flat_indices = (
+        np.concatenate(membership_function_arrays)
+        if membership_function_arrays
+        else np.empty(0, dtype=np.intp)
+    )
+    membership_function_gene_block_ids = (
+        np.concatenate(membership_function_block_ids)
+        if membership_function_block_ids
+        else np.empty(0, dtype=np.intp)
+    )
+
+    rule_flat_indices = (
+        np.concatenate(rule_arrays)
+        if rule_arrays
+        else np.empty(0, dtype=np.intp)
+    )
+    rule_gene_block_ids = (
+        np.concatenate(rule_block_ids)
+        if rule_block_ids
+        else np.empty(0, dtype=np.intp)
+    )
 
     def cx_fuzzy_blend_wrapper(
         individual_1: Individual,
@@ -71,80 +103,60 @@ def cx_fuzzy_blend(
         output_1 = array_1.copy()
         output_2 = array_2.copy()
 
-        membership_function_random = cast(
-            Iterable[float],
-            rng.random(size=len(membership_function_blocks)),
-        )
-        membership_function_blend_indices: list[int] = []
-        membership_function_swap_indices: list[int] = []
+        if (
+            membership_function_block_count > 0
+            and membership_function_flat_indices.size > 0
+        ):
+            membership_function_decisions = (
+                rng.random(size=membership_function_block_count) < 0.7
+            )
+            gene_should_blend = membership_function_decisions[
+                membership_function_gene_block_ids
+            ]
 
-        for index, random_value in enumerate(membership_function_random):
-            if random_value < 0.7:
-                membership_function_blend_indices.extend(
-                    membership_function_blocks[index]
+            blend_indices = membership_function_flat_indices[gene_should_blend]
+            if blend_indices.size > 0:
+                min_values = np.minimum(
+                    array_1[blend_indices],
+                    array_2[blend_indices],
                 )
-            else:
-                membership_function_swap_indices.extend(
-                    membership_function_blocks[index]
+                max_values = np.maximum(
+                    array_1[blend_indices],
+                    array_2[blend_indices],
                 )
+                differences = max_values - min_values
 
-        if membership_function_blend_indices:
-            blend_indices = np.array(
-                membership_function_blend_indices,
-                dtype=np.intp,
+                lows = min_values - alpha * differences
+                highs = max_values + alpha * differences
+
+                blended = rng.uniform(lows, highs)
+                output_1[blend_indices] = blended
+                output_2[blend_indices] = blended
+
+            swap_indices = membership_function_flat_indices[~gene_should_blend]
+            if swap_indices.size > 0:
+                output_1[swap_indices] = array_2[swap_indices]
+                output_2[swap_indices] = array_1[swap_indices]
+
+        if rule_block_count > 0 and rule_flat_indices.size > 0:
+            rule_decisions = rng.random(size=rule_block_count) < 0.5
+            gene_should_swap = rule_decisions[rule_gene_block_ids]
+            rule_swap_indices = rule_flat_indices[gene_should_swap]
+
+            if rule_swap_indices.size > 0:
+                output_1[rule_swap_indices] = array_2[rule_swap_indices]
+                output_2[rule_swap_indices] = array_1[rule_swap_indices]
+
+        for output_array in (output_1, output_2):
+            clamp_gate_array_in_place(output_array, gate_indices)
+            repair_geometry_array_in_place(
+                output_array,
+                triangular_array,
+                trapezoidal_array,
             )
-            min_values = np.minimum(
-                array_1[blend_indices], array_2[blend_indices]
-            )
-            max_values = np.maximum(
-                array_1[blend_indices], array_2[blend_indices]
-            )
-            differences = max_values - min_values
 
-            lows = min_values - alpha * differences
-            highs = max_values + alpha * differences
-
-            blended = rng.uniform(lows, highs)
-            output_1[blend_indices] = blended
-            output_2[blend_indices] = blended
-
-        if membership_function_swap_indices:
-            swap_indices = np.array(
-                membership_function_swap_indices,
-                dtype=np.intp,
-            )
-            output_1[swap_indices] = array_2[swap_indices]
-            output_2[swap_indices] = array_1[swap_indices]
-
-        rule_random = cast(Iterable[float], rng.random(size=len(rule_blocks)))
-        rule_swap_indices: list[int] = []
-
-        for index, random_value in enumerate(rule_random):
-            if random_value < 0.5:
-                rule_swap_indices.extend(rule_blocks[index])
-
-        if rule_swap_indices:
-            rule_indices = np.array(rule_swap_indices, dtype=np.intp)
-            output_1[rule_indices] = array_2[rule_indices]
-            output_2[rule_indices] = array_1[rule_indices]
-
-        output_1_flat: FlatGenome = (  # pyright: ignore[reportAny]
-            output_1.tolist()
-        )
-        output_2_flat: FlatGenome = (  # pyright: ignore[reportAny]
-            output_2.tolist()
-        )
-
-        individual_1[:] = repair_geometry_invariants(
-            output_1_flat,
-            triangular_array,
-            trapezoidal_array,
-        )
-        individual_2[:] = repair_geometry_invariants(
-            output_2_flat,
-            triangular_array,
-            trapezoidal_array,
-        )
+        individual_1[:] = output_1.tolist()
+        individual_2[:] = output_2.tolist()
 
         return individual_1, individual_2
 

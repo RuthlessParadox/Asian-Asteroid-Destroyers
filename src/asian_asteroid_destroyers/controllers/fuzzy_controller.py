@@ -3,212 +3,129 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Final
 
-import numpy as np
 from kesslergame import KesslerController
 from typing_extensions import override
 
-from asian_asteroid_destroyers.chromosomes import compile_subsystem
-from asian_asteroid_destroyers.geometry import (
-    denorm_thrust,
-    denorm_turn_rate,
-    norm_angle,
-    norm_speed_ship,
-    norm_tti,
-    norm_turn_rate_ship,
-    norm_wrapped_distance,
-)
+from asian_asteroid_destroyers.dag_execution import FuzzyDagExecutor
+from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
+from asian_asteroid_destroyers.geometry import denorm_thrust, denorm_turn_rate
 from asian_asteroid_destroyers.sa import SituationalAwareness
 
 if TYPE_CHECKING:
     from kesslergame.state_models import GameState, ShipState
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
-    from asian_asteroid_destroyers.fuzzy import TSKInferenceEngine
-    from asian_asteroid_destroyers.sa import AsteroidView
+    from asian_asteroid_destroyers.dag_execution import DagExecutionResult
+    from asian_asteroid_destroyers.game_settings import KesslerGameSettings
+
+__all__ = ["FuzzyController"]
 
 
-class _TacticalFeatureExtractor:
-    __slots__: tuple[str, ...] = ("_sa",)
-    _sa: Final[SituationalAwareness]
-
-    def __init__(self, sa: SituationalAwareness) -> None:
-        self._sa = sa
-
-    def get_predictive_bearing(self, asteroid: AsteroidView) -> float:
-        ship = self._sa.agent_ship
-        tti = asteroid.tti
-
-        if tti is None or np.isnan(tti):
-            return asteroid.bearing_wrap
-
-        ast_vel = np.array(asteroid.velocity, dtype=np.float64)
-        ship_vel = np.array(ship.velocity, dtype=np.float64)
-        rel_vel = ast_vel - ship_vel
-
-        ast_pos = np.array(asteroid.position_wrap, dtype=np.float64)
-        predictive_pos = ast_pos + (rel_vel * tti)
-
-        map_size = self._sa.map_size
-        wrapped_proj = np.mod(predictive_pos, map_size)
-
-        delta = wrapped_proj - np.array(ship.position, dtype=np.float64)
-
-        if np.allclose(delta, 0.0) or np.any(np.isnan(delta)):
-            return float(ship.heading)
-
-        delta_x: np.float64 = delta[0]  # pyright: ignore[reportAny]
-        delta_y: np.float64 = delta[1]  # pyright: ignore[reportAny]
-
-        return math.degrees(math.atan2(delta_y, delta_x))
-
-    def get_offensive_inputs(self) -> list[float]:
-        """Features for tracking, aligning with, and chasing down targets."""
-        nearest = self._sa.agent_ship.nearest_n_asteroids_wrapped(1)
-        ship = self._sa.agent_ship
-
-        if not nearest:
-            return [0.0, 1.0, norm_turn_rate_ship(ship.turn_rate)]
-
-        target = nearest[0]
-        pred_bearing = self.get_predictive_bearing(target)
-        angular_error = pred_bearing - ship.heading
-        normalized_error = norm_angle((angular_error + 180.0) % 360.0 - 180.0)
-
-        norm_dist = norm_wrapped_distance(
-            target.distance_wrap,
-            self._sa.map_width,
-            self._sa.map_height,
-        )
-
-        return [
-            normalized_error,
-            norm_dist,
-            norm_turn_rate_ship(ship.turn_rate),
-        ]
-
-    def get_defensive_inputs(self) -> list[float]:
-        """Features for evasive micro-maneuvering and wall avoidance."""
-        soonest = self._sa.agent_ship.soonest_impact_n_asteroids(1)
-        ship = self._sa.agent_ship
-
-        if not soonest:
-            return [0.0, 1.0, norm_speed_ship(ship.speed)]
-
-        threat = soonest[0]
-        tti = threat.tti
-        normalized_tti = norm_tti(tti) if tti is not None else 1.0
-
-        # Calculate side-slip vector relative to threat velocity vector
-        ast_vel = np.array(threat.velocity, dtype=np.float64)
-        ship_vel = np.array(ship.velocity, dtype=np.float64)
-        rel_vel = ast_vel - ship_vel
-
-        delta_p = np.array(threat.position_wrap, dtype=np.float64) - np.array(
-            ship.position,
-            dtype=np.float64,
-        )
-
-        dist: float = (  # pyright: ignore[reportAny]
-            np.maximum(np.linalg.norm(delta_p), 1.0)
-        )
-
-        # Cross product evaluates if threat is tracking center-mass or passing
-        cross_prod = float(np.cross(rel_vel, delta_p) / dist)
-        norm_lateral_threat = max(-1.0, min(cross_prod / 500.0, 1.0))
-
-        return [
-            norm_lateral_threat,
-            normalized_tti,
-            norm_speed_ship(ship.speed),
-        ]
-
-    def get_gate_inputs(self) -> list[float]:
-        """Macro-environmental context tracking cluster densities."""
-        soonest = self._sa.agent_ship.soonest_impact_n_asteroids(1)
-
-        if not soonest:
-            return [1.0, 0.0]
-
-        threat = soonest[0]
-        tti = threat.tti
-        normalized_tti = norm_tti(tti) if tti is not None else 1.0
-
-        # Capture density within immediate tactical radius (e.g., 300 units)
-        surrounding = self._sa.agent_ship.nearest_n_asteroids_wrapped(8)
-        dense_count = 0
-        for ast in surrounding:
-            if ast.distance_wrap < 300.0:
-                dense_count += 1
-
-        norm_density = min(float(dense_count) / 8.0, 1.0)
-
-        return [
-            normalized_tti,
-            norm_density,
-        ]
+def _clamp(value: float, low: float, high: float) -> float:
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
 
 
 class FuzzyController(KesslerController):
+    """DAG-backed fuzzy controller for Kessler scenarios."""
+
     __slots__: tuple[str, ...] = (
+        "_name",
+        "_ship_id",
+        "_settings",
         "_sa",
-        "_extractor",
-        "_thrust_offensive_engine",
-        "_thrust_defensive_engine",
-        "_turn_offensive_engine",
-        "_turn_defensive_engine",
-        "_threat_gate_engine",
-        "_emergency_tti_threshold",
-        "_damping_factor",
+        "_executor",
+        "_fire_threshold",
+        "_mine_threshold",
+        "_mine_trigger_radius",
+        "_last_fire_time",
+        "_last_mine_time",
         "_last_thrust",
-        "_last_turn",
-        "_total_accumulated_volatility",
-        "_processed_steps",
+        "_last_turn_rate",
+        "_volatility_sum",
+        "_step_count",
     )
 
+    _name: Final[str]
+    _ship_id: int
+    _settings: Final[KesslerGameSettings]
+
     _sa: Final[SituationalAwareness]
-    _extractor: Final[_TacticalFeatureExtractor]
+    _executor: Final[FuzzyDagExecutor]
 
-    _thrust_offensive_engine: Final[TSKInferenceEngine]
-    _thrust_defensive_engine: Final[TSKInferenceEngine]
-    _turn_offensive_engine: Final[TSKInferenceEngine]
-    _turn_defensive_engine: Final[TSKInferenceEngine]
-    _threat_gate_engine: Final[TSKInferenceEngine]
+    _fire_threshold: Final[float]
+    _mine_threshold: Final[float]
+    _mine_trigger_radius: Final[float]
 
-    _emergency_tti_threshold: Final[float]
-    _damping_factor: Final[float]
-
+    _last_fire_time: float
+    _last_mine_time: float
     _last_thrust: float | None
-    _last_turn: float | None
-    _total_accumulated_volatility: float
-    _processed_steps: int
+    _last_turn_rate: float | None
 
-    def __init__(self, chromosome: ControllerChromosome) -> None:
-        super().__init__()
+    _volatility_sum: float
+    _step_count: int
+
+    def __init__(
+        self,
+        chromosome: ControllerChromosome,
+        name: str = "AsianAsteroidDestroyersFuzzy",
+        settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
+        fire_threshold: float = 0.5,
+        mine_threshold: float = 0.65,
+        mine_trigger_radius: float | None = None,
+    ) -> None:
+        self._name = name
+        self._ship_id = 0
+        self._settings = settings
 
         self._sa = SituationalAwareness()
-        self._extractor = _TacticalFeatureExtractor(self._sa)
+        self._executor = FuzzyDagExecutor(
+            chromosome=chromosome,
+            settings=settings,
+        )
 
-        self._thrust_offensive_engine = compile_subsystem(
-            chromosome.thrust_offensive
+        self._fire_threshold = float(fire_threshold)
+        self._mine_threshold = float(mine_threshold)
+        self._mine_trigger_radius = (
+            float(mine_trigger_radius)
+            if mine_trigger_radius is not None
+            else float(settings.mine_blast_radius * 1.4)
         )
-        self._thrust_defensive_engine = compile_subsystem(
-            chromosome.thrust_defensive
-        )
-        self._turn_offensive_engine = compile_subsystem(
-            chromosome.turn_offensive
-        )
-        self._turn_defensive_engine = compile_subsystem(
-            chromosome.turn_defensive
-        )
-        self._threat_gate_engine = compile_subsystem(chromosome.threat_gate)
 
-        self._emergency_tti_threshold = 0.45
-        self._damping_factor = 0.15
-
+        self._last_fire_time = -1e9
+        self._last_mine_time = -1e9
         self._last_thrust = None
-        self._last_turn = None
-        self._total_accumulated_volatility = 0.0
-        self._processed_steps = 0
+        self._last_turn_rate = None
+
+        self._volatility_sum = 0.0
+        self._step_count = 0
+
+    @property
+    @override
+    def name(self) -> str:
+        return self._name
+
+    @property
+    @override
+    def ship_id(self) -> int:
+        return self._ship_id
+
+    @ship_id.setter
+    def ship_id(self, value: int) -> None:
+        self._ship_id = value
+
+    @property
+    def settings(self) -> KesslerGameSettings:
+        return self._settings
+
+    @property
+    def mean_volatility(self) -> float:
+        if self._step_count == 0:
+            return 0.0
+        return self._volatility_sum / self._step_count
 
     @override
     def actions(
@@ -217,123 +134,148 @@ class FuzzyController(KesslerController):
         game_state: GameState,
     ) -> tuple[float, float, bool, bool]:
         self._sa.update(ship_state, game_state)
-        if self._sa.asteroid_sizes.size == 0:
-            return 0.0, 0.0, False, False
+        result = self._executor.execute(self._sa)
+        outputs = result.ship_outputs
 
-        off_inputs = self._extractor.get_offensive_inputs()
-        def_inputs = self._extractor.get_defensive_inputs()
-        gate_inputs = self._extractor.get_gate_inputs()
+        max_thrust = self._settings.max_thrust
+        max_turn_rate = self._settings.max_turn_rate
 
-        raw_thrust_off = self._thrust_offensive_engine.infer(off_inputs)
-        raw_thrust_def = self._thrust_defensive_engine.infer(def_inputs)
-        raw_turn_off = self._turn_offensive_engine.infer(off_inputs)
-        raw_turn_def = self._turn_defensive_engine.infer(def_inputs)
+        gate = _clamp(outputs.get("threat_gate", 0.0), 0.0, 1.0)
 
-        w_threat = max(
-            0.0, min(float(self._threat_gate_engine.infer(gate_inputs)), 1.0)
+        thrust_offensive_norm = _clamp(
+            outputs.get("thrust_offensive", 0.0),
+            -1.0,
+            1.0,
+        )
+        thrust_defensive_norm = _clamp(
+            outputs.get("thrust_defensive", 0.0),
+            -1.0,
+            1.0,
+        )
+        blended_thrust_norm = (
+            1.0 - gate
+        ) * thrust_offensive_norm + gate * thrust_defensive_norm
+        thrust = _clamp(
+            denorm_thrust(blended_thrust_norm, self._settings),
+            -max_thrust,
+            max_thrust,
         )
 
-        blended_thrust = (w_threat * raw_thrust_def) + (
-            (1.0 - w_threat) * raw_thrust_off
+        turn_offensive_norm = _clamp(
+            outputs.get("turn_offensive", 0.0),
+            -1.0,
+            1.0,
         )
-        blended_turn = (w_threat * raw_turn_def) + (
-            (1.0 - w_threat) * raw_turn_off
+        turn_defensive_norm = _clamp(
+            outputs.get("turn_defensive", 0.0),
+            -1.0,
+            1.0,
+        )
+        blended_turn_norm = (
+            1.0 - gate
+        ) * turn_offensive_norm + gate * turn_defensive_norm
+        turn_rate = _clamp(
+            denorm_turn_rate(blended_turn_norm, self._settings),
+            -max_turn_rate,
+            max_turn_rate,
         )
 
-        if math.isnan(blended_thrust) or math.isinf(blended_thrust):
-            blended_thrust = 0.0
-        if math.isnan(blended_turn) or math.isinf(blended_turn):
-            blended_turn = 0.0
+        simulation_time = game_state.time
 
-        physical_thrust = denorm_thrust(blended_thrust)
-        physical_turn_rate = denorm_turn_rate(blended_turn)
-
-        physical_thrust, physical_turn_rate = self._apply_volatility_damping(
-            physical_thrust,
-            physical_turn_rate,
+        fire = self._decide_fire(
+            simulation_time=simulation_time,
+            bullets_remaining=ship_state.bullets_remaining,
+            fire_desirability=outputs.get("fire_desirability", 0.0),
+            result=result,
         )
 
-        if math.isnan(physical_thrust) or math.isinf(physical_thrust):
-            physical_thrust = 0.0
-        if math.isnan(physical_turn_rate) or math.isinf(physical_turn_rate):
-            physical_turn_rate = 0.0
+        drop_mine = self._decide_mine(
+            simulation_time=simulation_time,
+            mines_remaining=ship_state.mines_remaining,
+            mine_desirability=outputs.get("mine_desirability", 0.0),
+            result=result,
+        )
 
-        thrust = max(-479.9999, min(float(physical_thrust), 479.9999))
-        turn_rate = max(-179.9999, min(float(physical_turn_rate), 179.9999))
+        if fire:
+            self._last_fire_time = simulation_time
+        if drop_mine:
+            self._last_mine_time = simulation_time
 
-        fire = bool(self._determine_tactical_fire())
-        drop_mine = False
-
-        self._update_volatility_metrics(thrust, turn_rate)
-
+        self._record_volatility(thrust, turn_rate)
         return thrust, turn_rate, fire, drop_mine
 
-    @property
-    @override
-    def name(self) -> str:
-        return "AsianAsteroidDestroyersFuzzyController"
-
-    @property
-    def mean_volatility(self) -> float:
-        if self._processed_steps == 0:
-            return 0.0
-        return self._total_accumulated_volatility / self._processed_steps
-
-    def _apply_volatility_damping(
+    def _decide_fire(
         self,
-        target_thrust: float,
-        target_turn: float,
-    ) -> tuple[float, float]:
-        if self._last_thrust is None or self._last_turn is None:
-            return target_thrust, target_turn
-        last_thrust = self._last_thrust
-        last_turn = self._last_turn
+        simulation_time: float,
+        bullets_remaining: int,
+        fire_desirability: float,
+        result: DagExecutionResult,
+    ) -> bool:
+        if bullets_remaining <= 0:
+            return False
+        if (
+            simulation_time - self._last_fire_time
+        ) < self.settings.bullet_cooldown:
+            return False
+        if fire_desirability < self._fire_threshold:
+            return False
 
-        if last_thrust == 0.0 and last_turn == 0.0:
-            return target_thrust, target_turn
+        target_summary = result.target_summary
+        if not target_summary.has_target or target_summary.target_index < 0:
+            return False
 
-        d_thrust = target_thrust - last_thrust
-        d_turn = target_turn - last_turn
+        target_index = target_summary.target_index
+        lead_error_degrees = abs(
+            float(result.kinematics.signed_lead_errors_degrees[target_index])
+        )
+        target_distance = max(
+            float(result.kinematics.wrapped_distances[target_index]),
+            1.0,
+        )
+        target_radius = max(float(self._sa.asteroid_radii[target_index]), 1.0)
 
-        volatility = self.mean_volatility
-        if math.isnan(volatility) or math.isinf(volatility):
-            volatility = 0.0
-
-        scale = max(0.1, min(1.0 - (volatility * self._damping_factor), 1.0))
-
-        return (
-            last_thrust + (d_thrust * scale),
-            last_turn + (d_turn * scale),
+        subtended_degrees = math.degrees(
+            math.atan2(target_radius, target_distance)
+        )
+        aim_tolerance_degrees = _clamp(
+            subtended_degrees * 1.35 + 2.0,
+            2.5,
+            18.0,
         )
 
-    def _determine_tactical_fire(self) -> bool:
-        soonest = self._sa.agent_ship.soonest_impact_n_asteroids(1)
-        if not soonest:
-            nearest = self._sa.agent_ship.nearest_n_asteroids_wrapped(1)
-            if not nearest:
-                return False
-            threat = nearest[0]
-        else:
-            threat = soonest[0]
+        return lead_error_degrees <= aim_tolerance_degrees
 
-        ship = self._sa.agent_ship
-        p_bearing = self._extractor.get_predictive_bearing(threat)
-        aim_err = abs((p_bearing - ship.heading + 180.0) % 360.0 - 180.0)
-
-        return aim_err <= 25.0
-
-    def _update_volatility_metrics(
+    def _decide_mine(
         self,
-        thrust: float,
-        turn_rate: float,
-    ) -> None:
-        if self._last_thrust is not None and self._last_turn is not None:
-            delta_thrust = abs(thrust - self._last_thrust)
-            delta_turn = abs(turn_rate - self._last_turn)
+        simulation_time: float,
+        mines_remaining: int,
+        mine_desirability: float,
+        result: DagExecutionResult,
+    ) -> bool:
+        if mines_remaining <= 0:
+            return False
+        if (
+            simulation_time - self._last_mine_time
+        ) < self._settings.mine_cooldown:
+            return False
+        if mine_desirability < self._mine_threshold:
+            return False
 
-            if not np.isnan(delta_thrust) and not np.isnan(delta_turn):
-                self._total_accumulated_volatility += delta_thrust + delta_turn
-                self._processed_steps += 1
+        distances = result.kinematics.wrapped_distances
+        if distances.size == 0:
+            return False
 
+        return bool((distances <= self._mine_trigger_radius).any())
+
+    def _record_volatility(self, thrust: float, turn_rate: float) -> None:
+        max_thrust = self._settings.max_thrust
+        max_turn_rate = self._settings.max_turn_rate
+        if self._last_thrust is not None and self._last_turn_rate is not None:
+            delta_thrust = abs(thrust - self._last_thrust) / max_thrust
+            delta_turn_rate = (
+                abs(turn_rate - self._last_turn_rate) / max_turn_rate
+            )
+            self._volatility_sum += 0.5 * (delta_thrust + delta_turn_rate)
+            self._step_count += 1
         self._last_thrust = thrust
-        self._last_turn = turn_rate
+        self._last_turn_rate = turn_rate
