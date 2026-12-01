@@ -688,79 +688,79 @@ class AgentShip:
 
         assert self._sa is not None
         asteroid_count = self._sa.asteroid_sizes.size
-        ttis = np.full(asteroid_count, np.nan, dtype=np.float64)
         if asteroid_count == 0:
+            ttis = np.empty(0, dtype=np.float64)
             self._cache_tti = ttis
             return ttis
 
-        position_asteroids = self._get_positions_wrap()
-        position_asteroids_x = position_asteroids[:, 0]
-        position_asteroids_y = position_asteroids[:, 1]
-        velocity_asteroids = self._sa.asteroid_velocities
-        position_self = np.array(self.position)
-        velocity_self = np.array(self.velocity)
+        relative_positions = self._get_positions_wrap() - np.asarray(
+            self.position,
+            dtype=np.float64,
+        )
+        relative_velocities = self._sa.asteroid_velocities - np.asarray(
+            self.velocity,
+            dtype=np.float64,
+        )
         radii_sums = self._sa.asteroid_radii + self.radius
 
-        relative_velocities = velocity_self - velocity_asteroids
-        zero_mask = np.equal(relative_velocities, 0.0)
-        relative_velocities = np.where(zero_mask, 1e-10, relative_velocities)
-        relative_velocities_x = relative_velocities[:, 0]
-        relative_velocities_y = relative_velocities[:, 1]
-
-        x_delta = np.subtract(
-            position_self[0],  # pyright: ignore[reportAny]
-            position_asteroids_x,
+        quadratic_equation_a = np.einsum(
+            "ij,ij->i",
+            relative_velocities,
+            relative_velocities,
         )
-        intersection_times_x_1 = np.divide(
-            -np.add(x_delta, radii_sums),
-            relative_velocities_x,
+        quadratic_equation_b = 2.0 * np.einsum(
+            "ij,ij->i",
+            relative_positions,
+            relative_velocities,
         )
-        intersection_times_x_2 = np.divide(
-            -np.subtract(x_delta, radii_sums),
-            relative_velocities_x,
-        )
-        intersection_time_x_highs = np.maximum(
-            intersection_times_x_1,
-            intersection_times_x_2,
-        )
-        intersection_time_x_lows = np.minimum(
-            intersection_times_x_1,
-            intersection_times_x_2,
+        quadratic_equation_c = (
+            np.einsum("ij,ij->i", relative_positions, relative_positions)
+            - radii_sums * radii_sums
         )
 
-        y_delta = np.subtract(
-            position_self[1],  # pyright: ignore[reportAny]
-            position_asteroids_y,
+        already_colliding = quadratic_equation_c <= 0.0
+        discriminant = (
+            quadratic_equation_b * quadratic_equation_b
+            - 4.0 * quadratic_equation_a * quadratic_equation_c
         )
-        intersection_times_y_1 = np.divide(
-            -np.add(y_delta, radii_sums),
-            relative_velocities_y,
-        )
-        intersection_times_y_2 = np.divide(
-            -np.subtract(y_delta, radii_sums),
-            relative_velocities_y,
-        )
-        intersection_time_y_highs = np.maximum(
-            intersection_times_y_1,
-            intersection_times_y_2,
-        )
-        intersection_time_y_lows = np.minimum(
-            intersection_times_y_1,
-            intersection_times_y_2,
+        valid_quad = (
+            (~already_colliding)
+            & (quadratic_equation_a > 1e-12)
+            & (discriminant >= 0.0)
         )
 
-        intersections = (
-            intersection_time_x_highs > intersection_time_y_lows
-        ) & (intersection_time_y_highs > intersection_time_x_lows)
-        computed_ttis = np.minimum(
-            np.maximum(intersection_time_x_highs, intersection_time_y_highs),
-            np.maximum(intersection_time_x_lows, intersection_time_y_lows),
+        discriminant_square_root = np.zeros_like(discriminant)
+        discriminant_square_root[valid_quad] = np.sqrt(
+            discriminant[valid_quad]
+        )
+
+        inverse_2a = np.zeros_like(quadratic_equation_a)
+        inverse_2a[valid_quad] = 0.5 / quadratic_equation_a[valid_quad]
+
+        t_1 = np.where(
+            valid_quad,
+            (-quadratic_equation_b - discriminant_square_root) * inverse_2a,
+            np.inf,
+        )
+        t_2 = np.where(
+            valid_quad,
+            (-quadratic_equation_b + discriminant_square_root) * inverse_2a,
+            np.inf,
+        )
+
+        earliest_positions = np.minimum(
+            np.where(t_1 >= 0.0, t_1, np.inf),
+            np.where(t_2 >= 0.0, t_2, np.inf),
         )
 
         ttis = np.where(
-            intersections & (computed_ttis >= 0.0),
-            computed_ttis,
-            np.nan,
+            already_colliding,
+            0.0,
+            np.where(
+                np.isfinite(earliest_positions),
+                earliest_positions,
+                np.nan,
+            ),
         )
         self._cache_tti = ttis
         return ttis
