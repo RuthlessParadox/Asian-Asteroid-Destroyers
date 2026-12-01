@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         AsteroidKinematicsBatch,
         PrimaryTargetSummary,
         PrimaryThreatSummary,
+        ShipContextSnapshot,
     )
 
 __all__ = ["CompiledDagNode", "DagExecutionResult", "FuzzyDagExecutor"]
@@ -52,9 +53,14 @@ class DagExecutionResult(NamedTuple):
 class FuzzyDagExecutor:
     """Compiles and executes a topologically ordered `ControllerChromosome` DAG."""
 
-    __slots__: tuple[str, ...] = ("_nodes", "_settings")
+    __slots__: tuple[str, ...] = (
+        "_nodes",
+        "_settings",
+        "_max_per_asteroid_inputs",
+    )
     _nodes: Final[tuple[CompiledDagNode, ...]]
     _settings: Final[KesslerGameSettings]
+    _max_per_asteroid_inputs: Final[int]
 
     def __init__(
         self,
@@ -62,26 +68,52 @@ class FuzzyDagExecutor:
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._settings = settings
-        self._nodes = tuple(
+        compiled_nodes = tuple(
             CompiledDagNode(
                 node=node,
                 engine=compile_subsystem(node.subsystem),
             )
             for node in chromosome.nodes
         )
+        self._nodes = compiled_nodes
+        max_inputs = 0
+        for compiled in compiled_nodes:
+            if compiled.node.scope == "per_asteroid":
+                count = len(compiled.node.input_keys)
+                if count > max_inputs:
+                    max_inputs = count
+        self._max_per_asteroid_inputs = max_inputs
 
     @property
     def settings(self) -> KesslerGameSettings:
         return self._settings
 
+    def _build_summaries(
+        self,
+        sa: SituationalAwareness,
+        kinematics: AsteroidKinematicsBatch,
+        threat_scores: npt.NDArray[np.float64],
+        target_scores: npt.NDArray[np.float64],
+        ship_context: ShipContextSnapshot,
+    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
+        return summarize_threat_and_target(
+            sa=sa,
+            kinematics=kinematics,
+            threat_scores=threat_scores,
+            target_scores=target_scores,
+            ship_context=ship_context,
+            settings=self._settings,
+        )
+
     def execute(self, sa: SituationalAwareness) -> DagExecutionResult:
         """Evaluates all DAG nodes in topological order against `sa`."""
-        kinematics = compute_asteroid_kinematics(sa, settings=self._settings)
-        ship_context = build_ship_context_snapshot(sa, settings=self._settings)
+        settings = self._settings
+        kinematics = compute_asteroid_kinematics(sa, settings=settings)
+        ship_context = build_ship_context_snapshot(sa, settings=settings)
         per_asteroid_map = build_per_asteroid_feature_map(
             sa,
             kinematics,
-            settings=self._settings,
+            settings=settings,
         )
 
         per_asteroid_outputs: dict[str, npt.NDArray[np.float64]] = {}
@@ -89,123 +121,129 @@ class FuzzyDagExecutor:
         broadcast_cache: dict[str, npt.NDArray[np.float64]] = {}
 
         asteroid_count = sa.asteroid_sizes.size
-        threat_scores = np.zeros(int(sa.asteroid_sizes.size), dtype=np.float64)
-        target_scores = np.zeros(int(sa.asteroid_sizes.size), dtype=np.float64)
+        threat_scores = np.zeros(asteroid_count, dtype=np.float64)
+        target_scores = np.zeros(asteroid_count, dtype=np.float64)
 
-        threat_summary: PrimaryThreatSummary | None = None
-        target_summary: PrimaryTargetSummary | None = None
-        ship_features: dict[str, float] | None = None
+        batch_buffer = (
+            np.empty(
+                (asteroid_count, self._max_per_asteroid_inputs),
+                dtype=np.float64,
+            )
+            if asteroid_count > 0 and self._max_per_asteroid_inputs > 0
+            else None
+        )
 
-        def ensure_summaries() -> tuple[
-            PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]
-        ]:
-            nonlocal threat_summary, target_summary, ship_features
-            if (
-                threat_summary is None
-                or target_summary is None
-                or ship_features is None
-            ):
-                computed_threat, computed_target, computed_features = (
-                    summarize_threat_and_target(
-                        sa=sa,
-                        kinematics=kinematics,
-                        threat_scores=threat_scores,
-                        target_scores=target_scores,
-                        ship_context=ship_context,
-                        settings=self._settings,
-                    )
-                )
-                threat_summary = computed_threat
-                target_summary = computed_target
-                ship_features = computed_features
-            assert threat_summary is not None
-            assert target_summary is not None
-            assert ship_features is not None
-            return threat_summary, target_summary, ship_features
+        summaries: (
+            tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]
+            | None
+        ) = None
 
         for compiled in self._nodes:
             node = compiled.node
             engine = compiled.engine
+            node_name = node.name
+            input_keys = node.input_keys
 
             if node.scope == "per_asteroid":
                 if asteroid_count == 0:
                     empty = np.empty(0, dtype=np.float64)
-                    per_asteroid_outputs[node.name] = empty
-                    per_asteroid_map[node.name] = empty
+                    per_asteroid_outputs[node_name] = empty
+                    per_asteroid_map[node_name] = empty
                     continue
 
-                columns: list[npt.NDArray[np.float64]] = []
-                for key in node.input_keys:
-                    if key in per_asteroid_map:
-                        columns.append(per_asteroid_map[key])
-                    elif key in broadcast_cache:
-                        columns.append(broadcast_cache[key])
-                    elif key in ship_outputs:
-                        array = np.full(
+                assert batch_buffer is not None
+                input_count = len(input_keys)
+                batch_view = batch_buffer[:, :input_count]
+
+                for column_index, key in enumerate(input_keys):
+                    column_array = per_asteroid_map.get(key)
+                    if column_array is None:
+                        column_array = broadcast_cache.get(key)
+                    if column_array is None:
+                        ship_value = ship_outputs.get(key)
+                        if ship_value is None:
+                            if summaries is None:
+                                summaries = self._build_summaries(
+                                    sa,
+                                    kinematics,
+                                    threat_scores,
+                                    target_scores,
+                                    ship_context,
+                                )
+                            assert summaries is not None
+                            ship_value = summaries[2].get(key)
+                            if ship_value is None:
+                                raise KeyError(
+                                    f"Per-asteroid node '{node_name}' "
+                                    + f"requested unknown input key '{key}'."
+                                )
+                        column_array = np.full(
                             asteroid_count,
-                            ship_outputs[key],
+                            ship_value,
                             dtype=np.float64,
                         )
-                        broadcast_cache[key] = array
-                        columns.append(array)
-                    else:
-                        _, _, active_ship_features = ensure_summaries()
-                        if key in active_ship_features:
-                            array = np.full(
-                                asteroid_count,
-                                active_ship_features[key],
-                                dtype=np.float64,
-                            )
-                            broadcast_cache[key] = array
-                            columns.append(array)
-                        else:
-                            raise KeyError(
-                                f"Per-asteroid node '{node.name}' requested "
-                                + f"unknown input key '{key}'."
-                            )
+                        broadcast_cache[key] = column_array
+                    batch_view[:, column_index] = column_array
 
-                batch_inputs = np.column_stack(columns)
                 scores = engine.infer_batch(
-                    batch_inputs,
+                    batch_view,
                     fallback_default=node.fallback_default,
                 )
-                per_asteroid_outputs[node.name] = scores
-                per_asteroid_map[node.name] = scores
+                per_asteroid_outputs[node_name] = scores
+                per_asteroid_map[node_name] = scores
 
-                if node.name == "asteroid_threat":
+                if node.role == "threat":
                     threat_scores = scores
-                elif node.name == "asteroid_target":
+                elif node.role == "target":
                     target_scores = scores
 
             else:
-                _, _, active_ship_features = ensure_summaries()
+                if summaries is None:
+                    summaries = self._build_summaries(
+                        sa,
+                        kinematics,
+                        threat_scores,
+                        target_scores,
+                        ship_context,
+                    )
+                assert summaries is not None
+                active_ship_features = summaries[2]
 
                 input_vector: list[float] = []
-                for key in node.input_keys:
+                for key in input_keys:
                     if key in ship_outputs:
                         input_vector.append(ship_outputs[key])
                     elif key in active_ship_features:
                         input_vector.append(active_ship_features[key])
                     else:
                         raise KeyError(
-                            f"Ship node '{node.name}' requested unknown "
-                            f"input key '{key}'."
+                            f"Ship node '{node_name}' requested unknown "
+                            + f"input key '{key}'."
                         )
 
                 scalar_out = engine.infer(
                     input_vector,
                     fallback_default=node.fallback_default,
                 )
-                ship_outputs[node.name] = scalar_out
-                active_ship_features[node.name] = scalar_out
-                broadcast_cache.pop(node.name, None)
+                ship_outputs[node_name] = scalar_out
+                active_ship_features[node_name] = scalar_out
+                broadcast_cache.pop(node_name, None)
 
-        final_threat, final_target, _ = ensure_summaries()
+        if summaries is None:
+            summaries = self._build_summaries(
+                sa,
+                kinematics,
+                threat_scores,
+                target_scores,
+                ship_context,
+            )
+
+        assert summaries is not None
 
         return DagExecutionResult(
             ship_outputs=ship_outputs,
             per_asteroid_outputs=per_asteroid_outputs,
             kinematics=kinematics,
-            threat_summary=final_threat,
-            target_summary=final_target,
+            threat_summary=summaries[0],
+            target_summary=summaries[1],
         )
