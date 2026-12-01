@@ -169,4 +169,5 @@ def load_resumption_workspace(
         saved_state=hydrated_state,
         rng=rng,
         master_seed=payload["master_seed"],
+        time_saver=time_saver,
     )
