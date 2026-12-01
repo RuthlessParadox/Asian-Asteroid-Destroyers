@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
 EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
+EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
 
 
 def get_periodic_logbook_filename(generation: int) -> str:
@@ -38,6 +39,10 @@ def get_periodic_logbook_filename(generation: int) -> str:
 
 def get_periodic_history_filename(generation: int) -> str:
     return f"history_gen_{generation}.parquet"
+
+
+def get_periodic_times_filename(generation: int) -> str:
+    return f"times_gen_{generation}.parquet"
 
 
 class CheckpointPayload(TypedDict):
@@ -111,6 +116,12 @@ class EmergencySaver:
             last_known_history_logger.save_parquet(history_path)
             print(f"   -> Hall of fame history saved to: {history_path}")
 
+        last_known_time_saver = self._last_known_state.time_saver
+        if last_known_time_saver is not None:
+            times_path = self.output_directory / EMERGENCY_TIMES_FILENAME
+            last_known_time_saver.save_parquet(times_path)
+            print(f"   -> Training times saved to: {times_path}")
+
         runtime_path = self.output_directory / EMERGENCY_RUNTIME_FILENAME
         payload_data: CheckpointPayload = {
             "algorithm_path": self._algorithm_path,
@@ -164,6 +175,12 @@ def make_checkpoint_saver(
                     path / get_periodic_history_filename(generation)
                 )
 
+            current_time_saver = current_state.time_saver
+            if current_time_saver is not None:
+                current_time_saver.save_parquet(
+                    path / get_periodic_times_filename(generation)
+                )
+
             runtime_name = get_periodic_runtime_filename(generation)
             runtime_path = path / runtime_name
             payload_data: CheckpointPayload = {
@@ -203,6 +220,7 @@ def _safely_delete_generation_files(directory: Path, generation: int) -> None:
         directory / get_periodic_runtime_filename(generation),
         directory / get_periodic_logbook_filename(generation),
         directory / get_periodic_history_filename(generation),
+        directory / get_periodic_times_filename(generation),
     ]
     for target in targets:
         try:

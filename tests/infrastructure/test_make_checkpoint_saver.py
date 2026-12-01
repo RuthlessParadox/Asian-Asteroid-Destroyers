@@ -15,6 +15,7 @@ from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
     Statistics,
+    TimeSaver,
     TrainingResult,
     build_toolbox,
     get_individual_class,
@@ -24,13 +25,18 @@ from asian_asteroid_destroyers.infrastructure import (
     get_periodic_history_filename,
     get_periodic_logbook_filename,
     get_periodic_runtime_filename,
+    get_periodic_times_filename,
     make_checkpoint_saver,
 )
 
 if TYPE_CHECKING:
     import pytest
 
-    from asian_asteroid_destroyers.evokit import GenerationStats, Population
+    from asian_asteroid_destroyers.evokit import (
+        GenerationStats,
+        Population,
+        Timer,
+    )
     from asian_asteroid_destroyers.infrastructure import CheckpointPayload
 
 
@@ -46,8 +52,10 @@ def _dummy_algorithm(
     workers: int | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
+    training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
     checkpoint_callback: object = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
@@ -63,8 +71,10 @@ def _dummy_algorithm(
         workers,
         hall_of_fame,
         statistics,
+        training_timer,
         logbook,
         history_logger,
+        time_saver,
         checkpoint_callback,
         initial_population,
         start_generation,
@@ -99,6 +109,7 @@ def _make_training_result(
     *,
     with_logbook: bool = True,
     with_history: bool = True,
+    with_times: bool = True,
     generation: int = 1,
 ) -> TrainingResult:
     statistics = Statistics()
@@ -115,10 +126,17 @@ def _make_training_result(
         assert history_logger is not None
         history_logger.record(generation, hall_of_fame)
 
+    time_saver: TimeSaver | None = None
+    if with_times:
+        time_saver = TimeSaver()
+        assert time_saver is not None
+        time_saver.record(generation, 1.0)
+
     return TrainingResult(
         final_population=population,
         logbook=logbook,
         history_logger=history_logger,
+        time_saver=time_saver,
         hall_of_fame=hall_of_fame,
     )
 
@@ -163,7 +181,7 @@ def test_skips_non_interval_generations(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_saves_runtime_logbook_history_and_pointer_on_interval(
+def test_saves_runtime_logbook_history_times_and_pointer_on_interval(
     tmp_path: Path,
 ) -> None:
     rng = np.random.default_rng(99)
@@ -184,11 +202,13 @@ def test_saves_runtime_logbook_history_and_pointer_on_interval(
     runtime_path = tmp_path / runtime_name
     logbook_path = tmp_path / get_periodic_logbook_filename(10)
     history_path = tmp_path / get_periodic_history_filename(10)
+    times_path = tmp_path / get_periodic_times_filename(10)
     pointer_path = tmp_path / POINTER_FILENAME
 
     assert runtime_path.is_file()
     assert logbook_path.is_file()
     assert history_path.is_file()
+    assert times_path.is_file()
     assert pointer_path.is_file()
     assert pointer_path.read_text(encoding="utf-8") == runtime_name
 
@@ -214,8 +234,11 @@ def test_saves_runtime_logbook_history_and_pointer_on_interval(
     history_df = pl.read_parquet(history_path)  # type: ignore[arg-type]
     assert history_df["generation"].to_list() == [10]
 
+    times_df = pl.read_parquet(times_path)  # type: ignore[arg-type]
+    assert times_df["generation"].to_list() == [10]
 
-def test_handles_optional_none_logbook_and_history_logger(
+
+def test_handles_optional_none_logbook_and_history_logger_and_time_saver(
     tmp_path: Path,
 ) -> None:
     rng = np.random.default_rng(1)
@@ -232,6 +255,7 @@ def test_handles_optional_none_logbook_and_history_logger(
         hall_of_fame,
         with_logbook=False,
         with_history=False,
+        with_times=False,
         generation=5,
     )
 
@@ -240,6 +264,7 @@ def test_handles_optional_none_logbook_and_history_logger(
     assert (tmp_path / get_periodic_runtime_filename(5)).is_file()
     assert not (tmp_path / get_periodic_logbook_filename(5)).exists()
     assert not (tmp_path / get_periodic_history_filename(5)).exists()
+    assert not (tmp_path / get_periodic_times_filename(5)).exists()
 
 
 def test_pruning_keeps_current_previous_and_milestones_only(
@@ -269,6 +294,7 @@ def test_pruning_keeps_current_previous_and_milestones_only(
         assert (tmp_path / get_periodic_runtime_filename(generation)).is_file()
         assert (tmp_path / get_periodic_logbook_filename(generation)).is_file()
         assert (tmp_path / get_periodic_history_filename(generation)).is_file()
+        assert (tmp_path / get_periodic_times_filename(generation)).is_file()
 
     for pruned_generation in range(10, 100, 10):
         assert not (
@@ -279,6 +305,9 @@ def test_pruning_keeps_current_previous_and_milestones_only(
         ).exists()
         assert not (
             tmp_path / get_periodic_history_filename(pruned_generation)
+        ).exists()
+        assert not (
+            tmp_path / get_periodic_times_filename(pruned_generation)
         ).exists()
 
     assert (tmp_path / POINTER_FILENAME).read_text(
@@ -474,7 +503,7 @@ def test_generation_zero_is_checkpointed_and_treated_as_milestone(
     assert (tmp_path / get_periodic_runtime_filename(30)).is_file()
 
 
-def test_pruning_succeeds_without_logbook_or_history_files(
+def test_pruning_succeeds_without_logbook_or_history_or_times_files(
     tmp_path: Path,
 ) -> None:
     rng = np.random.default_rng(404)
@@ -493,6 +522,7 @@ def test_pruning_succeeds_without_logbook_or_history_files(
             hall_of_fame,
             with_logbook=False,
             with_history=False,
+            with_times=False,
             generation=generation,
         )
         callback(generation, state)

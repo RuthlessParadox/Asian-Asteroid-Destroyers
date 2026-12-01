@@ -12,6 +12,8 @@ from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
     Statistics,
+    Timer,
+    TimeSaver,
     build_toolbox,
     get_individual_class,
     run_nsga_evolution,
@@ -20,10 +22,12 @@ from asian_asteroid_destroyers.infrastructure import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
     EMERGENCY_RUNTIME_FILENAME,
+    EMERGENCY_TIMES_FILENAME,
     ResumptionWorkspace,
     get_periodic_history_filename,
     get_periodic_logbook_filename,
     get_periodic_runtime_filename,
+    get_periodic_times_filename,
     load_resumption_workspace,
     make_checkpoint_saver,
     update_active_pointer,
@@ -85,27 +89,32 @@ def _write_checkpoint(
         pickle.dump(payload, handle)
 
 
-def _build_logbook_and_history(
+def _build_logbook_and_history_and_times(
     population: Population,
     generations: list[int],
-) -> tuple[Logbook, HistoryLogger]:
+) -> tuple[Logbook, HistoryLogger, TimeSaver]:
     statistics = Statistics()
     hall_of_fame = HallOfFame()
     hall_of_fame.update(population)
 
     logbook = Logbook()
     history = HistoryLogger()
+    times = TimeSaver()
     for generation in generations:
         logbook.record(generation, statistics.compile(population))
         history.record(generation, hall_of_fame)
-    return logbook, history
+        times.record(generation, 1.0)
+    return logbook, history, times
 
 
 def test_load_resumption_workspace_from_active_pointer(tmp_path: Path) -> None:
     population = _make_population(weights=(1.0, -1.0), count=3)
     hall_of_fame = HallOfFame()
     hall_of_fame.update(population)
-    logbook, history = _build_logbook_and_history(population, [5, 10])
+    logbook, history, times = _build_logbook_and_history_and_times(
+        population,
+        [5, 10],
+    )
 
     rng = np.random.default_rng(12345)
     _ = rng.random(4)
@@ -132,6 +141,7 @@ def test_load_resumption_workspace_from_active_pointer(tmp_path: Path) -> None:
     )
     logbook.save_parquet(tmp_path / get_periodic_logbook_filename(10))
     history.save_parquet(tmp_path / get_periodic_history_filename(10))
+    times.save_parquet(tmp_path / get_periodic_times_filename(10))
 
     update_active_pointer(tmp_path, generation_10_name)
 
@@ -158,6 +168,10 @@ def test_load_resumption_workspace_from_active_pointer(tmp_path: Path) -> None:
     assert saved_history is not None
     assert saved_history.dataframe["generation"].to_list() == [5, 10]
 
+    saved_times = workspace.saved_state.time_saver
+    assert saved_times is not None
+    assert saved_times.dataframe["generation"].to_list() == [5, 10]
+
     expected_next = rng.random(5)
     actual_next = workspace.rng.random(5)
     np.testing.assert_allclose(actual_next, expected_next)
@@ -169,7 +183,10 @@ def test_load_resumption_workspace_without_pointer_prefers_emergency(
     population = _make_population(count=2)
     hall_of_fame = HallOfFame()
     hall_of_fame.update(population)
-    logbook, history = _build_logbook_and_history(population, [7])
+    logbook, history, times = _build_logbook_and_history_and_times(
+        population,
+        [7],
+    )
     rng = np.random.default_rng(77)
 
     _write_checkpoint(
@@ -201,6 +218,7 @@ def test_load_resumption_workspace_without_pointer_prefers_emergency(
     )
     logbook.save_parquet(tmp_path / EMERGENCY_LOGBOOK_FILENAME)
     history.save_parquet(tmp_path / EMERGENCY_HISTORY_FILENAME)
+    times.save_parquet(tmp_path / EMERGENCY_TIMES_FILENAME)
 
     workspace = load_resumption_workspace(tmp_path)
 
@@ -212,6 +230,9 @@ def test_load_resumption_workspace_without_pointer_prefers_emergency(
     saved_history = workspace.saved_state.history_logger
     assert saved_history is not None
     assert saved_history.dataframe["generation"].to_list() == [7]
+    saved_times = workspace.saved_state.time_saver
+    assert saved_times is not None
+    assert saved_times.dataframe["generation"].to_list() == [7]
 
 
 def test_load_resumption_workspace_without_pointer_selects_highest_generation(
@@ -238,6 +259,7 @@ def test_load_resumption_workspace_without_pointer_selects_highest_generation(
     assert workspace.saved_state.logbook is None
     assert workspace.saved_state.history_logger is None
     assert workspace.saved_state.hall_of_fame is None
+    assert workspace.saved_state.time_saver is None
 
 
 def test_load_resumption_workspace_missing_checkpoints_raises(
@@ -308,8 +330,10 @@ def test_checkpoint_saver_and_resumption_round_trip(tmp_path: Path) -> None:
         workers=1,
         hall_of_fame=HallOfFame(),
         statistics=Statistics(),
+        training_timer=Timer(),
         logbook=Logbook(),
         history_logger=HistoryLogger(),
+        time_saver=TimeSaver(),
         checkpoint_callback=saver,
     )
 
@@ -328,8 +352,10 @@ def test_checkpoint_saver_and_resumption_round_trip(tmp_path: Path) -> None:
         workers=1,
         hall_of_fame=workspace.saved_state.hall_of_fame,
         statistics=Statistics(),
+        training_timer=Timer(),
         logbook=workspace.saved_state.logbook,
         history_logger=workspace.saved_state.history_logger,
+        time_saver=workspace.saved_state.time_saver,
         initial_population=workspace.saved_state.final_population,
         start_generation=workspace.last_generation + 1,
     )
@@ -341,13 +367,16 @@ def test_checkpoint_saver_and_resumption_round_trip(tmp_path: Path) -> None:
     resumed_history = resumed_result.history_logger
     assert resumed_history is not None
     assert resumed_history.dataframe["generation"].to_list() == [0, 1, 2, 3, 4]
+    resumed_times = resumed_result.time_saver
+    assert resumed_times is not None
+    assert resumed_times.dataframe["generation"].to_list() == [1, 2, 3, 4]
 
 
 def test_load_resumption_workspace_partial_parquet_artifacts(
     tmp_path: Path,
 ) -> None:
     population = _make_population(count=2)
-    logbook, _ = _build_logbook_and_history(population, [4])
+    logbook, _, _ = _build_logbook_and_history_and_times(population, [4])
     rng = np.random.default_rng(101)
 
     checkpoint_name = get_periodic_runtime_filename(4)
@@ -369,6 +398,7 @@ def test_load_resumption_workspace_partial_parquet_artifacts(
     assert saved_logbook is not None
     assert saved_logbook.dataframe["generation"].to_list() == [4]
     assert workspace.saved_state.history_logger is None
+    assert workspace.saved_state.time_saver is None
 
 
 def test_load_resumption_workspace_negative_and_decimal_weights(

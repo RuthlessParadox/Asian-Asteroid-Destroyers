@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from .individual import Individual
     from .logbook import Logbook
     from .statistics import Statistics
+    from .time_saver import TimeSaver
+    from .timer import Timer
     from .toolbox import Toolbox
     from .types import Population
 
@@ -24,6 +26,7 @@ class TrainingResult(NamedTuple):
     final_population: Population
     logbook: Logbook | None
     history_logger: HistoryLogger | None
+    time_saver: TimeSaver | None
     hall_of_fame: HallOfFame | None
 
 
@@ -47,8 +50,10 @@ class EvolutionAlgorithm(Protocol[R_co]):
         workers: int | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
+        training_timer: Timer | None = None,
         logbook: Logbook | None = None,
         history_logger: HistoryLogger | None = None,
+        time_saver: TimeSaver | None = None,
         checkpoint_callback: Callable[[int, R_co], None] | None = None,
         initial_population: Population | None = None,
         start_generation: int = 1,
@@ -67,8 +72,10 @@ def run_nsga_evolution(
     workers: int | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
+    training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
@@ -114,12 +121,17 @@ def run_nsga_evolution(
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=None,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=None,
                 checkpoint_callback=checkpoint_callback,
             )
 
         for generation in range(start_generation, generations + 1):
+            if training_timer is not None and time_saver is not None:
+                training_timer.start()
+
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
@@ -145,8 +157,10 @@ def run_nsga_evolution(
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=training_timer,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=time_saver,
                 checkpoint_callback=checkpoint_callback,
             )
 
@@ -154,6 +168,7 @@ def run_nsga_evolution(
         final_population=population,
         logbook=logbook,
         history_logger=history_logger,
+        time_saver=time_saver,
         hall_of_fame=hall_of_fame,
     )
 
@@ -286,10 +301,15 @@ def _record_generation_metrics(
     population: Population,
     hall_of_fame: HallOfFame | None,
     statistics: Statistics | None,
+    training_timer: Timer | None,
     logbook: Logbook | None,
     history_logger: HistoryLogger | None,
+    time_saver: TimeSaver | None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None,
 ) -> None:
+    if training_timer is not None and time_saver is not None:
+        time_saver.record(generation, training_timer.stop())
+
     if hall_of_fame is not None:
         hall_of_fame.update(population)
 
@@ -306,6 +326,7 @@ def _record_generation_metrics(
                 final_population=population,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=time_saver,
                 hall_of_fame=hall_of_fame,
             ),
         )

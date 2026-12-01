@@ -10,14 +10,17 @@ import polars as pl
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
+    TimeSaver,
     TrainingResult,
 )
 
 from .checkpointing import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
+    EMERGENCY_TIMES_FILENAME,
     get_periodic_history_filename,
     get_periodic_logbook_filename,
+    get_periodic_times_filename,
 )
 from .parsing import extract_generation_number
 from .unpickling import MainHydratingUnpickler
@@ -90,11 +93,15 @@ def load_resumption_workspace(
     if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME:
         logbook_path = experiment_directory / EMERGENCY_LOGBOOK_FILENAME
         history_path = experiment_directory / EMERGENCY_HISTORY_FILENAME
+        times_path = experiment_directory / EMERGENCY_TIMES_FILENAME
     else:
         logbook_path = experiment_directory / get_periodic_logbook_filename(
             last_generation,
         )
         history_path = experiment_directory / get_periodic_history_filename(
+            last_generation,
+        )
+        times_path = experiment_directory / get_periodic_times_filename(
             last_generation,
         )
 
@@ -120,10 +127,22 @@ def load_resumption_workspace(
             )
         )
 
+    rebuilt_times = None
+    if times_path.exists():
+        rebuilt_times = TimeSaver()
+        rebuilt_times.hydrate(
+            pl.read_parquet(
+                times_path,  # type: ignore[arg-type]
+                memory_map=True,  # type: ignore[arg-type]
+                low_memory=True,  # type: ignore[arg-type]
+            )
+        )
+
     hydrated_state = TrainingResult(
         final_population=payload["final_population"],
         logbook=rebuilt_logbook,
         history_logger=rebuilt_history,
+        time_saver=rebuilt_times,
         hall_of_fame=payload["hall_of_fame"],
     )
 
