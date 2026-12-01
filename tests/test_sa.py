@@ -708,6 +708,143 @@ class TestSituationalAwarenessEdgeCases:
             (100.0, 139.0)
         )
 
+    def test_oblique_and_grazing_circle_collisions(self) -> None:
+        ship = _make_ship_data(
+            x=0.0,
+            y=0.0,
+            vx=0.0,
+            vy=0.0,
+            radius=10.0,
+            ship_id=1,
+        )
+        oblique_hit = _make_asteroid(
+            28.0,
+            12.0,
+            -10.0,
+            0.0,
+            size=2,
+            radius=10.0,
+        )
+        grazing_miss = _make_asteroid(
+            40.0,
+            25.0,
+            -10.0,
+            0.0,
+            size=2,
+            radius=10.0,
+        )
+        overlapping = _make_asteroid(9.0, 12.0, 5.0, 0.0, size=1, radius=10.0)
+        stationary_miss = _make_asteroid(
+            30.0,
+            0.0,
+            0.0,
+            0.0,
+            size=1,
+            radius=10.0,
+        )
+        state = _make_game_state(
+            ships=[ship],
+            asteroids=[
+                oblique_hit,
+                grazing_miss,
+                overlapping,
+                stationary_miss,
+            ],
+            map_size=(1000, 1000),
+            time=1.0,
+            frame=1,
+        )
+
+        sa = SituationalAwareness()
+        sa.update(ShipState(ship), state)
+
+        asteroids = sa.agent_ship.asteroids
+        assert asteroids[0].tti == pytest.approx(1.2)
+        assert asteroids[1].tti is None
+        assert asteroids[2].tti == pytest.approx(0.0)
+        assert asteroids[3].tti is None
+
+        soonest = sa.agent_ship.soonest_impact_n_asteroids(4)
+        assert [asteroid.index for asteroid in soonest] == [2, 0]
+
+    def test_circle_tti_edge_cases_moving_ship_tangent_and_wrap(self) -> None:
+        ship_right = _make_ship_data(
+            x=100.0,
+            y=100.0,
+            vx=30.0,
+            vy=0.0,
+            radius=10.0,
+            ship_id=1,
+        )
+        moving_relative_hit = _make_asteroid(
+            220.0,
+            100.0,
+            10.0,
+            0.0,
+            size=2,
+            radius=10.0,
+        )
+        tangent_hit = _make_asteroid(
+            160.0,
+            120.0,
+            0.0,
+            0.0,
+            size=2,
+            radius=10.0,
+        )
+        parallel_miss = _make_asteroid(
+            160.0,
+            130.0,
+            30.0,
+            0.0,
+            size=1,
+            radius=10.0,
+        )
+        state_right = _make_game_state(
+            ships=[ship_right],
+            asteroids=[moving_relative_hit, tangent_hit, parallel_miss],
+            map_size=(1000, 1000),
+            time=1.0,
+            frame=1,
+        )
+
+        sa_right = SituationalAwareness()
+        sa_right.update(ShipState(ship_right), state_right)
+
+        asteroids_right = sa_right.agent_ship.asteroids
+        assert asteroids_right[0].tti == pytest.approx(5.0)
+        assert asteroids_right[1].tti == pytest.approx(2.0)
+        assert asteroids_right[2].tti is None
+
+        ship_left = _make_ship_data(
+            x=100.0,
+            y=100.0,
+            vx=-30.0,
+            vy=0.0,
+            radius=10.0,
+            ship_id=1,
+        )
+        wrapped_hit = _make_asteroid(
+            960.0,
+            100.0,
+            10.0,
+            0.0,
+            size=2,
+            radius=10.0,
+        )
+        state_wrap = _make_game_state(
+            ships=[ship_left],
+            asteroids=[wrapped_hit],
+            map_size=(1000, 1000),
+            time=2.0,
+            frame=2,
+        )
+
+        sa_wrap = SituationalAwareness()
+        sa_wrap.update(ShipState(ship_left), state_wrap)
+
+        assert sa_wrap.agent_ship.asteroids[0].tti == pytest.approx(3.0)
+
 
 class TestSituationalAwarenessProperties:
     @given(
