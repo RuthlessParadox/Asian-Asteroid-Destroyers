@@ -18,7 +18,6 @@ from .checkpointing import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
     EMERGENCY_TIMES_FILENAME,
-    CheckpointPayload,
     get_periodic_history_filename,
     get_periodic_logbook_filename,
     get_periodic_times_filename,
@@ -44,7 +43,6 @@ class ResumptionWorkspace(NamedTuple):
     last_generation: int
     saved_state: TrainingResult
     rng: np.random.Generator
-    time_saver: TimeSaver
     master_seed: int
 
 
@@ -104,19 +102,7 @@ def load_resumption_workspace(
             last_generation,
         )
         times_path = experiment_directory / get_periodic_times_filename(
-            last_generation
-        )
-
-    time_saver = TimeSaver()
-    workspace = load_resumption_workspace(experiment_directory)
-
-    if times_path.exists():
-        time_saver.hydrate(
-            pl.read_parquet(
-                times_path,
-                memory_map=True,
-                low_memory=True,
-            )
+            last_generation,
         )
 
     rebuilt_logbook = None

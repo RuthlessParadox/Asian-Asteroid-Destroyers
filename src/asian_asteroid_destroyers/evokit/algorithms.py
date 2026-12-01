@@ -7,8 +7,6 @@ import numpy as np
 from pathos.multiprocessing import ProcessPool
 
 from .seeding import derive_generation_seed
-from .time_saver import TimeSaver
-from .training_timer import TrainingTimer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, MutableSequence
@@ -19,35 +17,9 @@ if TYPE_CHECKING:
     from .logbook import Logbook
     from .statistics import Statistics
     from .time_saver import TimeSaver
-
-    # from .time_saver import TimeSaver
+    from .timer import Timer
     from .toolbox import Toolbox
-
-    # from .training_timer import TrainingTimer
     from .types import Population
-
-
-class TimedEvolutionAlgorithm(Protocol):
-    def __call__(
-        self,
-        toolbox: Toolbox,
-        cx_pb: float,
-        mut_pb: float,
-        generations: int,
-        population_size: int,
-        *,
-        seed: int | np.random.Generator | None = None,
-        hall_of_fame: HallOfFame | None = None,
-        statistics: Statistics | None = None,
-        logbook: Logbook | None = None,
-        history_logger: HistoryLogger | None = None,
-        checkpoint_callback: Callable[[int, TrainingResult], None]
-        | None = None,
-        initial_population: Population | None = None,
-        start_generation: int = 1,
-        training_timer: TrainingTimer | None = None,
-        time_saver: TimeSaver | None = None,
-    ) -> TrainingResult: ...
 
 
 class TrainingResult(NamedTuple):
@@ -77,98 +49,14 @@ class EvolutionAlgorithm(Protocol[R_co]):
         workers: int | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
+        training_timer: Timer | None = None,
         logbook: Logbook | None = None,
         history_logger: HistoryLogger | None = None,
+        time_saver: TimeSaver | None = None,
         checkpoint_callback: Callable[[int, R_co], None] | None = None,
         initial_population: Population | None = None,
         start_generation: int = 1,
     ) -> R_co: ...
-
-
-def run_simple_evolution(
-    toolbox: Toolbox,
-    cx_pb: float,
-    mut_pb: float,
-    generations: int,
-    population_size: int,
-    *,
-    seed: int | np.random.Generator | None = None,
-    hall_of_fame: HallOfFame | None = None,
-    statistics: Statistics | None = None,
-    logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
-    checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
-    initial_population: Population | None = None,
-    start_generation: int = 1,
-    time_saver: TimeSaver | None = None,
-    training_timer: TrainingTimer | None = None,
-) -> TrainingResult:
-    _validate_parameters(
-        cx_pb,
-        mut_pb,
-        generations,
-        population_size,
-        initial_population,
-        start_generation,
-    )
-    if training_timer is None:
-        training_timer = TrainingTimer()
-    if time_saver is None:
-        time_saver = TimeSaver()
-    rng = (
-        seed
-        if isinstance(seed, np.random.Generator)
-        else np.random.default_rng(seed)
-    )
-
-    if initial_population is not None:
-        population = initial_population
-    else:
-        population = toolbox.population(population_size)
-        _evaluate_invalid_fitness(
-            toolbox,
-            population,
-            generation_seed=int(rng.integers(0, 2**31 - 1)),
-        )
-
-        _record_generation_metrics(
-            generation=0,
-            population=population,
-            hall_of_fame=hall_of_fame,
-            statistics=statistics,
-            logbook=logbook,
-            history_logger=history_logger,
-            checkpoint_callback=checkpoint_callback,
-        )
-
-    for generation in range(start_generation, generations + 1):
-        offspring = list(toolbox.select(population, len(population)))
-        offspring = [toolbox.clone(individual) for individual in offspring]
-
-        _apply_crossover(toolbox, offspring, cx_pb, rng)
-        _apply_mutation(toolbox, offspring, mut_pb, rng)
-
-        _evaluate_invalid_fitness(
-            toolbox, offspring, generation_seed=int(rng.integers(0, 2**31 - 1))
-        )
-        population = offspring
-
-        _record_generation_metrics(
-            generation=generation,
-            population=population,
-            hall_of_fame=hall_of_fame,
-            statistics=statistics,
-            logbook=logbook,
-            history_logger=history_logger,
-            checkpoint_callback=checkpoint_callback,
-        )
-
-    return TrainingResult(
-        final_population=population,
-        logbook=logbook,
-        history_logger=history_logger,
-        hall_of_fame=hall_of_fame,
-    )
 
 
 def run_nsga_evolution(
@@ -183,13 +71,13 @@ def run_nsga_evolution(
     workers: int | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
+    training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
-    time_saver:TimeSaver| None = None,
-    training_timer: TrainingTimer | None = None,
 ) -> TrainingResult:
     _validate_parameters(
         cx_pb,
@@ -199,10 +87,6 @@ def run_nsga_evolution(
         initial_population,
         start_generation,
     )
-    if training_timer is None:
-        training_timer = TrainingTimer()
-    if time_saver is None:
-        time_saver = TimeSaver()
 
     resolved_master_seed = (
         master_seed
@@ -236,13 +120,17 @@ def run_nsga_evolution(
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=None,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=None,
                 checkpoint_callback=checkpoint_callback,
             )
 
         for generation in range(start_generation, generations + 1):
-            training_timer.start_timer()
+            if training_timer is not None and time_saver is not None:
+                training_timer.start()
+
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
@@ -262,15 +150,16 @@ def run_nsga_evolution(
                 [*population, *offspring],
                 population_size,
             )
-            elapsed_time = training_timer.stop_timer()
-            time_saver.record(generation, elapsed_time)
+
             _record_generation_metrics(
                 generation=generation,
                 population=population,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
+                training_timer=training_timer,
                 logbook=logbook,
                 history_logger=history_logger,
+                time_saver=time_saver,
                 checkpoint_callback=checkpoint_callback,
             )
 
@@ -333,23 +222,6 @@ def _validate_parameters(
             f"The length of 'initial_population' ({len(initial_population)}) "
             + f"does not match 'population_size' ({population_size})."
         )
-
-
-def _evaluate_invalid_fitness(
-    toolbox: Toolbox, population: Population, generation_seed: int
-) -> None:
-    invalid_individuals = [
-        individual for individual in population if not individual.fitness.valid
-    ]
-    if not invalid_individuals:
-        return
-
-    fitness = toolbox.map(
-        lambda individual: toolbox.evaluate(individual, generation_seed),
-        invalid_individuals,
-    )
-    for individual, fitness in zip(invalid_individuals, fitness):
-        individual.fitness.values = fitness
 
 
 def _create_process_pool(workers: int | None) -> ProcessPool:
@@ -427,10 +299,15 @@ def _record_generation_metrics(
     population: Population,
     hall_of_fame: HallOfFame | None,
     statistics: Statistics | None,
+    training_timer: Timer | None,
     logbook: Logbook | None,
     history_logger: HistoryLogger | None,
+    time_saver: TimeSaver | None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None,
 ) -> None:
+    if training_timer is not None and time_saver is not None:
+        time_saver.record(generation, training_timer.stop())
+
     if hall_of_fame is not None:
         hall_of_fame.update(population)
 
