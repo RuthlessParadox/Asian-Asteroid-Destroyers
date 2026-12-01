@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 __all__ = [
     "FlatGenome",
     "NodeScope",
+    "NodeRole",
     "MFParam",
     "MFParamTriangular",
     "MFParamTrapezoidal",
@@ -36,6 +37,7 @@ __all__ = [
 
 FlatGenome = list[float]
 NodeScope = Literal["per_asteroid", "ship"]
+NodeRole = Literal["threat", "target"]
 
 
 class MFParam(Protocol):
@@ -106,6 +108,7 @@ class SubsystemNode(NamedTuple):
     input_keys: tuple[str, ...]
     subsystem: SubsystemChromosome
     fallback_default: float = 0.0
+    role: NodeRole | None = None
 
 
 class ControllerChromosome(NamedTuple):
@@ -122,12 +125,26 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
     *earlier* nodes in `chromosome.nodes`.
     """
     seen_nodes: set[str] = set()
+    seen_roles: set[NodeRole] = set()
 
     for node in chromosome.nodes:
         if not node.name:
             raise ValueError("SubsystemNode.name must be a non-empty string.")
         if node.name in seen_nodes:
             raise ValueError(f"Duplicate SubsystemNode name '{node.name}'.")
+
+        role = node.role
+        if role is not None:
+            if role in seen_roles:
+                raise ValueError(
+                    f"Duplicate SubsystemNode role '{role}' on node "
+                    + f"'{node.name}'."
+                )
+            if role in ("threat", "target") and node.scope != "per_asteroid":
+                raise ValueError(
+                    f"Node '{node.name}' with role '{role}' must have "
+                    + f"scope='per_asteroid', got scope='{node.scope}'."
+                )
 
         subsystem = node.subsystem
         if subsystem.inputs_count <= 0:
@@ -169,6 +186,8 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
                     )
 
         seen_nodes.add(node.name)
+        if role is not None:
+            seen_roles.add(role)
 
 
 def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
@@ -352,6 +371,7 @@ def hydrate_chromosome_blueprint(
                 input_keys=node_template.input_keys,
                 subsystem=hydrated_subsystem,
                 fallback_default=node_template.fallback_default,
+                role=node_template.role,
             )
         )
 
@@ -510,6 +530,7 @@ def get_default_controller_template() -> ControllerChromosome:
             "asteroid_path_align_norm",
         ),
         fallback_default=0.0,
+        role="threat",
         subsystem=SubsystemChromosome(
             inputs_count=4,
             membership_function_pool=make_unit_pool(),
@@ -548,6 +569,7 @@ def get_default_controller_template() -> ControllerChromosome:
             "asteroid_threat",
         ),
         fallback_default=0.0,
+        role="target",
         subsystem=SubsystemChromosome(
             inputs_count=4,
             membership_function_pool=make_unit_pool(),
