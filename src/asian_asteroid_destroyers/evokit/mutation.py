@@ -7,17 +7,17 @@ import numpy as np
 from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
+    clamp_gate_array_in_place,
+    create_gate_indices,
     create_geometry_repair_maps,
-    repair_geometry_invariants,
+    flatten_chromosome,
+    repair_geometry_array_in_place,
 )
 
 from .individual import Individual
 
 if TYPE_CHECKING:
-    from asian_asteroid_destroyers.chromosomes import (
-        ControllerChromosome,
-        FlatGenome,
-    )
+    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
     from .types import MutationOperator
 
@@ -31,46 +31,40 @@ def mut_fuzzy_gaussian(
     gate_flip_probability: float = 0.1,
 ) -> MutationOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
+    gate_indices = create_gate_indices(template)
+    genome_length = len(flatten_chromosome(template))
 
-    gate_indices: list[int] = []
-    current_index = 0
-    for blueprint in (
-        template.thrust_offensive,
-        template.thrust_defensive,
-        template.turn_offensive,
-        template.turn_defensive,
-        template.threat_gate,
-    ):
-        for param in blueprint.membership_function_pool:
-            current_index += len(param)
-        for rule in blueprint.rules:
-            current_index += len(rule.consequent_coefficients) + 1
-            gate_indices.append(current_index)
-            current_index += 1
+    non_gate_mask = np.ones(genome_length, dtype=bool)
+    if gate_indices.size > 0:
+        non_gate_mask[gate_indices] = False
 
     def mut_fuzzy_gaussian_wrapper(
         individual: Individual,
     ) -> tuple[Individual]:
         genes = np.array(individual, dtype=np.float64)
-        param_mask = rng.random(size=genes.size) < independent_probability
-        for gate_index in gate_indices:
-            param_mask[gate_index] = False
+        mutation_draws = rng.random(size=genes.size) < independent_probability
+        param_mask = mutation_draws & non_gate_mask
 
-        if np.any(param_mask):
-            noise = rng.normal(mu, sigma, size=genes.size)
-            genes[param_mask] += noise[param_mask]
+        active_count = np.count_nonzero(param_mask)
+        if active_count > 0:
+            genes[param_mask] += rng.normal(mu, sigma, size=active_count)
 
-        for gate_index in gate_indices:
-            if rng.random() < gate_flip_probability:
-                genes[gate_index] = 1.0 - genes[gate_index]
+        if gate_indices.size > 0:
+            flip_mask = (
+                rng.random(size=gate_indices.size) < gate_flip_probability
+            )
+            if np.any(flip_mask):
+                flipped_indices = gate_indices[flip_mask]
+                genes[flipped_indices] = 1.0 - genes[flipped_indices]
 
-        genes_flat: FlatGenome = genes.tolist()  # pyright: ignore[reportAny]
-
-        individual[:] = repair_geometry_invariants(
-            genes_flat,
+        clamp_gate_array_in_place(genes, gate_indices)
+        repair_geometry_array_in_place(
+            genes,
             triangular_array,
             trapezoidal_array,
         )
+
+        individual[:] = genes.tolist()
 
         return (individual,)
 
