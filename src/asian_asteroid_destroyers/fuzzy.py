@@ -14,6 +14,43 @@ __all__ = ["RuleEvaluationResult", "TSKInferenceEngine"]
 
 _EPSILON: Final[float] = 1e-10
 
+_IsActive = bool
+_ActiveMask = float
+_MembershipFunctionType = int
+_InputIndex = int
+_Parameter = float
+_InverseLeftSpan = float
+_InverseRightSpan = float
+_TriangularClause = tuple[
+    _MembershipFunctionType,
+    _InputIndex,
+    _Parameter,
+    _Parameter,
+    _Parameter,
+    _InverseLeftSpan,
+    _InverseRightSpan,
+]
+_TrapezoidalClause = tuple[
+    _MembershipFunctionType,
+    _InputIndex,
+    _Parameter,
+    _Parameter,
+    _Parameter,
+    _Parameter,
+    _InverseLeftSpan,
+    _InverseRightSpan,
+]
+_ScalarClause = _TriangularClause | _TrapezoidalClause
+_Coefficient = float
+_Offset = float
+_CompiledScalarRule = tuple[
+    _IsActive,
+    _ActiveMask,
+    tuple[_ScalarClause, ...],
+    tuple[_Coefficient, ...],
+    _Offset,
+]
+
 
 class RuleEvaluationResult(NamedTuple):
     firing_strength: float
