@@ -10,9 +10,8 @@ import polars as pl
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
+    TimeSaver,
     TrainingResult,
-    time_saver,
-    training_timer,
 )
 
 from .checkpointing import (
@@ -39,8 +38,6 @@ if TYPE_CHECKING:
 
     from .checkpointing import CheckpointPayload
 
-    from asian_asteroid_destroyers.evokit import TimeSaver, TrainingTimer
-
 
 class ResumptionWorkspace(NamedTuple):
     algorithm: EvolutionAlgorithm[TrainingResult]
@@ -49,7 +46,6 @@ class ResumptionWorkspace(NamedTuple):
     rng: np.random.Generator
     time_saver: TimeSaver
     master_seed: int
-
 
 def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
     try:
@@ -107,7 +103,8 @@ def load_resumption_workspace(
             last_generation,
         )
         times_path = experiment_directory / get_periodic_times_filename(
-            last_generation)
+            last_generation
+        )
 
     time_saver = TimeSaver()
     workspace = load_resumption_workspace(experiment_directory)
@@ -148,14 +145,13 @@ def load_resumption_workspace(
         logbook=rebuilt_logbook,
         history_logger=rebuilt_history,
         hall_of_fame=payload["hall_of_fame"],
+        time_saver=time_saver,
     )
 
     bit_generator = np.random.PCG64()
     setattr(bit_generator, "state", payload["rng_state"])
     rng = np.random.Generator(bit_generator)
-    time_saver = workspace.time_saver
-    training_timer = TrainingTimer()
-    start_generation = workspace.last_generation + 1
+
     return ResumptionWorkspace(
         algorithm=algorithm,
         last_generation=last_generation,

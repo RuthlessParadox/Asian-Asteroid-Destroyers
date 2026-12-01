@@ -33,8 +33,10 @@ EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
 EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
 EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
 
+
 def get_periodic_times_filename(generation: int) -> str:
     return f"logbook_{generation}_times.parquet"
+
 
 def get_periodic_logbook_filename(generation: int) -> str:
     return f"logbook_gen_{generation}.parquet"
@@ -52,7 +54,6 @@ class CheckpointPayload(TypedDict):
     rng_state: Mapping[str, object]
     master_seed: int
 
-    _time_saver: TimeSaver
 
 class EmergencySaver:
     __slots__: tuple[str, ...] = (
@@ -62,7 +63,6 @@ class EmergencySaver:
         "_rng",
         "_algorithm_path",
         "_master_seed",
-        "_time_saver",
     )
 
     output_directory: Path
@@ -71,7 +71,6 @@ class EmergencySaver:
     _rng: np.random.Generator
     _algorithm_path: str
     _master_seed: int
-    _time_saver: TimeSaver
 
     def __init__(
         self,
@@ -79,8 +78,6 @@ class EmergencySaver:
         rng: np.random.Generator,
         algorithm: EvolutionAlgorithm[TrainingResult],
         master_seed: int,
-        time_saver: TimeSaver
-
     ) -> None:
         self.output_directory = Path(output_directory)
         self._last_known_state = None
@@ -88,7 +85,6 @@ class EmergencySaver:
         self._rng = rng
         self._algorithm_path = f"{algorithm.__module__}.{algorithm.__name__}"
         self._master_seed = master_seed
-        self._time_saver = time_saver
 
     def update_state(self, generation: int, state: TrainingResult) -> None:
         self._last_known_generation = generation
@@ -99,9 +95,6 @@ class EmergencySaver:
             f"\nSignal {signum} (Ctrl+C) captured. "
             + "Executing emergency save sequence..."
         )
-        times_path = self.output_directory / EMERGENCY_TIMES_FILENAME
-        self._time_saver.save_parquet(times_path)
-        print(f" -> Generation timings saved to: {times_path} ")
         if self._last_known_state is None:
             print("No generation checkpoints available yet. Exiting.")
             sys.exit(1)
@@ -130,7 +123,6 @@ class EmergencySaver:
             "final_population": self._last_known_state.final_population,
             "hall_of_fame": self._last_known_state.hall_of_fame,
             "rng_state": self._rng.bit_generator.state,
-            "_time_saver": self._time_saver,
             "master_seed": self._master_seed,
         }
         with gzip.open(runtime_path, "wb") as file:
@@ -166,7 +158,9 @@ def make_checkpoint_saver(
         if generation % save_interval == 0:
             print(f"Saving periodic checkpoint for generation {generation}...")
 
-            current_times_path = path / get_periodic_history_filename(generation)
+            current_times_path = path / get_periodic_history_filename(
+                generation
+            )
             time_saver.save_parquet(current_times_path)
 
             current_logbook = current_state.logbook
@@ -190,7 +184,6 @@ def make_checkpoint_saver(
                 "hall_of_fame": current_state.hall_of_fame,
                 "rng_state": rng.bit_generator.state,
                 "master_seed": master_seed,
-                "_time_saver": time_saver,
             }
             with gzip.open(runtime_path, "wb") as file:
                 pickle.dump(payload_data, file)
