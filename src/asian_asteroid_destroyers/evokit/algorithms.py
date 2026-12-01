@@ -7,6 +7,8 @@ import numpy as np
 from pathos.multiprocessing import ProcessPool
 
 from .seeding import derive_generation_seed
+from .time_saver import TimeSaver
+from .training_timer import TrainingTimer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, MutableSequence
@@ -20,7 +22,6 @@ if TYPE_CHECKING:
 
     # from .time_saver import TimeSaver
     from .toolbox import Toolbox
-    from .training_timer import TrainingTimer
 
     # from .training_timer import TrainingTimer
     from .types import Population
@@ -54,7 +55,6 @@ class TrainingResult(NamedTuple):
     logbook: Logbook | None
     history_logger: HistoryLogger | None
     hall_of_fame: HallOfFame | None
-    time_saver: TimeSaver | None
 
 
 R_co = TypeVar("R_co", bound=TrainingResult, covariant=True)
@@ -111,6 +111,10 @@ def run_simple_evolution(
         initial_population,
         start_generation,
     )
+    if training_timer is None:
+        training_timer = TrainingTimer()
+    if time_saver is None:
+        time_saver = TimeSaver()
     rng = (
         seed
         if isinstance(seed, np.random.Generator)
@@ -134,7 +138,6 @@ def run_simple_evolution(
             statistics=statistics,
             logbook=logbook,
             history_logger=history_logger,
-            time_saver=time_saver,
             checkpoint_callback=checkpoint_callback,
         )
 
@@ -150,9 +153,6 @@ def run_simple_evolution(
         )
         population = offspring
 
-        if training_timer is not None and time_saver is not None:
-            elapsed_time = training_timer.stop_timer()
-            time_saver.record(generation, elapsed_time)
         _record_generation_metrics(
             generation=generation,
             population=population,
@@ -160,7 +160,6 @@ def run_simple_evolution(
             statistics=statistics,
             logbook=logbook,
             history_logger=history_logger,
-            time_saver=time_saver,
             checkpoint_callback=checkpoint_callback,
         )
 
@@ -169,7 +168,6 @@ def run_simple_evolution(
         logbook=logbook,
         history_logger=history_logger,
         hall_of_fame=hall_of_fame,
-        time_saver=time_saver,
     )
 
 
@@ -190,8 +188,8 @@ def run_nsga_evolution(
     checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
+    time_saver:TimeSaver| None = None,
     training_timer: TrainingTimer | None = None,
-    time_saver: TimeSaver | None = None,
 ) -> TrainingResult:
     _validate_parameters(
         cx_pb,
@@ -201,6 +199,11 @@ def run_nsga_evolution(
         initial_population,
         start_generation,
     )
+    if training_timer is None:
+        training_timer = TrainingTimer()
+    if time_saver is None:
+        time_saver = TimeSaver()
+
     resolved_master_seed = (
         master_seed
         if master_seed is not None
@@ -235,13 +238,11 @@ def run_nsga_evolution(
                 statistics=statistics,
                 logbook=logbook,
                 history_logger=history_logger,
-                time_saver=time_saver,
                 checkpoint_callback=checkpoint_callback,
             )
 
         for generation in range(start_generation, generations + 1):
-            if training_timer is not None and time_saver is not None:
-                training_timer.start_timer()
+            training_timer.start_timer()
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
@@ -261,9 +262,8 @@ def run_nsga_evolution(
                 [*population, *offspring],
                 population_size,
             )
-            if training_timer is not None and time_saver is not None:
-                elapsed_time = training_timer.stop_timer()
-                time_saver.record(generation, elapsed_time)
+            elapsed_time = training_timer.stop_timer()
+            time_saver.record(generation, elapsed_time)
             _record_generation_metrics(
                 generation=generation,
                 population=population,
@@ -271,7 +271,6 @@ def run_nsga_evolution(
                 statistics=statistics,
                 logbook=logbook,
                 history_logger=history_logger,
-                time_saver=time_saver,
                 checkpoint_callback=checkpoint_callback,
             )
 
@@ -280,7 +279,6 @@ def run_nsga_evolution(
         logbook=logbook,
         history_logger=history_logger,
         hall_of_fame=hall_of_fame,
-        time_saver=time_saver,
     )
 
 
@@ -431,7 +429,6 @@ def _record_generation_metrics(
     statistics: Statistics | None,
     logbook: Logbook | None,
     history_logger: HistoryLogger | None,
-    time_saver: TimeSaver | None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None,
 ) -> None:
     if hall_of_fame is not None:
@@ -451,6 +448,5 @@ def _record_generation_metrics(
                 logbook=logbook,
                 history_logger=history_logger,
                 hall_of_fame=hall_of_fame,
-                time_saver=time_saver,
             ),
         )

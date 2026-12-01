@@ -47,6 +47,7 @@ class ResumptionWorkspace(NamedTuple):
     time_saver: TimeSaver
     master_seed: int
 
+
 def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
     try:
         module_path, function_name = path_str.rsplit(".", 1)
@@ -140,12 +141,22 @@ def load_resumption_workspace(
             )
         )
 
+    rebuilt_times = None
+    if times_path.exists():
+        rebuilt_times = TimeSaver()
+        rebuilt_times.hydrate(
+            pl.read_parquet(
+                times_path,  # type: ignore[arg-type]
+                memory_map=True,  # type: ignore[arg-type]
+                low_memory=True,  # type: ignore[arg-type]
+            )
+        )
+
     hydrated_state = TrainingResult(
         final_population=payload["final_population"],
         logbook=rebuilt_logbook,
         history_logger=rebuilt_history,
         hall_of_fame=payload["hall_of_fame"],
-        time_saver=time_saver,
     )
 
     bit_generator = np.random.PCG64()
@@ -158,5 +169,4 @@ def load_resumption_workspace(
         saved_state=hydrated_state,
         rng=rng,
         master_seed=payload["master_seed"],
-        time_saver=time_saver,
     )

@@ -25,7 +25,6 @@ if TYPE_CHECKING:
         EvolutionAlgorithm,
         HallOfFame,
         Population,
-        TimeSaver,
         TrainingResult,
     )
 
@@ -33,10 +32,8 @@ EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
 EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
 EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
 
-
 def get_periodic_times_filename(generation: int) -> str:
     return f"logbook_{generation}_times.parquet"
-
 
 def get_periodic_logbook_filename(generation: int) -> str:
     return f"logbook_gen_{generation}.parquet"
@@ -95,6 +92,7 @@ class EmergencySaver:
             f"\nSignal {signum} (Ctrl+C) captured. "
             + "Executing emergency save sequence..."
         )
+
         if self._last_known_state is None:
             print("No generation checkpoints available yet. Exiting.")
             sys.exit(1)
@@ -145,7 +143,6 @@ def make_checkpoint_saver(
     output_directory: str | os.PathLike[str],
     rng: np.random.Generator,
     algorithm: EvolutionAlgorithm[TrainingResult],
-    time_saver: TimeSaver,
     master_seed: int,
     save_interval: int = 10,
 ) -> Callable[[int, TrainingResult], None]:
@@ -157,11 +154,6 @@ def make_checkpoint_saver(
     def saver_callback(generation: int, current_state: TrainingResult) -> None:
         if generation % save_interval == 0:
             print(f"Saving periodic checkpoint for generation {generation}...")
-
-            current_times_path = path / get_periodic_history_filename(
-                generation
-            )
-            time_saver.save_parquet(current_times_path)
 
             current_logbook = current_state.logbook
             if current_logbook is not None:
@@ -214,7 +206,7 @@ def _safely_delete_generation_files(directory: Path, generation: int) -> None:
         directory / get_periodic_runtime_filename(generation),
         directory / get_periodic_logbook_filename(generation),
         directory / get_periodic_history_filename(generation),
-        directory / get_periodic_history_filename(generation),
+        directory / get_periodic_times_filename(generation),
     ]
     for target in targets:
         try:
