@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -13,20 +13,38 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FlatGenome",
+    "NodeScope",
+    "NodeRole",
+    "MFParam",
     "MFParamTriangular",
     "MFParamTrapezoidal",
     "RuleGene",
     "SubsystemChromosome",
+    "SubsystemNode",
     "ControllerChromosome",
+    "validate_dag_topology",
     "compile_subsystem",
     "flatten_chromosome",
     "hydrate_chromosome_blueprint",
     "create_geometry_repair_maps",
+    "create_gate_indices",
+    "clamp_gate_array_in_place",
+    "clamp_gate_genes",
+    "repair_geometry_array_in_place",
     "repair_geometry_invariants",
     "get_default_controller_template",
 ]
 
 FlatGenome = list[float]
+NodeScope = Literal["per_asteroid", "ship"]
+NodeRole = Literal["threat", "target"]
+
+
+class MFParam(Protocol):
+    """Structural contract for evolvable membership function parameter genes."""
+
+    @property
+    def gene_count(self) -> int: ...
 
 
 class MFParamTriangular(NamedTuple):
@@ -35,6 +53,12 @@ class MFParamTriangular(NamedTuple):
     left: float
     center: float
     right: float
+
+    GENE_COUNT: Final[int] = 3
+
+    @property
+    def gene_count(self) -> int:
+        return self.GENE_COUNT
 
 
 class MFParamTrapezoidal(NamedTuple):
@@ -45,15 +69,21 @@ class MFParamTrapezoidal(NamedTuple):
     right_peak: float
     right_base: float
 
+    GENE_COUNT: Final[int] = 4
+
+    @property
+    def gene_count(self) -> int:
+        return self.GENE_COUNT
+
 
 class RuleGene(NamedTuple):
     """Encapsulates a variable-arity TSK rule structure with an activation gate.
 
     Attributes:
         antecedents: List of tuples mapping (input_matrix_index, mf_index).
-        consequent_coefficients: Linear scale weights matching inputs.
+        consequent_coefficients: Linear scale weights matching subsystem inputs.
         consequent_offset: Intercept/bias value for the TSK equation.
-        activation_gate: Continuous value ∈ [0.0, 1.0]. If <= 0.5, rule is dead.
+        activation_gate: Continuous value ∈ [0.0, 1.0]. If > 0.5, rule is active.
     """
 
     antecedents: list[tuple[int, int]]
@@ -63,23 +93,105 @@ class RuleGene(NamedTuple):
 
 
 class SubsystemChromosome(NamedTuple):
-    """Evolvable chromosome blueprint block for a singular output system."""
+    """Evolvable chromosome blueprint block for a single TSK inference system."""
 
-    membership_function_pool: list[MFParamTriangular | MFParamTrapezoidal]
+    inputs_count: int
+    membership_function_pool: list[MFParam]
     rules: list[RuleGene]
 
 
-class ControllerChromosome(NamedTuple):
-    """The master chromosome bundle injected directly into the controller."""
+class SubsystemNode(NamedTuple):
+    """Declarative node within the controller's topologically ordered fuzzy DAG."""
 
-    thrust_offensive: SubsystemChromosome
-    thrust_defensive: SubsystemChromosome
-    turn_offensive: SubsystemChromosome
-    turn_defensive: SubsystemChromosome
-    threat_gate: SubsystemChromosome
+    name: str
+    scope: NodeScope
+    input_keys: tuple[str, ...]
+    subsystem: SubsystemChromosome
+    fallback_default: float = 0.0
+    role: NodeRole | None = None
+
+
+class ControllerChromosome(NamedTuple):
+    """Topologically ordered DAG of fuzzy subsystems forming the controller."""
+
+    nodes: tuple[SubsystemNode, ...]
+
+
+def validate_dag_topology(chromosome: ControllerChromosome) -> None:
+    """Validates node uniqueness, rule dimensions, and acyclic ordering.
+
+    Nodes are evaluated sequentially in `chromosome.nodes` order. A node may
+    depend on external/aggregated context keys or on outputs produced by
+    *earlier* nodes in `chromosome.nodes`.
+    """
+    seen_nodes: set[str] = set()
+    seen_roles: set[NodeRole] = set()
+
+    for node in chromosome.nodes:
+        if not node.name:
+            raise ValueError("SubsystemNode.name must be a non-empty string.")
+        if node.name in seen_nodes:
+            raise ValueError(f"Duplicate SubsystemNode name '{node.name}'.")
+
+        role = node.role
+        if role is not None:
+            if role in seen_roles:
+                raise ValueError(
+                    f"Duplicate SubsystemNode role '{role}' on node "
+                    + f"'{node.name}'."
+                )
+            if role in ("threat", "target") and node.scope != "per_asteroid":
+                raise ValueError(
+                    f"Node '{node.name}' with role '{role}' must have "
+                    + f"scope='per_asteroid', got scope='{node.scope}'."
+                )
+
+        subsystem = node.subsystem
+        if subsystem.inputs_count <= 0:
+            raise ValueError(
+                f"Node '{node.name}' must have inputs_count > 0, "
+                + f"got {subsystem.inputs_count}."
+            )
+        if len(node.input_keys) != subsystem.inputs_count:
+            raise ValueError(
+                f"Node '{node.name}' has {len(node.input_keys)} input_keys "
+                + f"but subsystem.inputs_count is {subsystem.inputs_count}."
+            )
+        if not subsystem.rules:
+            raise ValueError(
+                f"Node '{node.name}' must define at least one RuleGene."
+            )
+
+        pool_size = len(subsystem.membership_function_pool)
+        for rule_index, rule in enumerate(subsystem.rules):
+            if len(rule.consequent_coefficients) != subsystem.inputs_count:
+                raise ValueError(
+                    f"Node '{node.name}' rule {rule_index} has "
+                    + f"{len(rule.consequent_coefficients)} "
+                    + "consequent_coefficients but expected "
+                    + f"{subsystem.inputs_count}."
+                )
+            for input_index, membership_function_index in rule.antecedents:
+                if not (0 <= input_index < subsystem.inputs_count):
+                    raise ValueError(
+                        f"Node '{node.name}' rule {rule_index} references "
+                        + f"out-of-range input_index {input_index} for "
+                        + f"inputs_count={subsystem.inputs_count}."
+                    )
+                if not (0 <= membership_function_index < pool_size):
+                    raise ValueError(
+                        f"Node '{node.name}' rule {rule_index} references "
+                        + f"out-of-range mf_index {membership_function_index} "
+                        + f"for pool_size={pool_size}."
+                    )
+
+        seen_nodes.add(node.name)
+        if role is not None:
+            seen_roles.add(role)
 
 
 def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
+    """Compiles a `SubsystemChromosome` into a vectorized `TSKInferenceEngine`."""
     pool = blueprint.membership_function_pool
     pool_size = len(pool)
 
@@ -94,7 +206,7 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
                 param.center,
                 param.right,
             ]
-        else:
+        elif isinstance(param, MFParamTrapezoidal):
             membership_function_types[index] = 1
             membership_function_params[index, :] = [
                 param.left_base,
@@ -102,9 +214,11 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
                 param.right_peak,
                 param.right_base,
             ]
+        else:
+            raise ValueError("unknown membership function type")
 
     rules_count = len(blueprint.rules)
-    inputs_count = len(blueprint.rules[0].consequent_coefficients)
+    inputs_count = blueprint.inputs_count
 
     antecedent_map = np.zeros((rules_count, inputs_count), dtype=np.intp)
     coefficients = np.zeros((rules_count, inputs_count), dtype=np.float64)
@@ -119,6 +233,7 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
             rule.consequent_coefficients
         ):
             coefficients[rule_index, input_index] = coefficient
+
         offsets[rule_index] = rule.consequent_offset
         activation_masks[rule_index] = (
             1.0 if rule.activation_gate > 0.5 else 0.0
@@ -136,34 +251,36 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
     )
 
 
+def _flatten_subsystem(
+    blueprint: SubsystemChromosome,
+    target: FlatGenome,
+) -> None:
+    for param in blueprint.membership_function_pool:
+        if isinstance(param, MFParamTriangular):
+            target.extend([param.left, param.center, param.right])
+        elif isinstance(param, MFParamTrapezoidal):
+            target.extend(
+                [
+                    param.left_base,
+                    param.left_peak,
+                    param.right_peak,
+                    param.right_base,
+                ],
+            )
+        else:
+            raise ValueError("unknown membership function type")
+
+    for rule in blueprint.rules:
+        target.extend(rule.consequent_coefficients)
+        target.append(rule.consequent_offset)
+        target.append(rule.activation_gate)
+
+
 def flatten_chromosome(chromosome: ControllerChromosome) -> FlatGenome:
+    """Flattens all DAG subsystem blueprints into a single float genome."""
     flat_genes: FlatGenome = []
-
-    for blueprint in (
-        chromosome.thrust_offensive,
-        chromosome.thrust_defensive,
-        chromosome.turn_offensive,
-        chromosome.turn_defensive,
-        chromosome.threat_gate,
-    ):
-        for param in blueprint.membership_function_pool:
-            if isinstance(param, MFParamTriangular):
-                flat_genes.extend([param.left, param.center, param.right])
-            else:
-                flat_genes.extend(
-                    [
-                        param.left_base,
-                        param.left_peak,
-                        param.right_peak,
-                        param.right_base,
-                    ],
-                )
-
-        for rule in blueprint.rules:
-            flat_genes.extend(rule.consequent_coefficients)
-            flat_genes.append(rule.consequent_offset)
-            flat_genes.append(rule.activation_gate)
-
+    for node in chromosome.nodes:
+        _flatten_subsystem(node.subsystem, flat_genes)
     return flat_genes
 
 
@@ -172,15 +289,9 @@ def _hydrate_subsystem(
     start_index: int,
     template: SubsystemChromosome,
 ) -> tuple[SubsystemChromosome, int]:
-    """Decodes a single subsystem chunk from the sequential float array.
-
-    Marches an explicit index pointer through the array based on the
-    geometric types and rules present in the provided structural template.
-    """
+    """Decodes a single subsystem chunk from a sequential float sequence."""
     index = start_index
-    hydrated_membership_functions: list[
-        MFParamTriangular | MFParamTrapezoidal
-    ] = []
+    hydrated_membership_functions: list[MFParam] = []
 
     for membership_function_template in template.membership_function_pool:
         if isinstance(membership_function_template, MFParamTriangular):
@@ -192,7 +303,7 @@ def _hydrate_subsystem(
                 )
             )
             index += 3
-        else:
+        elif isinstance(membership_function_template, MFParamTrapezoidal):
             hydrated_membership_functions.append(
                 MFParamTrapezoidal(
                     left_base=flat_genes[index],
@@ -202,15 +313,16 @@ def _hydrate_subsystem(
                 )
             )
             index += 4
+        else:
+            raise ValueError("unknown membership function type")
 
     hydrated_rules: list[RuleGene] = []
-
     for rule_template in template.rules:
         coefficient_count = len(rule_template.consequent_coefficients)
-
-        coefficients: list[float] = []
-        for coefficient_i in range(coefficient_count):
-            coefficients.append(flat_genes[index + coefficient_i])
+        coefficients = [
+            flat_genes[index + coefficient_index]
+            for coefficient_index in range(coefficient_count)
+        ]
         index += coefficient_count
 
         offset = flat_genes[index]
@@ -221,7 +333,7 @@ def _hydrate_subsystem(
 
         hydrated_rules.append(
             RuleGene(
-                antecedents=rule_template.antecedents,
+                antecedents=rule_template.antecedents.copy(),
                 consequent_coefficients=coefficients,
                 consequent_offset=offset,
                 activation_gate=gate,
@@ -230,6 +342,7 @@ def _hydrate_subsystem(
 
     return (
         SubsystemChromosome(
+            inputs_count=template.inputs_count,
             membership_function_pool=hydrated_membership_functions,
             rules=hydrated_rules,
         ),
@@ -241,77 +354,60 @@ def hydrate_chromosome_blueprint(
     flat_genes: Sequence[float],
     template: ControllerChromosome,
 ) -> ControllerChromosome:
-    """Hydrates a flat sequence of float genes into a structured chromosome object.
+    """Hydrates a flat sequence of float genes into a `ControllerChromosome`."""
+    hydrated_nodes: list[SubsystemNode] = []
+    current_index = 0
 
-    Uses a template structural architecture to reconstruct separate sub-system
-    inference models with full compile-time static type safety.
-    """
-    thrust_offensive, next_index = _hydrate_subsystem(
-        flat_genes,
-        0,
-        template.thrust_offensive,
-    )
-    thrust_defensive, next_index = _hydrate_subsystem(
-        flat_genes,
-        next_index,
-        template.thrust_defensive,
-    )
-    turn_offensive, next_index = _hydrate_subsystem(
-        flat_genes,
-        next_index,
-        template.turn_offensive,
-    )
-    turn_defensive, next_index = _hydrate_subsystem(
-        flat_genes,
-        next_index,
-        template.turn_defensive,
-    )
-    threat_gate, last_idx = _hydrate_subsystem(
-        flat_genes,
-        next_index,
-        template.threat_gate,
-    )
+    for node_template in template.nodes:
+        hydrated_subsystem, current_index = _hydrate_subsystem(
+            flat_genes,
+            current_index,
+            node_template.subsystem,
+        )
+        hydrated_nodes.append(
+            SubsystemNode(
+                name=node_template.name,
+                scope=node_template.scope,
+                input_keys=node_template.input_keys,
+                subsystem=hydrated_subsystem,
+                fallback_default=node_template.fallback_default,
+                role=node_template.role,
+            )
+        )
 
-    if last_idx != len(flat_genes):
+    if current_index != len(flat_genes):
         raise ValueError(
             "Chromosome gene count mismatch. Expected index pointer to finish "
             + f"at array boundary {len(flat_genes)}, "
-            + f"but terminated at {last_idx}."
+            + f"but terminated at {current_index}."
         )
 
-    return ControllerChromosome(
-        thrust_offensive=thrust_offensive,
-        thrust_defensive=thrust_defensive,
-        turn_offensive=turn_offensive,
-        turn_defensive=turn_defensive,
-        threat_gate=threat_gate,
-    )
+    return ControllerChromosome(nodes=tuple(hydrated_nodes))
 
 
 def create_geometry_repair_maps(
     template: ControllerChromosome,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
-    subsystems = (
-        template.thrust_offensive,
-        template.thrust_defensive,
-        template.turn_offensive,
-        template.turn_defensive,
-        template.threat_gate,
-    )
-
+    """Builds index arrays for triangular (3-point) and trapezoidal (4-point) MFs."""
     triangular_indices: list[list[int]] = []
     trapezoidal_indices: list[list[int]] = []
 
     current_index = 0
-    for blueprint in subsystems:
+    for node in template.nodes:
+        blueprint = node.subsystem
         for param in blueprint.membership_function_pool:
-            param_len = len(param)
-            index_range = list(range(current_index, current_index + param_len))
-            if param_len == 3:
-                triangular_indices.append(index_range)
-            elif param_len == 4:
-                trapezoidal_indices.append(index_range)
-            current_index += param_len
+            param_length = param.gene_count
+            if isinstance(param, MFParamTriangular):
+                triangular_indices.append(
+                    list(range(current_index, current_index + param_length))
+                )
+            elif isinstance(param, MFParamTrapezoidal):
+                trapezoidal_indices.append(
+                    list(range(current_index, current_index + param_length))
+                )
+            else:
+                raise ValueError("unknown membership function type")
+            current_index += param_length
 
         for rule in blueprint.rules:
             current_index += len(rule.consequent_coefficients) + 2
@@ -330,149 +426,372 @@ def create_geometry_repair_maps(
     return triangular_array, trapezoidal_array
 
 
+def create_gate_indices(
+    template: ControllerChromosome,
+) -> npt.NDArray[np.intp]:
+    """Builds a 1D index array of `activation_gate` gene positions in a flat genome."""
+    gate_indices: list[int] = []
+    current_index = 0
+
+    for node in template.nodes:
+        blueprint = node.subsystem
+        for param in blueprint.membership_function_pool:
+            current_index += param.gene_count
+        for rule in blueprint.rules:
+            current_index += len(rule.consequent_coefficients) + 1
+            gate_indices.append(current_index)
+            current_index += 1
+
+    return np.array(gate_indices, dtype=np.intp)
+
+
+def clamp_gate_array_in_place(
+    genes: npt.NDArray[np.float64],
+    gate_indices: npt.NDArray[np.intp],
+) -> None:
+    """Clamps `activation_gate` entries in `genes` to `[0.0, 1.0]` in place."""
+    if gate_indices.size > 0:
+        genes[gate_indices] = np.clip(genes[gate_indices], 0.0, 1.0)
+
+
+def clamp_gate_genes(
+    flat_genes: Sequence[float],
+    gate_indices: npt.NDArray[np.intp],
+) -> FlatGenome:
+    """Clamps `activation_gate` genes in a flat genome sequence to `[0.0, 1.0]`."""
+    genes = np.array(flat_genes, dtype=np.float64)
+    clamp_gate_array_in_place(genes, gate_indices)
+    return genes.tolist()
+
+
+def repair_geometry_array_in_place(
+    genes: npt.NDArray[np.float64],
+    triangular_array: npt.NDArray[np.intp],
+    trapezoidal_array: npt.NDArray[np.intp],
+    min_width: float = 0.05,
+) -> None:
+    """Enforces non-decreasing MF vertex ordering on `genes` in place."""
+    for repair_map in (triangular_array, trapezoidal_array):
+        if repair_map.size > 0:
+            for column in range(repair_map.shape[1] - 1):
+                left_index = repair_map[:, column]
+                right_index = repair_map[:, column + 1]
+                genes[right_index] = np.maximum(
+                    genes[right_index],
+                    genes[left_index] + min_width,
+                )
+
+
 def repair_geometry_invariants(
     flat_genes: Sequence[float],
     triangular_array: npt.NDArray[np.intp],
     trapezoidal_array: npt.NDArray[np.intp],
     min_width: float = 0.05,
 ) -> FlatGenome:
+    """Enforces non-decreasing ordering with a minimum spacing across MF vertices."""
     genes = np.array(flat_genes, dtype=np.float64)
-
-    def _enforce_increasing(array: npt.NDArray[np.intp]) -> None:
-        if array.size > 0:
-            for i in range(array.shape[1] - 1):
-                genes[array[:, i + 1]] = np.maximum(
-                    genes[array[:, i + 1]],
-                    genes[array[:, i]] + min_width,
-                )
-
-    _enforce_increasing(triangular_array)
-    _enforce_increasing(trapezoidal_array)
-
-    return genes.tolist()  # pyright: ignore[reportAny]
+    repair_geometry_array_in_place(
+        genes,
+        triangular_array,
+        trapezoidal_array,
+        min_width=min_width,
+    )
+    return genes.tolist()
 
 
 def get_default_controller_template() -> ControllerChromosome:
-    def make_isolated_pool() -> list[MFParamTriangular | MFParamTrapezoidal]:
+    """Builds a default DAG template with per-asteroid threat/target scoring
+    feeding ship-level thrust, turn, threat-gate, fire, and mine nodes.
+    """
+
+    def make_unit_pool() -> list[MFParam]:
         return [
-            # --- Inputs 0: Normalized Angular Bearings / Headings ---
-            MFParamTrapezoidal(-1.0, -1.0, -0.25, 0.0),  # MF 0: Left
-            MFParamTriangular(-0.15, 0.0, 0.15),  # MF 1: Center
-            MFParamTrapezoidal(0.0, 0.25, 1.0, 1.0),  # MF 2: Right
-            # --- Inputs 1: Normalized Time-To-Impact / Distances ---
-            MFParamTrapezoidal(0.0, 0.0, 0.15, 0.3),  # MF 3: Close
-            MFParamTriangular(0.2, 0.4, 0.6),  # MF 4: Medium
-            MFParamTrapezoidal(0.5, 0.8, 1.0, 1.0),  # MF 5: Far
-            # --- Inputs 2: Normalized Velocities / Densities ---
-            MFParamTrapezoidal(-1.0, -1.0, -0.1, 0.0),  # MF 6: Neg/Low
-            MFParamTriangular(-0.06, 0.0, 0.06),  # MF 7: Zero/Mid
-            MFParamTrapezoidal(0.0, 0.1, 1.0, 1.0),  # MF 8: Pos/High
+            MFParamTrapezoidal(0.0, 0.0, 0.2, 0.4),  # 0: Low
+            MFParamTriangular(0.25, 0.5, 0.75),  # 1: Medium
+            MFParamTrapezoidal(0.6, 0.8, 1.0, 1.0),  # 2: High
         ]
 
-    # --- Offensive Thrust Subsystem ---
-    # Inputs: [normalized_error, norm_dist, norm_turn_rate_ship]
-    t_off_rules = [
-        RuleGene(
-            antecedents=[(0, 1), (1, 5), (2, 7)],
-            consequent_coefficients=[0.0, -0.2, 0.0],
-            consequent_offset=0.8,
-            activation_gate=1.0,
-        ),
-        RuleGene(
-            antecedents=[(0, 0), (1, 4), (2, 8)],
-            consequent_coefficients=[-0.1, 0.0, -0.05],
-            consequent_offset=0.3,
-            activation_gate=1.0,
-        ),
-    ]
+    def make_signed_pool() -> list[MFParam]:
+        return [
+            MFParamTrapezoidal(-1.0, -1.0, -0.25, 0.0),  # 0: Negative / Left
+            MFParamTriangular(-0.15, 0.0, 0.15),  # 1: Near Zero / Center
+            MFParamTrapezoidal(0.0, 0.25, 1.0, 1.0),  # 2: Positive / Right
+        ]
 
-    # --- Defensive Thrust Subsystem ---
-    # Inputs: [norm_lateral_threat, normalized_tti, norm_speed_ship]
-    t_def_rules = [
-        RuleGene(
-            antecedents=[(0, 1), (1, 3), (2, 8)],
-            consequent_coefficients=[0.0, 0.4, -0.3],
-            consequent_offset=-0.6,
-            activation_gate=1.0,
+    # 1. Per-asteroid threat score [0..1]
+    # Inputs: [norm_danger_time, norm_closing_speed, norm_size, norm_proximity_align]
+    threat_node = SubsystemNode(
+        name="asteroid_threat",
+        scope="per_asteroid",
+        input_keys=(
+            "asteroid_danger_time_norm",
+            "asteroid_closing_speed_norm",
+            "asteroid_size_norm",
+            "asteroid_path_align_norm",
         ),
-    ]
-
-    # --- Offensive Turn Subsystem ---
-    # Inputs: [normalized_error, norm_dist, norm_turn_rate_ship]
-    r_off_rules = [
-        RuleGene(
-            antecedents=[(0, 2), (1, 4), (2, 7)],
-            consequent_coefficients=[0.4, 0.0, -0.1],
-            consequent_offset=0.3,
-            activation_gate=1.0,
-        ),
-        RuleGene(
-            antecedents=[(0, 0), (1, 4), (2, 7)],
-            consequent_coefficients=[0.4, 0.0, -0.1],
-            consequent_offset=-0.3,
-            activation_gate=1.0,
-        ),
-    ]
-
-    # --- Defensive Turn Subsystem ---
-    # Inputs: [norm_lateral_threat, normalized_tti, norm_speed_ship]
-    r_def_rules = [
-        RuleGene(
-            antecedents=[(0, 0), (1, 3), (2, 7)],
-            consequent_coefficients=[-0.5, 0.0, 0.0],
-            consequent_offset=0.5,
-            activation_gate=1.0,
-        ),
-    ]
-
-    # --- Threat Gate Subsystem ---
-    # Inputs: [normalized_tti, norm_density]
-    # MF 3: TTI Close,  MF 5: TTI Far
-    # MF 6: Dense Low,  MF 8: Dense High
-    # Added MF 4 (TTI Medium) and MF 7 (Dense Medium) for transitional safety
-    gate_rules = [
-        # Rule 0: Critical TTI combined with high local density -> Panic Max
-        RuleGene(
-            antecedents=[(0, 3), (1, 8)],
-            consequent_coefficients=[-0.4, 0.3],
-            consequent_offset=0.8,
-            activation_gate=1.0,
-        ),
-        # Rule 1: Intermediate tracking -> Scale threat weight proportionally
-        RuleGene(
-            antecedents=[(0, 4), (1, 7)],
-            consequent_coefficients=[-0.2, 0.4],
-            consequent_offset=0.3,
-            activation_gate=1.0,
-        ),
-        # Rule 2: Clear skies / Low density -> Total Offensive Chase mode
-        RuleGene(
-            antecedents=[(0, 5), (1, 6)],
-            consequent_coefficients=[0.0, 0.0],
-            consequent_offset=0.0,
-            activation_gate=1.0,
-        ),
-    ]
-
-    return ControllerChromosome(
-        thrust_offensive=SubsystemChromosome(
-            membership_function_pool=make_isolated_pool(),
-            rules=t_off_rules,
-        ),
-        thrust_defensive=SubsystemChromosome(
-            membership_function_pool=make_isolated_pool(),
-            rules=t_def_rules,
-        ),
-        turn_offensive=SubsystemChromosome(
-            membership_function_pool=make_isolated_pool(),
-            rules=r_off_rules,
-        ),
-        turn_defensive=SubsystemChromosome(
-            membership_function_pool=make_isolated_pool(),
-            rules=r_def_rules,
-        ),
-        threat_gate=SubsystemChromosome(
-            membership_function_pool=make_isolated_pool(),
-            rules=gate_rules,
+        fallback_default=0.0,
+        role="threat",
+        subsystem=SubsystemChromosome(
+            inputs_count=4,
+            membership_function_pool=make_unit_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 2), (1, 2)],
+                    consequent_coefficients=[0.4, 0.4, 0.1, 0.1],
+                    consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1), (2, 2)],
+                    consequent_coefficients=[0.2, 0.2, 0.3, 0.1],
+                    consequent_offset=0.1,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[0.1, 0.0, 0.0, 0.0],
+                    consequent_offset=0.0,
+                    activation_gate=1.0,
+                ),
+            ],
         ),
     )
+
+    # 2. Per-asteroid offensive target suitability [0..1]
+    # Inputs: [norm_aim_error, norm_range, norm_size, ast_threat_score]
+    target_node = SubsystemNode(
+        name="asteroid_target",
+        scope="per_asteroid",
+        input_keys=(
+            "asteroid_aim_error_norm",
+            "asteroid_range_norm",
+            "asteroid_size_norm",
+            "asteroid_threat",
+        ),
+        fallback_default=0.0,
+        role="target",
+        subsystem=SubsystemChromosome(
+            inputs_count=4,
+            membership_function_pool=make_unit_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 0), (1, 1)],
+                    consequent_coefficients=[-0.3, -0.2, 0.3, 0.1],
+                    consequent_offset=0.6,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(1, 2)],
+                    consequent_coefficients=[-0.2, -0.3, 0.2, 0.0],
+                    consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    # 3. Ship-level threat gate [0..1]
+    # Inputs: [max_threat, field_threat_norm, norm_ship_speed]
+    threat_gate_node = SubsystemNode(
+        name="threat_gate",
+        scope="ship",
+        input_keys=(
+            "max_threat",
+            "field_threat_norm",
+            "ship_speed_norm",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_unit_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 2)],
+                    consequent_coefficients=[0.6, 0.2, 0.0],
+                    consequent_offset=0.3,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1), (1, 1)],
+                    consequent_coefficients=[0.3, 0.3, 0.0],
+                    consequent_offset=0.1,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0), (1, 0)],
+                    consequent_coefficients=[0.0, 0.0, 0.0],
+                    consequent_offset=0.0,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    # 4. Offensive & Defensive Thrust [-1..1]
+    thrust_offensive_node = SubsystemNode(
+        name="thrust_offensive",
+        scope="ship",
+        input_keys=(
+            "target_aim_error_signed",
+            "target_range_norm",
+            "ship_speed_norm",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_signed_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 1), (2, 0)],
+                    consequent_coefficients=[0.0, 0.2, -0.3],
+                    consequent_offset=0.7,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    thrust_defensive_node = SubsystemNode(
+        name="thrust_defensive",
+        scope="ship",
+        input_keys=(
+            "threat_bearing_signed",
+            "threat_danger_time_norm",
+            "threat_gate",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_signed_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(2, 2)],
+                    consequent_coefficients=[-0.2, 0.3, 0.4],
+                    consequent_offset=0.4,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    # 5. Offensive & Defensive Turn [-1..1]
+    turn_offensive_node = SubsystemNode(
+        name="turn_offensive",
+        scope="ship",
+        input_keys=(
+            "target_lead_error_signed",
+            "target_range_norm",
+            "ship_turn_rate_norm",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_signed_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 2)],
+                    consequent_coefficients=[0.8, 0.0, -0.2],
+                    consequent_offset=0.1,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[0.8, 0.0, -0.2],
+                    consequent_offset=-0.1,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    turn_defensive_node = SubsystemNode(
+        name="turn_defensive",
+        scope="ship",
+        input_keys=(
+            "threat_bearing_signed",
+            "threat_danger_time_norm",
+            "ship_turn_rate_norm",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_signed_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 2)],
+                    consequent_coefficients=[-0.8, 0.0, -0.2],
+                    consequent_offset=-0.2,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[-0.8, 0.0, -0.2],
+                    consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    # 6. Fire & Mine Desirability [0..1]
+    fire_node = SubsystemNode(
+        name="fire_desirability",
+        scope="ship",
+        input_keys=(
+            "best_target_score",
+            "target_aim_align_unit",
+            "ammo_ratio_norm",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_unit_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 1), (1, 2)],
+                    consequent_coefficients=[0.4, 0.4, 0.1],
+                    consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    mine_node = SubsystemNode(
+        name="mine_desirability",
+        scope="ship",
+        input_keys=(
+            "max_threat",
+            "field_threat_norm",
+            "threat_gate",
+        ),
+        fallback_default=0.0,
+        subsystem=SubsystemChromosome(
+            inputs_count=3,
+            membership_function_pool=make_unit_pool(),
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 2), (1, 1)],
+                    consequent_coefficients=[0.4, 0.3, 0.2],
+                    consequent_offset=0.1,
+                    activation_gate=1.0,
+                ),
+            ],
+        ),
+    )
+
+    chromosome = ControllerChromosome(
+        nodes=(
+            threat_node,
+            target_node,
+            threat_gate_node,
+            thrust_offensive_node,
+            thrust_defensive_node,
+            turn_offensive_node,
+            turn_defensive_node,
+            fire_node,
+            mine_node,
+        )
+    )
+    validate_dag_topology(chromosome)
+    return chromosome

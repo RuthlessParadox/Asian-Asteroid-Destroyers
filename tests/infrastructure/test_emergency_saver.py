@@ -13,6 +13,7 @@ from asian_asteroid_destroyers.evokit import (
     HallOfFame,
     HistoryLogger,
     Logbook,
+    TimeSaver,
     TrainingResult,
     get_individual_class,
 )
@@ -20,6 +21,7 @@ from asian_asteroid_destroyers.infrastructure import (
     EMERGENCY_HISTORY_FILENAME,
     EMERGENCY_LOGBOOK_FILENAME,
     EMERGENCY_RUNTIME_FILENAME,
+    EMERGENCY_TIMES_FILENAME,
     POINTER_FILENAME,
     EmergencySaver,
 )
@@ -27,12 +29,13 @@ from asian_asteroid_destroyers.infrastructure import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from asian_asteroid_destroyers.evokit import EvolutionAlgorithm
-    from asian_asteroid_destroyers.evokit.statistics import Statistics
-    from asian_asteroid_destroyers.evokit.toolbox import Toolbox
-    from asian_asteroid_destroyers.evokit.types import (
+    from asian_asteroid_destroyers.evokit import (
+        EvolutionAlgorithm,
         GenerationStats,
         Population,
+        Statistics,
+        Timer,
+        Toolbox,
     )
 
 
@@ -49,8 +52,10 @@ def _make_sample_algorithm() -> EvolutionAlgorithm[TrainingResult]:
         workers: int | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
+        training_timer: Timer | None = None,
         logbook: Logbook | None = None,
         history_logger: HistoryLogger | None = None,
+        time_saver: TimeSaver | None = None,
         checkpoint_callback: Callable[[int, TrainingResult], None]
         | None = None,
         initial_population: Population | None = None,
@@ -67,8 +72,10 @@ def _make_sample_algorithm() -> EvolutionAlgorithm[TrainingResult]:
             workers,
             hall_of_fame,
             statistics,
+            training_timer,
             logbook,
             history_logger,
+            time_saver,
             checkpoint_callback,
             initial_population,
             start_generation,
@@ -175,6 +182,7 @@ def test_handle_interrupt_saves_runtime_population_hof_and_rng_state(
         final_population=population,
         logbook=None,
         history_logger=None,
+        time_saver=None,
         hall_of_fame=hall_of_fame,
     )
 
@@ -200,6 +208,7 @@ def test_handle_interrupt_saves_runtime_population_hof_and_rng_state(
     )
     assert not (output_directory / EMERGENCY_LOGBOOK_FILENAME).exists()
     assert not (output_directory / EMERGENCY_HISTORY_FILENAME).exists()
+    assert not (output_directory / EMERGENCY_TIMES_FILENAME).exists()
 
     loaded = _read_gzip_pickle(runtime_path)
     assert isinstance(loaded, dict)
@@ -229,7 +238,7 @@ def test_handle_interrupt_saves_runtime_population_hof_and_rng_state(
     assert float(restored_rng.random()) == expected_next_draw
 
 
-def test_handle_interrupt_saves_logbook_and_history_parquet(
+def test_handle_interrupt_saves_logbook_and_history_and_times_parquet(
     tmp_path: Path,
 ) -> None:
     output_directory = tmp_path / "with_loggers"
@@ -247,10 +256,15 @@ def test_handle_interrupt_saves_logbook_and_history_parquet(
     history_logger.record(1, hall_of_fame)
     history_logger.record(3, hall_of_fame)
 
+    time_saver = TimeSaver()
+    time_saver.record(1, 0.5)
+    time_saver.record(3, 1.0)
+
     state = TrainingResult(
         final_population=population,
         logbook=logbook,
         history_logger=history_logger,
+        time_saver=time_saver,
         hall_of_fame=hall_of_fame,
     )
 
@@ -273,11 +287,15 @@ def test_handle_interrupt_saves_logbook_and_history_parquet(
     history_df = pl.read_parquet(
         output_directory / EMERGENCY_HISTORY_FILENAME  # type: ignore[arg-type]
     )
+    times_df = pl.read_parquet(
+        output_directory / EMERGENCY_TIMES_FILENAME  # type: ignore[arg-type]
+    )
     assert logbook_df["generation"].to_list() == [1, 3]
     assert history_df["generation"].to_list() == [1, 3]
+    assert times_df["generation"].to_list() == [1, 3]
 
 
-def test_handle_interrupt_saves_only_logbook_when_history_is_none(
+def test_handle_interrupt_saves_only_logbook_when_history_and_times_are_none(
     tmp_path: Path,
 ) -> None:
     output_directory = tmp_path / "logbook_only"
@@ -289,6 +307,7 @@ def test_handle_interrupt_saves_only_logbook_when_history_is_none(
         final_population=[],
         logbook=logbook,
         history_logger=None,
+        time_saver=None,
         hall_of_fame=None,
     )
 
@@ -306,9 +325,10 @@ def test_handle_interrupt_saves_only_logbook_when_history_is_none(
     assert exc_info.value.code == 0
     assert (output_directory / EMERGENCY_LOGBOOK_FILENAME).is_file()
     assert not (output_directory / EMERGENCY_HISTORY_FILENAME).exists()
+    assert not (output_directory / EMERGENCY_TIMES_FILENAME).exists()
 
 
-def test_handle_interrupt_saves_only_history_when_logbook_is_none(
+def test_handle_interrupt_saves_only_history_when_logbook_and_times_are_none(
     tmp_path: Path,
 ) -> None:
     output_directory = tmp_path / "history_only"
@@ -325,6 +345,7 @@ def test_handle_interrupt_saves_only_history_when_logbook_is_none(
         final_population=population,
         logbook=None,
         history_logger=history_logger,
+        time_saver=None,
         hall_of_fame=hall_of_fame,
     )
 
@@ -341,10 +362,44 @@ def test_handle_interrupt_saves_only_history_when_logbook_is_none(
 
     assert exc_info.value.code == 0
     assert not (output_directory / EMERGENCY_LOGBOOK_FILENAME).exists()
+    assert not (output_directory / EMERGENCY_TIMES_FILENAME).exists()
     history_df = pl.read_parquet(
         output_directory / EMERGENCY_HISTORY_FILENAME  # type: ignore[arg-type]
     )
     assert history_df["generation"].to_list() == [2]
+
+
+def test_handle_interrupt_saves_only_times_when_logbook_and_history_are_none(
+    tmp_path: Path,
+) -> None:
+    output_directory = tmp_path / "times_only"
+    rng = np.random.default_rng(13)
+    time_saver = TimeSaver()
+    time_saver.record(0, 0.4)
+
+    state = TrainingResult(
+        final_population=[],
+        logbook=None,
+        history_logger=None,
+        time_saver=time_saver,
+        hall_of_fame=None,
+    )
+
+    saver = EmergencySaver(
+        output_directory,
+        rng,
+        _make_sample_algorithm(),
+        master_seed=17,
+    )
+    saver.update_state(0, state)
+
+    with pytest.raises(SystemExit) as exc_info:
+        saver.handle_interrupt(2, None)
+
+    assert exc_info.value.code == 0
+    assert (output_directory / EMERGENCY_TIMES_FILENAME).is_file()
+    assert not (output_directory / EMERGENCY_LOGBOOK_FILENAME).exists()
+    assert not (output_directory / EMERGENCY_HISTORY_FILENAME).exists()
 
 
 def test_update_state_overwrites_previous_generation_and_state(
@@ -362,12 +417,14 @@ def test_update_state_overwrites_previous_generation_and_state(
         final_population=[],
         logbook=first_logbook,
         history_logger=None,
+        time_saver=None,
         hall_of_fame=None,
     )
     second_state = TrainingResult(
         final_population=[],
         logbook=second_logbook,
         history_logger=None,
+        time_saver=None,
         hall_of_fame=None,
     )
 
@@ -415,6 +472,7 @@ def test_handle_interrupt_rotates_existing_active_pointer(
             final_population=[],
             logbook=None,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )
@@ -449,6 +507,7 @@ def test_handle_interrupt_warns_but_exits_0_when_pointer_update_fails(
             final_population=[],
             logbook=None,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )
@@ -482,6 +541,7 @@ def test_handle_interrupt_raises_when_output_path_is_a_file(
             final_population=[],
             logbook=None,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )
@@ -508,6 +568,7 @@ def test_handle_interrupt_propagates_os_error_on_runtime_write(
             final_population=[],
             logbook=None,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )
@@ -553,6 +614,7 @@ def test_handle_interrupt_propagates_os_error_when_logbook_save_fails(
             final_population=[],
             logbook=logbook,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )
@@ -589,6 +651,7 @@ def test_handle_interrupt_propagates_pickling_error_on_unpicklable_payload(
             final_population=[_unpicklable_local_callable],  # pyright: ignore[reportArgumentType]
             logbook=None,
             history_logger=None,
+            time_saver=None,
             hall_of_fame=None,
         ),
     )

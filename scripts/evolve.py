@@ -19,6 +19,8 @@ from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
     Statistics,
+    Timer,
+    TimeSaver,
     build_toolbox,
     cx_fuzzy_blend,
     get_individual_class,
@@ -83,6 +85,7 @@ def main() -> None:
 
         logbook = workspace.saved_state.logbook
         history_logger = workspace.saved_state.history_logger
+        time_saver = workspace.saved_state.time_saver
         population = workspace.saved_state.final_population
         hall_of_fame = workspace.saved_state.hall_of_fame
     else:
@@ -98,6 +101,7 @@ def main() -> None:
         rng = np.random.default_rng(master_seed)
         logbook = Logbook()
         history_logger = HistoryLogger()
+        time_saver = TimeSaver()
         hall_of_fame = HallOfFame()
         population = None
 
@@ -137,6 +141,7 @@ def main() -> None:
     )
 
     statistics = Statistics()
+    training_timer = Timer()
     evaluation_worker = _MultiprocessingEvaluationWorker(runtime_evaluator)
 
     toolbox = build_toolbox(
@@ -184,6 +189,8 @@ def main() -> None:
         logbook=logbook,
         history_logger=history_logger,
         statistics=statistics,
+        training_timer=training_timer,
+        time_saver=time_saver,
         checkpoint_callback=combined_callback,
         initial_population=population,
         start_generation=start_generation,
@@ -200,6 +207,11 @@ def main() -> None:
     if final_history_logger is not None:
         final_history_logger.save_parquet(
             data_directory / "final_history.parquet",
+        )
+    final_time_saver = final_result.time_saver
+    if final_time_saver is not None:
+        final_time_saver.save_parquet(
+            data_directory / "final_times.parquet",
         )
     print("Final run assets secured to disk.")
 
