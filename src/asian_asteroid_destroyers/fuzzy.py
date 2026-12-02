@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import math
-from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import numpy as np
 from typing_extensions import override
@@ -11,200 +10,40 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
-__all__ = [
-    "RuleEvaluationResult",
-    "MembershipFunction",
-    "TriangularMF",
-    "TrapezoidalMF",
-    "FuzzyClause",
-    "TSKRule",
-    "TSKInferenceEngine",
-]
+__all__ = ["TSKInferenceEngine"]
+
+_EPSILON: Final[float] = 1e-10
 
 
-class RuleEvaluationResult(NamedTuple):
-    firing_strength: float
-    consequent_value: float
+class _TriangularClause(NamedTuple):
+    input_index: int
+    left: float
+    center: float
+    right: float
+    inverse_left: float
+    inverse_right: float
 
 
-class MembershipFunction(Protocol):
-    def evaluate(self, crisp_value: float) -> float:
-        """Computes the membership degree μ ∈ [0.0, 1.0]."""
-        ...
+class _TrapezoidalClause(NamedTuple):
+    input_index: int
+    left_base: float
+    left_peak: float
+    right_peak: float
+    right_base: float
+    inverse_left: float
+    inverse_right: float
 
 
-class TriangularMF:
-    __slots__: tuple[str, ...] = ("_left", "_center", "_right")
-    _left: Final[float]
-    _center: Final[float]
-    _right: Final[float]
-
-    def __init__(self, left: float, center: float, right: float) -> None:
-        if not left <= center <= right:
-            raise ValueError("Must satisfy condition: left <= center <= right")
-        self._left = left
-        self._center = center
-        self._right = right
-
-    @property
-    def left(self) -> float:
-        return self._left
-
-    @property
-    def center(self) -> float:
-        return self._center
-
-    @property
-    def right(self) -> float:
-        return self._right
-
-    def evaluate(self, crisp_value: float) -> float:
-        if crisp_value == self._center:
-            return 1.0
-        if crisp_value < self._left or crisp_value > self._right:
-            return 0.0
-        if crisp_value < self._center:
-            return (crisp_value - self._left) / (self._center - self._left)
-        return (self._right - crisp_value) / (self._right - self._center)
-
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"TriangularMF(left={self._left:.2f}, "
-            + f"center={self._center:.2f}, right={self._right:.2f})"
-        )
+class _CompiledAntecedents(NamedTuple):
+    mask_value: float
+    triangular_clauses: tuple[_TriangularClause, ...]
+    trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
 
 
-class TrapezoidalMF:
-    __slots__: tuple[str, ...] = (
-        "_left_base",
-        "_left_peak",
-        "_right_peak",
-        "_right_base",
-    )
-    _left_base: Final[float]
-    _left_peak: Final[float]
-    _right_peak: Final[float]
-    _right_base: Final[float]
-
-    def __init__(
-        self,
-        left_base: float,
-        left_peak: float,
-        right_peak: float,
-        right_base: float,
-    ) -> None:
-        if not left_base <= left_peak <= right_peak <= right_base:
-            raise ValueError(
-                "Invalid trapezoidal point constraints configuration."
-            )
-        self._left_base = left_base
-        self._left_peak = left_peak
-        self._right_peak = right_peak
-        self._right_base = right_base
-
-    @property
-    def left_base(self) -> float:
-        return self._left_base
-
-    @property
-    def left_peak(self) -> float:
-        return self._left_peak
-
-    @property
-    def right_peak(self) -> float:
-        return self._right_peak
-
-    @property
-    def right_base(self) -> float:
-        return self._right_base
-
-    def evaluate(self, crisp_value: float) -> float:
-        if self._left_peak <= crisp_value <= self._right_peak:
-            return 1.0
-        if crisp_value < self._left_base or crisp_value > self._right_base:
-            return 0.0
-        if crisp_value < self._left_peak:
-            return (crisp_value - self._left_base) / (
-                self._left_peak - self._left_base
-            )
-        return (self._right_base - crisp_value) / (
-            self._right_base - self._right_peak
-        )
-
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"TrapezoidalMF(left_base={self._left_base:.2f}, "
-            + f"left_peak={self._left_peak:.2f}, "
-            + f"right_peak={self._right_peak:.2f}, "
-            + f"right_base={self._right_base:.2f})"
-        )
-
-
-class FuzzyClause:
-    __slots__: tuple[str, ...] = ("input_index", "membership_function")
-    input_index: Final[int]
-    membership_function: Final[MembershipFunction]
-
-    def __init__(
-        self,
-        input_index: int,
-        membership_function: MembershipFunction,
-    ) -> None:
-        self.input_index = input_index
-        self.membership_function = membership_function
-
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"FuzzyClause(input_index={self.input_index}, "
-            + f"mf={self.membership_function})"
-        )
-
-
-class TSKRule:
-    __slots__: tuple[str, ...] = (
-        "_antecedents",
-        "_consequent_coefficients",
-        "_consequent_offset",
-    )
-    _antecedents: Final[list[FuzzyClause]]
-    _consequent_coefficients: Final[list[float]]
-    _consequent_offset: Final[float]
-
-    def __init__(
-        self,
-        antecedents: list[FuzzyClause],
-        consequent_coefficients: list[float],
-        consequent_offset: float,
-    ) -> None:
-        self._antecedents = antecedents
-        self._consequent_coefficients = consequent_coefficients
-        self._consequent_offset = consequent_offset
-
-    def evaluate(self, inputs: Sequence[float]) -> RuleEvaluationResult:
-        firing_strength = 1.0
-        for clause in self._antecedents:
-            firing_strength *= clause.membership_function.evaluate(
-                inputs[clause.input_index],
-            )
-            if firing_strength == 0.0:
-                return RuleEvaluationResult(0.0, 0.0)
-
-        consequent_value = self._consequent_offset
-        for index, coefficient in enumerate(self._consequent_coefficients):
-            consequent_value += coefficient * inputs[index]
-
-        return RuleEvaluationResult(firing_strength, consequent_value)
-
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"TSKRule(antecedents={self._antecedents}, "
-            + f"coefficients={self._consequent_coefficients}, "
-            + f"offset={self._consequent_offset:.2f})"
-        )
+class _CompiledRule(NamedTuple):
+    antecedents: _CompiledAntecedents
+    coefficients: tuple[float, ...]
+    offset: float
 
 
 class TSKInferenceEngine:
@@ -212,17 +51,24 @@ class TSKInferenceEngine:
         "_rules_count",
         "_inputs_count",
         "_antecedent_map",
+        "_antecedent_active",
         "_membership_function_types",
         "_membership_function_params",
         "_coefficients",
         "_offsets",
         "_activation_masks",
+        "_compiled_rules",
+        "_active_coefficient_matrix",
+        "_active_offsets",
+        "_scratch_1d",
+        "_weighted_scratch",
     )
 
     _rules_count: Final[int]
     _inputs_count: Final[int]
 
     _antecedent_map: Final[npt.NDArray[np.intp]]
+    _antecedent_active: Final[npt.NDArray[np.bool]]
     _membership_function_types: Final[npt.NDArray[np.int8]]
     _membership_function_params: Final[npt.NDArray[np.float64]]
 
@@ -230,34 +76,52 @@ class TSKInferenceEngine:
     _offsets: Final[npt.NDArray[np.float64]]
     _activation_masks: Final[npt.NDArray[np.float64]]
 
+    _compiled_rules: Final[tuple[_CompiledRule, ...]]
+    _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
+    _active_offsets: Final[npt.NDArray[np.float64]]
+
+    _scratch_1d: npt.NDArray[np.float64]
+    _weighted_scratch: npt.NDArray[np.float64]
+
     def __init__(
         self,
         rules_count: int,
         inputs_count: int,
         antecedent_map: npt.NDArray[np.intp],
-        mf_types: npt.NDArray[np.int8],
-        mf_params: npt.NDArray[np.float64],
+        membership_function_types: npt.NDArray[np.int8],
+        membership_function_params: npt.NDArray[np.float64],
         coefficients: npt.NDArray[np.float64],
         offsets: npt.NDArray[np.float64],
         activation_masks: npt.NDArray[np.float64],
+        antecedent_active: npt.NDArray[np.bool] | None = None,
     ) -> None:
         self._rules_count = rules_count
         self._inputs_count = inputs_count
 
-        # Shape: (rules_count, inputs_count) -> MF pool index
         self._antecedent_map = antecedent_map
+        if antecedent_active is None:
+            self._antecedent_active = np.ones(
+                (rules_count, inputs_count),
+                dtype=bool,
+            )
+        else:
+            self._antecedent_active = antecedent_active
 
-        # Shape: (pool_size,) where 0 = Triangular, 1 = Trapezoidal
-        self._membership_function_types = mf_types
-        # Shape: (pool_size, 4)
-        self._membership_function_params = mf_params
+        self._membership_function_types = membership_function_types
+        self._membership_function_params = membership_function_params
 
-        # Shape: (rules_count, inputs_count)
         self._coefficients = coefficients
-        # Shape: (rules_count,)
         self._offsets = offsets
-        # Shape: (rules_count,)
         self._activation_masks = activation_masks
+
+        (
+            self._compiled_rules,
+            self._active_coefficient_matrix,
+            self._active_offsets,
+        ) = self._compile_rules()
+
+        self._scratch_1d = np.empty(0, dtype=np.float64)
+        self._weighted_scratch = np.empty((0, 0), dtype=np.float64)
 
     @property
     def rules_count(self) -> int:
@@ -273,20 +137,76 @@ class TSKInferenceEngine:
         fallback_default: float = 0.0,
     ) -> float:
         """Evaluates a single input vector of length `inputs_count`."""
-        input_1d = np.asarray(inputs, dtype=np.float64)
-        if input_1d.ndim != 1 or input_1d.shape[0] != self._inputs_count:
+        input_count = self._inputs_count
+        if len(inputs) != input_count:
             raise ValueError(
-                f"Expected 1D input of length {self._inputs_count}, "
-                + f"got shape {input_1d.shape}."
+                f"Expected input sequence of length {input_count}, "
+                + f"got length {len(inputs)}."
             )
-        batch_result = self.infer_batch(
-            input_1d.reshape(1, self._inputs_count),
-            fallback_default=fallback_default,
-        )
-        value = float(batch_result.item(0))
-        if math.isnan(value) or math.isinf(value):
+        if self._rules_count == 0 or not self._compiled_rules:
             return fallback_default
-        return value
+
+        weighted_sum = 0.0
+        total_weight = 0.0
+
+        for rule in self._compiled_rules:
+            antecedents = rule.antecedents
+            firing = 1.0
+
+            for (
+                input_index,
+                left,
+                center,
+                right,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.triangular_clauses:
+                x = inputs[input_index]
+                if x <= left or x >= right:
+                    firing = 0.0
+                    break
+                if x < center:
+                    firing *= (x - left) * inverse_left
+                else:
+                    firing *= (right - x) * inverse_right
+
+            if firing == 0.0:
+                continue
+
+            for (
+                input_index,
+                left_base,
+                left_peak,
+                right_peak,
+                right_base,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.trapezoidal_clauses:
+                x = inputs[input_index]
+                if x <= left_base or x >= right_base:
+                    firing = 0.0
+                    break
+                if x < left_peak:
+                    firing *= (x - left_base) * inverse_left
+                elif x > right_peak:
+                    firing *= (right_base - x) * inverse_right
+
+            if firing == 0.0:
+                continue
+
+            strength = firing * antecedents.mask_value
+            consequent = rule.offset + sum(
+                coefficient * value
+                for coefficient, value in zip(rule.coefficients, inputs)
+            )
+
+            weighted_sum += strength * consequent
+            total_weight += strength
+
+        if total_weight == 0.0:
+            return fallback_default
+
+        return weighted_sum / total_weight
 
     def infer_batch(
         self,
@@ -300,116 +220,23 @@ class TSKInferenceEngine:
         batch_array = np.asarray(inputs_batch, dtype=np.float64)
         if batch_array.ndim != 2 or batch_array.shape[1] != self._inputs_count:
             raise ValueError(
-                f"Expected 2D input batch with shape (N, {self._inputs_count}), "
-                + f"got shape {batch_array.shape}."
+                "Expected 2D input batch with shape "
+                + f"(N, {self._inputs_count}), got shape {batch_array.shape}."
             )
 
         batch_size = batch_array.shape[0]
-        if batch_size == 0 or self._rules_count == 0:
+        if (
+            batch_size == 0
+            or self._rules_count == 0
+            or not self._compiled_rules
+        ):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        # params: (R, I, 4), types: (R, I)
-        params = self._membership_function_params[self._antecedent_map]
-        types = self._membership_function_types[self._antecedent_map]
-
-        # x: (B, 1, I) broadcasts against (1, R, I)
-        x = batch_array[:, np.newaxis, :]
-
-        t_left = params[np.newaxis, :, :, 0]
-        t_center = params[np.newaxis, :, :, 1]
-        t_right = params[np.newaxis, :, :, 2]
-
-        triangular_denominator_left = np.maximum(t_center - t_left, 1e-10)
-        triangular_denominator_right = np.maximum(t_right - t_center, 1e-10)
-
-        triangular_mu = np.where(
-            (x <= t_left) | (x >= t_right),
-            0.0,
-            np.where(
-                x < t_center,
-                (x - t_left) / triangular_denominator_left,
-                (t_right - x) / triangular_denominator_right,
-            ),
+        return self._infer_batch_unchecked(
+            batch_array=batch_array,
+            batch_size=batch_size,
+            fallback_default=fallback_default,
         )
-
-        z_left_b = params[np.newaxis, :, :, 0]
-        z_left_p = params[np.newaxis, :, :, 1]
-        z_right_p = params[np.newaxis, :, :, 2]
-        z_right_b = params[np.newaxis, :, :, 3]
-
-        trapezoidal_denominator_left = np.maximum(z_left_p - z_left_b, 1e-10)
-        trapezoidal_denominator_right = np.maximum(
-            z_right_b - z_right_p,
-            1e-10,
-        )
-
-        trapezoidal_mu = np.where(
-            (x <= z_left_b) | (x >= z_right_b),
-            0.0,
-            np.where(
-                (x >= z_left_p) & (x <= z_right_p),
-                1.0,
-                np.where(
-                    x < z_left_p,
-                    (x - z_left_b) / trapezoidal_denominator_left,
-                    (z_right_b - x) / trapezoidal_denominator_right,
-                ),
-            ),
-        )
-
-        # clause_mu: (B, R, I)
-        clause_mu = np.where(
-            types[np.newaxis, :, :] == 0,  # pyright: ignore[reportAny]
-            triangular_mu,
-            trapezoidal_mu,
-        )
-
-        # Product t-norm across inputs per rule -> (B, R)
-        raw_strengths: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-            np.prod(clause_mu, axis=2)
-        )
-        firing_strengths = (
-            raw_strengths * self._activation_masks[np.newaxis, :]
-        )
-        firing_strengths = np.where(
-            np.isnan(firing_strengths) | np.isinf(firing_strengths),
-            0.0,
-            firing_strengths,
-        )
-
-        # First-order TSK linear consequents per rule -> (B, R)
-        consequents = (
-            batch_array @ self._coefficients.T + self._offsets[np.newaxis, :]
-        )
-        consequents = np.where(
-            np.isnan(consequents) | np.isinf(consequents),
-            np.nan,
-            consequents,
-        )
-
-        total_weights: npt.NDArray[  # pyright: ignore[reportAny]
-            np.float64
-        ] = np.sum(firing_strengths, axis=1)  # (B,)
-        weighted_sums: npt.NDArray[  # pyright: ignore[reportAny]
-            np.float64
-        ] = np.sum(firing_strengths * consequents, axis=1)  # (B,)
-
-        safe_weights = np.where(
-            total_weights == 0.0,  # pyright: ignore[reportAny]
-            1.0,
-            total_weights,
-        )
-        outputs = np.where(
-            total_weights == 0.0,  # pyright: ignore[reportAny]
-            fallback_default,
-            weighted_sums / safe_weights,
-        )
-        outputs = np.where(
-            np.isnan(outputs) | np.isinf(outputs),
-            fallback_default,
-            outputs,
-        )
-        return outputs
 
     @override
     def __repr__(self) -> str:
@@ -417,3 +244,278 @@ class TSKInferenceEngine:
             f"TSKInferenceEngine(rules_count={self._rules_count}, "
             + f"inputs_count={self._inputs_count})"
         )
+
+    def _compile_rules(
+        self,
+    ) -> tuple[
+        tuple[_CompiledRule, ...],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+    ]:
+        compiled_rules: list[_CompiledRule] = []
+        active_coefficient_rows: list[list[float]] = []
+        active_offsets_list: list[float] = []
+
+        membership_function_types: list[int] = (
+            self._membership_function_types.tolist()
+        )
+        membership_function_params: list[list[float]] = (
+            self._membership_function_params.tolist()
+        )
+        antecedent_map_rows: list[list[int]] = self._antecedent_map.tolist()
+        antecedent_active_rows: list[list[bool]] = (
+            self._antecedent_active.tolist()
+        )
+        coefficient_rows: list[list[float]] = self._coefficients.tolist()
+        offsets_list: list[float] = self._offsets.tolist()
+        masks_list: list[float] = self._activation_masks.tolist()
+
+        for rule_index in range(self._rules_count):
+            mask_value = masks_list[rule_index]
+            if mask_value == 0.0:
+                continue
+
+            triangular_clauses: list[_TriangularClause] = []
+            trapezoidal_clauses: list[_TrapezoidalClause] = []
+
+            rule_map = antecedent_map_rows[rule_index]
+            rule_active = antecedent_active_rows[rule_index]
+
+            for input_index in range(self._inputs_count):
+                if not rule_active[input_index]:
+                    continue
+                membership_function_index = rule_map[input_index]
+                membership_function_type = membership_function_types[
+                    membership_function_index
+                ]
+                param = membership_function_params[membership_function_index]
+
+                if membership_function_type == 0:
+                    left = param[0]
+                    center = param[1]
+                    right = param[2]
+                    triangular_clauses.append(
+                        _TriangularClause(
+                            input_index=input_index,
+                            left=left,
+                            center=center,
+                            right=right,
+                            inverse_left=(1.0 / max(center - left, _EPSILON)),
+                            inverse_right=(
+                                1.0 / max(right - center, _EPSILON)
+                            ),
+                        )
+                    )
+                elif membership_function_type == 1:
+                    left_base = param[0]
+                    left_peak = param[1]
+                    right_peak = param[2]
+                    right_base = param[3]
+                    trapezoidal_clauses.append(
+                        _TrapezoidalClause(
+                            input_index=input_index,
+                            left_base=left_base,
+                            left_peak=left_peak,
+                            right_peak=right_peak,
+                            right_base=right_base,
+                            inverse_left=(
+                                1.0 / max(left_peak - left_base, _EPSILON)
+                            ),
+                            inverse_right=(
+                                1.0 / max(right_base - right_peak, _EPSILON)
+                            ),
+                        )
+                    )
+                else:
+                    raise ValueError("unknown membership function type")
+
+            rule_coefficients = coefficient_rows[rule_index]
+            rule_offset = offsets_list[rule_index]
+
+            compiled_rules.append(
+                _CompiledRule(
+                    antecedents=_CompiledAntecedents(
+                        mask_value=mask_value,
+                        triangular_clauses=tuple(triangular_clauses),
+                        trapezoidal_clauses=tuple(trapezoidal_clauses),
+                    ),
+                    coefficients=tuple(rule_coefficients),
+                    offset=rule_offset,
+                )
+            )
+            active_coefficient_rows.append(rule_coefficients)
+            active_offsets_list.append(rule_offset)
+
+        if active_coefficient_rows:
+            active_coefficient_matrix = np.ascontiguousarray(
+                np.asarray(active_coefficient_rows, dtype=np.float64).T
+            )
+            active_offsets = np.asarray(active_offsets_list, dtype=np.float64)
+        else:
+            active_coefficient_matrix = np.empty(
+                (self._inputs_count, 0),
+                dtype=np.float64,
+            )
+            active_offsets = np.empty(0, dtype=np.float64)
+
+        return tuple(compiled_rules), active_coefficient_matrix, active_offsets
+
+    def _infer_batch_unchecked(
+        self,
+        batch_array: npt.NDArray[np.float64],
+        batch_size: int,
+        fallback_default: float = 0.0,
+    ) -> npt.NDArray[np.float64]:
+        active_rules = self._compiled_rules
+        active_rule_count = len(active_rules)
+        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+            return np.full(batch_size, fallback_default, dtype=np.float64)
+
+        firing_matrix = np.ones(
+            (batch_size, active_rule_count),
+            dtype=np.float64,
+        )
+        clause_scratch = self._get_scratch_1d(batch_size)
+
+        for rule_index, rule in enumerate(active_rules):
+            antecedents = rule.antecedents
+            destination = firing_matrix[:, rule_index]
+            initialized = False
+
+            for (
+                input_index,
+                left,
+                _center,
+                right,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.triangular_clauses:
+                x_column = batch_array[:, input_index]
+                if not initialized:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
+
+            for (
+                input_index,
+                left_base,
+                _left_peak,
+                _right_peak,
+                right_base,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.trapezoidal_clauses:
+                x_column = batch_array[:, input_index]
+                if not initialized:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
+
+            if not initialized:
+                destination.fill(1.0)
+
+            mask_value = antecedents.mask_value
+            if mask_value != 1.0:
+                destination *= mask_value
+
+        total_weights = np.sum(firing_matrix, axis=1)
+        active_mask = total_weights != 0.0
+        if not np.any(active_mask):
+            return np.full(batch_size, fallback_default, dtype=np.float64)
+
+        consequents = (
+            batch_array @ self._active_coefficient_matrix
+            + self._active_offsets[np.newaxis, :]
+        )
+
+        weighted_buffer = self._get_weighted_scratch(
+            batch_size,
+            active_rule_count,
+        )
+        np.multiply(firing_matrix, consequents, out=weighted_buffer)
+        weighted_sums = np.sum(weighted_buffer, axis=1)
+        safe_weights = np.where(active_mask, total_weights, 1.0)
+        return np.where(
+            active_mask,
+            weighted_sums / safe_weights,
+            fallback_default,
+        )
+
+    def _get_scratch_1d(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_1d.shape[0] < size:
+            self._scratch_1d = np.empty(size, dtype=np.float64)
+        return self._scratch_1d[:size]
+
+    def _get_weighted_scratch(
+        self,
+        batch_size: int,
+        active_rules_count: int,
+    ) -> npt.NDArray[np.float64]:
+        rows, columns = self._weighted_scratch.shape
+        if rows < batch_size or columns < active_rules_count:
+            self._weighted_scratch = np.empty(
+                (max(rows, batch_size), max(columns, active_rules_count)),
+                dtype=np.float64,
+            )
+        return self._weighted_scratch[:batch_size, :active_rules_count]
+
+    @staticmethod
+    def _evaluate_triangular_into_output(
+        x_column: npt.NDArray[np.float64],
+        left: float,
+        right: float,
+        inverse_left: float,
+        inverse_right: float,
+        output: npt.NDArray[np.float64],
+    ) -> None:
+        rise_slope = (x_column - left) * inverse_left
+        fall_slope = (right - x_column) * inverse_right
+        np.minimum(rise_slope, fall_slope, out=output)
+        np.clip(output, 0.0, 1.0, out=output)
+
+    @staticmethod
+    def _evaluate_trapezoidal_into_output(
+        x_column: npt.NDArray[np.float64],
+        left_base: float,
+        right_base: float,
+        inverse_left: float,
+        inverse_right: float,
+        output: npt.NDArray[np.float64],
+    ) -> None:
+        rise_slope = (x_column - left_base) * inverse_left
+        fall_slope = (right_base - x_column) * inverse_right
+        np.minimum(rise_slope, 1.0, out=output)
+        np.minimum(output, fall_slope, out=output)
+        np.clip(output, 0.0, 1.0, out=output)
