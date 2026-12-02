@@ -83,32 +83,7 @@ class TSKInferenceEngine:
     _offsets: Final[npt.NDArray[np.float64]]
     _activation_masks: Final[npt.NDArray[np.float64]]
 
-    # Pre-extracted tuples for fast single-vector inference:
-    # (is_active, active_mask_float, clauses, coefficients_tuple, offset_float)
-    # where each clause is triangular:
-    # (0, input_index, left, center, right,
-    # inverse_left_span, inverse_right_span)
-    # or trapezoidal:
-    # (1, input_index, left_base, left_peak, right_peak, right_base,
-    # inverse_left_span, inverse_right_span)
-    _scalar_rules: Final[
-        tuple[
-            tuple[
-                bool,
-                float,
-                tuple[
-                    tuple[int, int, float, float, float, float, float]
-                    | tuple[
-                        int, int, float, float, float, float, float, float
-                    ],
-                    ...,
-                ],
-                tuple[float, ...],
-                float,
-            ],
-            ...,
-        ]
-    ]
+    _scalar_rules: Final[tuple[_CompiledScalarRule, ...]]
 
     def __init__(
         self,
@@ -356,37 +331,8 @@ class TSKInferenceEngine:
             + f"inputs_count={self._inputs_count})"
         )
 
-    def _build_scalar_rules(
-        self,
-    ) -> tuple[
-        tuple[
-            bool,
-            float,
-            tuple[
-                tuple[int, int, float, float, float, float, float]
-                | tuple[int, int, float, float, float, float, float, float],
-                ...,
-            ],
-            tuple[float, ...],
-            float,
-        ],
-        ...,
-    ]:
-        compiled: list[
-            tuple[
-                bool,
-                float,
-                tuple[
-                    tuple[int, int, float, float, float, float, float]
-                    | tuple[
-                        int, int, float, float, float, float, float, float
-                    ],
-                    ...,
-                ],
-                tuple[float, ...],
-                float,
-            ]
-        ] = []
+    def _build_scalar_rules(self) -> tuple[_CompiledScalarRule, ...]:
+        compiled: list[_CompiledScalarRule] = []
 
         membership_function_types_list: list[int] = (
             self._membership_function_types.tolist()
@@ -407,10 +353,7 @@ class TSKInferenceEngine:
         for rule in range(self._rules_count):
             mask_value = masks_list[rule]
             is_active = mask_value != 0.0
-            clauses: list[
-                tuple[int, int, float, float, float, float, float]
-                | tuple[int, int, float, float, float, float, float, float]
-            ] = []
+            clauses: list[_ScalarClause] = []
 
             if is_active:
                 rule_map = antecedent_map_rows[rule]
