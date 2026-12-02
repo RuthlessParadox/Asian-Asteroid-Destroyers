@@ -191,11 +191,12 @@ def compute_asteroid_kinematics(
     )
 
     has_relative_speed = relative_speeds_squared > _EPSILON_SPEED_2
-    inverse_relative_speeds_squared = np.where(
-        has_relative_speed,
-        1.0 / relative_speeds_squared,
-        0.0,
-    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inverse_relative_speeds_squared = np.where(
+            has_relative_speed,
+            1.0 / relative_speeds_squared,
+            0.0,
+        )
     times_closest_point_of_approach = np.maximum(
         negative_dot_relative_velocities * inverse_relative_speeds_squared,
         0.0,
@@ -223,11 +224,12 @@ def compute_asteroid_kinematics(
         asteroids_vx * asteroids_vx + asteroids_vy * asteroids_vy
     )
     asteroids_have_speed = asteroid_speeds_squared > _EPSILON_SPEED_2
-    inverse_asteroid_speeds = np.where(
-        asteroids_have_speed,
-        1.0 / np.sqrt(asteroid_speeds_squared),
-        0.0,
-    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inverse_asteroid_speeds = np.where(
+            asteroids_have_speed,
+            1.0 / np.sqrt(asteroid_speeds_squared),
+            0.0,
+        )
 
     toward_ship = -(
         asteroids_vx * inverse_asteroid_speeds * lines_of_sight_x
