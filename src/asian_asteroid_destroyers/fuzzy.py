@@ -72,8 +72,6 @@ class _CompiledBatchRule(NamedTuple):
     mask_value: float
     triangular_clauses: tuple[_BatchTriangularClause, ...]
     trapezoidal_clauses: tuple[_BatchTrapezoidalClause, ...]
-    coefficients: npt.NDArray[np.float64]
-    offset: float
 
 
 class TSKInferenceEngine:
@@ -89,7 +87,8 @@ class TSKInferenceEngine:
         "_activation_masks",
         "_scalar_rules",
         "_batch_rules",
-        "_coefficient_matrix_transpose",
+        "_active_coefficient_matrix",
+        "_active_offsets",
     )
 
     _rules_count: Final[int]
@@ -106,7 +105,8 @@ class TSKInferenceEngine:
 
     _scalar_rules: Final[tuple[_CompiledScalarRule, ...]]
     _batch_rules: Final[tuple[_CompiledBatchRule, ...]]
-    _coefficient_matrix_transpose: Final[npt.NDArray[np.float64]]
+    _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
+    _active_offsets: Final[npt.NDArray[np.float64]]
 
     def __init__(
         self,
@@ -138,13 +138,13 @@ class TSKInferenceEngine:
         self._coefficients = coefficients
         self._offsets = offsets
         self._activation_masks = activation_masks
-        self._coefficient_matrix_transpose = np.ascontiguousarray(
-            coefficients.T
-        )
 
-        scalar_rules, batch_rules = self._compile_rules()
-        self._scalar_rules = scalar_rules
-        self._batch_rules = batch_rules
+        (
+            self._scalar_rules,
+            self._batch_rules,
+            self._active_coefficient_matrix,
+            self._active_offsets,
+        ) = self._compile_rules()
 
     @property
     def rules_count(self) -> int:
@@ -315,16 +315,9 @@ class TSKInferenceEngine:
         if not np.any(active_mask):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        # Compute consequents only for active rules: shape (B, R_active)
-        active_coefficients = np.column_stack(
-            [rule.coefficients for rule in active_rules]
-        )
-        active_offsets = np.array(
-            [rule.offset for rule in active_rules],
-            dtype=np.float64,
-        )
         consequents = (
-            batch_array @ active_coefficients + active_offsets[np.newaxis, :]
+            batch_array @ self._active_coefficient_matrix
+            + self._active_offsets[np.newaxis, :]
         )
 
         weighted_sums = np.sum(firing_matrix * consequents, axis=1)
@@ -347,9 +340,13 @@ class TSKInferenceEngine:
     ) -> tuple[
         tuple[_CompiledScalarRule, ...],
         tuple[_CompiledBatchRule, ...],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
     ]:
         scalar_compiled: list[_CompiledScalarRule] = []
         batch_compiled: list[_CompiledBatchRule] = []
+        active_coefficient_rows: list[list[float]] = []
+        active_offsets_list: list[float] = []
 
         membership_function_types: list[int] = (
             self._membership_function_types.tolist()
@@ -445,12 +442,26 @@ class TSKInferenceEngine:
                     mask_value=mask_value,
                     triangular_clauses=triangular_clauses_tuple,
                     trapezoidal_clauses=trapezoidal_clauses_tuple,
-                    coefficients=np.asarray(
-                        rule_coefficients,
-                        dtype=np.float64,
-                    ),
-                    offset=rule_offset,
                 )
             )
+            active_coefficient_rows.append(rule_coefficients)
+            active_offsets_list.append(rule_offset)
 
-        return tuple(scalar_compiled), tuple(batch_compiled)
+        if active_coefficient_rows:
+            active_coefficient_matrix = np.ascontiguousarray(
+                np.asarray(active_coefficient_rows, dtype=np.float64).T
+            )
+            active_offsets = np.asarray(active_offsets_list, dtype=np.float64)
+        else:
+            active_coefficient_matrix = np.empty(
+                (self._inputs_count, 0),
+                dtype=np.float64,
+            )
+            active_offsets = np.empty(0, dtype=np.float64)
+
+        return (
+            tuple(scalar_compiled),
+            tuple(batch_compiled),
+            active_coefficient_matrix,
+            active_offsets,
+        )
