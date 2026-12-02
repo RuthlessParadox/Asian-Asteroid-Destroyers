@@ -407,120 +407,113 @@ class AgentShip:
 
         self._invalidate_caches()
 
-    def _invalidate_caches(self) -> None:
-        self._cache_distance = None
-        self._cache_bearing = None
-        self._cache_position_wrap = None
-        self._cache_distance_wrap = None
-        self._cache_bearing_wrap = None
-        self._cache_tti = None
-        self._cache_bullet_distance = None
-        self._cache_bullet_bearing = None
-        self._cache_mine_distance = None
-        self._cache_mine_bearing = None
-
     @property
     def distances(self) -> npt.NDArray[np.float64]:
-        if self._cache_distance is None:
+        cache_distance = self._cache_distance
+        if cache_distance is None:
             assert self._sa is not None
-            self._cache_distance = self._compute_distances(
+            cache_distance = self._compute_distances(
                 self._sa.asteroid_positions
             )
-        assert self._cache_distance is not None
-        return self._cache_distance
+            self._cache_distance = cache_distance
+        return cache_distance
 
     @property
     def bearings(self) -> npt.NDArray[np.float64]:
-        if self._cache_bearing is None:
+        cache_bearing = self._cache_bearing
+        if cache_bearing is None:
             assert self._sa is not None
-            self._cache_bearing = self._compute_bearings(
-                self._sa.asteroid_positions
-            )
-        assert self._cache_bearing is not None
-        return self._cache_bearing
+            cache_bearing = self._compute_bearings(self._sa.asteroid_positions)
+            self._cache_bearing = cache_bearing
+        return cache_bearing
 
     @property
     def positions_wrap(self) -> npt.NDArray[np.float64]:
-        if self._cache_position_wrap is None:
+        cache_position_wrap = self._cache_position_wrap
+        if cache_position_wrap is None:
             assert self._sa is not None
             positions = self._sa.asteroid_positions
             if positions.shape[0] == 0:
-                self._cache_position_wrap = np.empty((0, 2), dtype=np.float64)
+                cache_position_wrap = np.empty((0, 2), dtype=np.float64)
             else:
                 map_size = self._sa.map_size
+                half_map_size = self._sa.half_map_size
                 delta = positions - self._ship_position_vector
-                self._cache_position_wrap = np.where(
-                    np.abs(delta) > (0.5 * map_size),
+                cache_position_wrap = np.where(
+                    np.abs(delta) > half_map_size,
                     positions - np.sign(delta) * map_size,
                     positions,
                 )
-        assert self._cache_position_wrap is not None
-        return self._cache_position_wrap
+            self._cache_position_wrap = cache_position_wrap
+        return cache_position_wrap
 
     @property
     def distances_wrap(self) -> npt.NDArray[np.float64]:
-        if self._cache_distance_wrap is None:
-            self._cache_distance_wrap = self._compute_distances(
-                self.positions_wrap
-            )
-        assert self._cache_distance_wrap is not None
-        return self._cache_distance_wrap
+        cache_distance_wrap = self._cache_distance_wrap
+        if cache_distance_wrap is None:
+            cache_distance_wrap = self._compute_distances(self.positions_wrap)
+            self._cache_distance_wrap = cache_distance_wrap
+        return cache_distance_wrap
 
     @property
     def bearings_wrap(self) -> npt.NDArray[np.float64]:
-        if self._cache_bearing_wrap is None:
-            self._cache_bearing_wrap = self._compute_bearings(
-                self.positions_wrap
-            )
-        assert self._cache_bearing_wrap is not None
-        return self._cache_bearing_wrap
+        cache_bearing_wrap = self._cache_bearing_wrap
+        if cache_bearing_wrap is None:
+            cache_bearing_wrap = self._compute_bearings(self.positions_wrap)
+            self._cache_bearing_wrap = cache_bearing_wrap
+        return cache_bearing_wrap
 
     @property
     def ttis(self) -> npt.NDArray[np.float64]:
-        if self._cache_tti is None:
-            self._cache_tti = self._compute_ttis()
-        assert self._cache_tti is not None
-        return self._cache_tti
+        cache_tti = self._cache_tti
+        if cache_tti is None:
+            cache_tti = self._compute_ttis()
+            self._cache_tti = cache_tti
+        return cache_tti
 
     @property
     def bullet_distances(self) -> npt.NDArray[np.float64]:
-        if self._cache_bullet_distance is None:
+        cache_bullet_distance = self._cache_bullet_distance
+        if cache_bullet_distance is None:
             assert self._sa is not None
-            self._cache_bullet_distance = self._compute_distances(
+            cache_bullet_distance = self._compute_distances(
                 self._sa.bullet_positions
             )
-        assert self._cache_bullet_distance is not None
-        return self._cache_bullet_distance
+            self._cache_bullet_distance = cache_bullet_distance
+        return cache_bullet_distance
 
     @property
     def bullet_bearings(self) -> npt.NDArray[np.float64]:
-        if self._cache_bullet_bearing is None:
+        cache_bullet_bearing = self._cache_bullet_bearing
+        if cache_bullet_bearing is None:
             assert self._sa is not None
-            self._cache_bullet_bearing = self._compute_bearings(
+            cache_bullet_bearing = self._compute_bearings(
                 self._sa.bullet_positions
             )
-        assert self._cache_bullet_bearing is not None
-        return self._cache_bullet_bearing
+            self._cache_bullet_bearing = cache_bullet_bearing
+        return cache_bullet_bearing
 
     @property
     def mine_distances(self) -> npt.NDArray[np.float64]:
-        if self._cache_mine_distance is None:
+        cache_mine_distance = self._cache_mine_distance
+        if cache_mine_distance is None:
             assert self._sa is not None
-            self._cache_mine_distance = self._compute_distances(
+            cache_mine_distance = self._compute_distances(
                 self._sa.mine_positions
             )
-        assert self._cache_mine_distance is not None
-        return self._cache_mine_distance
+            self._cache_mine_distance = cache_mine_distance
+        return cache_mine_distance
 
     @property
     def mine_bearings(self) -> npt.NDArray[np.float64]:
-        if self._cache_mine_bearing is None:
+        cache_mine_bearing = self._cache_mine_bearing
+        if cache_mine_bearing is None:
             assert self._sa is not None
-            self._cache_mine_bearing = self._compute_bearings(
+            cache_mine_bearing = self._compute_bearings(
                 self._sa.mine_positions
             )
-        assert self._cache_mine_bearing is not None
-        return self._cache_mine_bearing
+            self._cache_mine_bearing = cache_mine_bearing
+        return cache_mine_bearing
 
     def update(
         self,
@@ -583,18 +576,32 @@ class AgentShip:
         ]
 
     def nearest_n_asteroids(self, n_asteroids: int) -> list[AsteroidView]:
-        if n_asteroids <= 0 or self.distances.size == 0:
+        distances = self.distances
+        size = distances.size
+        if n_asteroids <= 0 or size == 0:
             return []
-        order = np.argsort(self.distances)[:n_asteroids]
+        if n_asteroids >= size:
+            order = np.argsort(distances)
+        else:
+            k = n_asteroids - 1
+            partition = np.argpartition(distances, k)[:n_asteroids]
+            order = partition[np.argsort(distances[partition])]
         return [self.asteroids[index] for index in order.tolist()]
 
     def nearest_n_asteroids_wrapped(
         self,
         n_asteroids: int,
     ) -> list[AsteroidView]:
-        if n_asteroids <= 0 or self.distances_wrap.size == 0:
+        distances_wrap = self.distances_wrap
+        size = distances_wrap.size
+        if n_asteroids <= 0 or size == 0:
             return []
-        order = np.argsort(self.distances_wrap)[:n_asteroids]
+        if n_asteroids >= size:
+            order = np.argsort(distances_wrap)
+        else:
+            k = n_asteroids - 1
+            partition = np.argpartition(distances_wrap, k)[:n_asteroids]
+            order = partition[np.argsort(distances_wrap[partition])]
         return [self.asteroids[index] for index in order.tolist()]
 
     def soonest_impact_n_asteroids(
@@ -611,10 +618,29 @@ class AgentShip:
             return []
 
         valid_indices = np.flatnonzero(valid_mask)
-        sorted_indices = valid_indices[np.argsort(ttis[valid_mask])][
-            :n_asteroids
-        ]
+        valid_ttis = ttis[valid_indices]
+        valid_count = valid_ttis.size
+        if n_asteroids >= valid_count:
+            sorted_indices = valid_indices[np.argsort(valid_ttis)]
+        else:
+            k = n_asteroids - 1
+            partition = np.argpartition(valid_ttis, k)[:n_asteroids]
+            sorted_indices = valid_indices[
+                partition[np.argsort(valid_ttis[partition])]
+            ]
         return [self.asteroids[index] for index in sorted_indices.tolist()]
+
+    def _invalidate_caches(self) -> None:
+        self._cache_distance = None
+        self._cache_bearing = None
+        self._cache_position_wrap = None
+        self._cache_distance_wrap = None
+        self._cache_bearing_wrap = None
+        self._cache_tti = None
+        self._cache_bullet_distance = None
+        self._cache_bullet_bearing = None
+        self._cache_mine_distance = None
+        self._cache_mine_bearing = None
 
     def _compute_distances(
         self,
@@ -683,21 +709,12 @@ class AgentShip:
         inverse_2a = np.zeros_like(quadratic_a)
         inverse_2a[valid_quad] = 0.5 / quadratic_a[valid_quad]
 
-        t_1 = np.where(
-            valid_quad,
-            (-quadratic_b - discriminant_square_root) * inverse_2a,
-            np.inf,
-        )
-        t_2 = np.where(
-            valid_quad,
-            (-quadratic_b + discriminant_square_root) * inverse_2a,
-            np.inf,
-        )
+        t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
+        t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
 
-        earliest = np.minimum(
-            np.where(t_1 >= 0.0, t_1, np.inf),
-            np.where(t_2 >= 0.0, t_2, np.inf),
-        )
+        t_1_pos = np.where(valid_quad & (t_1 >= 0.0), t_1, np.inf)
+        t_2_pos = np.where(valid_quad & (t_2 >= 0.0), t_2, np.inf)
+        earliest = np.minimum(t_1_pos, t_2_pos)
 
         return np.where(
             already_colliding,
@@ -735,6 +752,7 @@ class SituationalAwareness:
         "_bullet_count",
         "_mine_count",
         "_map_size",
+        "_half_map_size",
         "_asteroid_positions",
         "_asteroid_velocities",
         "_asteroid_sizes",
@@ -759,6 +777,7 @@ class SituationalAwareness:
     _mine_count: int
 
     _map_size: npt.NDArray[np.float64]
+    _half_map_size: npt.NDArray[np.float64]
 
     _asteroid_positions: npt.NDArray[np.float64]
     _asteroid_velocities: npt.NDArray[np.float64]
@@ -790,6 +809,7 @@ class SituationalAwareness:
         self._mine_count = 0
 
         self._map_size = np.zeros(2, dtype=np.float64)
+        self._half_map_size = np.zeros(2, dtype=np.float64)
 
         self._asteroid_positions = np.empty((cap, 2), dtype=np.float64)
         self._asteroid_velocities = np.empty((cap, 2), dtype=np.float64)
@@ -807,6 +827,10 @@ class SituationalAwareness:
     @property
     def map_size(self) -> npt.NDArray[np.float64]:
         return self._map_size
+
+    @property
+    def half_map_size(self) -> npt.NDArray[np.float64]:
+        return self._half_map_size
 
     @property
     def map_width(self) -> float:
@@ -863,6 +887,8 @@ class SituationalAwareness:
             map_x, map_y = game_state.map_size
             self._map_size[0] = map_x
             self._map_size[1] = map_y
+            self._half_map_size[0] = 0.5 * map_x
+            self._half_map_size[1] = 0.5 * map_y
             self.map_diagonal_length = math.hypot(map_x, map_y)
 
         asteroids_view = game_state.asteroids
@@ -909,11 +935,15 @@ class SituationalAwareness:
 
         self.agent_ship.update(game_state, ship_state, self)
 
-        self.red_ships = [
-            OpponentShipView.from_view(ship)
-            for ship in game_state.ships
-            if ship.id != ship_state.id
-        ]
+        ships = game_state.ships
+        if len(ships) <= 1:
+            self.red_ships.clear()
+        else:
+            self.red_ships = [
+                OpponentShipView.from_view(ship)
+                for ship in ships
+                if ship.id != ship_state.id
+            ]
 
         self.metrics.update(self)
 
