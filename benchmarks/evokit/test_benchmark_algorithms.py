@@ -10,7 +10,7 @@ from asian_asteroid_destroyers.evokit.toolbox import Toolbox
 
 @pytest.mark.benchmark(group="evolution")
 @pytest.mark.parametrize(
-    ("population_size", "evolution_size"),
+    ("population_size", "generations"),
     [(50, 10), (100, 10), (250, 10), (500, 10), (100, 50)],
 )
 def test_nsga_evolution(
