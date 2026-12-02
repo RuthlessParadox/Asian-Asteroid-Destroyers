@@ -14,42 +14,8 @@ __all__ = ["TSKInferenceEngine"]
 
 _EPSILON: Final[float] = 1e-10
 
-_IsActive = bool
-_ActiveMask = float
-_InputIndex = int
-_Parameter = float
-_InverseLeft = float
-_InverseRight = float
 
-_TriangularScalarClause = tuple[
-    _InputIndex,
-    _Parameter,
-    _Parameter,
-    _Parameter,
-    _InverseLeft,
-    _InverseRight,
-]
-_TrapezoidalScalarClause = tuple[
-    _InputIndex,
-    _Parameter,
-    _Parameter,
-    _Parameter,
-    _Parameter,
-    _InverseLeft,
-    _InverseRight,
-]
-_Coefficient = float
-_Offset = float
-_CompiledScalarRule = tuple[
-    _ActiveMask,
-    tuple[_TriangularScalarClause, ...],
-    tuple[_TrapezoidalScalarClause, ...],
-    tuple[_Coefficient, ...],
-    _Offset,
-]
-
-
-class _BatchTriangularClause(NamedTuple):
+class _TriangularClause(NamedTuple):
     input_index: int
     left: float
     center: float
@@ -58,7 +24,7 @@ class _BatchTriangularClause(NamedTuple):
     inverse_right: float
 
 
-class _BatchTrapezoidalClause(NamedTuple):
+class _TrapezoidalClause(NamedTuple):
     input_index: int
     left_base: float
     left_peak: float
@@ -68,10 +34,18 @@ class _BatchTrapezoidalClause(NamedTuple):
     inverse_right: float
 
 
+class _CompiledScalarRule(NamedTuple):
+    mask_value: float
+    triangular_clauses: tuple[_TriangularClause, ...]
+    trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
+    coefficients: tuple[float, ...]
+    offset: float
+
+
 class _CompiledBatchRule(NamedTuple):
     mask_value: float
-    triangular_clauses: tuple[_BatchTriangularClause, ...]
-    trapezoidal_clauses: tuple[_BatchTrapezoidalClause, ...]
+    triangular_clauses: tuple[_TriangularClause, ...]
+    trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
 
 
 class TSKInferenceEngine:
@@ -172,13 +146,7 @@ class TSKInferenceEngine:
         weighted_sum = 0.0
         total_weight = 0.0
 
-        for (
-            mask_value,
-            triangular_clauses,
-            trapezoidal_clauses,
-            coefficients,
-            offset,
-        ) in self._scalar_rules:
+        for rule in self._scalar_rules:
             firing = 1.0
 
             for (
@@ -188,7 +156,7 @@ class TSKInferenceEngine:
                 right,
                 inverse_left,
                 inverse_right,
-            ) in triangular_clauses:
+            ) in rule.triangular_clauses:
                 x = inputs[input_index]
                 if x <= left or x >= right:
                     firing = 0.0
@@ -209,7 +177,7 @@ class TSKInferenceEngine:
                 right_base,
                 inverse_left,
                 inverse_right,
-            ) in trapezoidal_clauses:
+            ) in rule.trapezoidal_clauses:
                 x = inputs[input_index]
                 if x <= left_base or x >= right_base:
                     firing = 0.0
@@ -222,8 +190,9 @@ class TSKInferenceEngine:
             if firing == 0.0:
                 continue
 
-            strength = firing * mask_value
-            consequent = offset
+            strength = firing * rule.mask_value
+            coefficients = rule.coefficients
+            consequent = rule.offset
             for i in range(input_count):
                 consequent += coefficients[i] * inputs[i]
 
@@ -364,12 +333,11 @@ class TSKInferenceEngine:
 
         for rule_index in range(self._rules_count):
             mask_value = masks_list[rule_index]
-            is_active = mask_value != 0.0
-            if not is_active:
+            if mask_value == 0.0:
                 continue
 
-            triangular_clauses: list[_BatchTriangularClause] = []
-            trapezoidal_clauses: list[_BatchTrapezoidalClause] = []
+            triangular_clauses: list[_TriangularClause] = []
+            trapezoidal_clauses: list[_TrapezoidalClause] = []
 
             rule_map = antecedent_map_rows[rule_index]
             rule_active = antecedent_active_rows[rule_index]
@@ -387,16 +355,16 @@ class TSKInferenceEngine:
                     left = param[0]
                     center = param[1]
                     right = param[2]
-                    inverse_left = 1.0 / max(center - left, _EPSILON)
-                    inverse_right = 1.0 / max(right - center, _EPSILON)
                     triangular_clauses.append(
-                        _BatchTriangularClause(
+                        _TriangularClause(
                             input_index=input_index,
                             left=left,
                             center=center,
                             right=right,
-                            inverse_left=inverse_left,
-                            inverse_right=inverse_right,
+                            inverse_left=(1.0 / max(center - left, _EPSILON)),
+                            inverse_right=(
+                                1.0 / max(right - center, _EPSILON)
+                            ),
                         )
                     )
                 elif membership_function_type == 1:
@@ -404,20 +372,19 @@ class TSKInferenceEngine:
                     left_peak = param[1]
                     right_peak = param[2]
                     right_base = param[3]
-                    inverse_left = 1.0 / max(left_peak - left_base, _EPSILON)
-                    inverse_right = 1.0 / max(
-                        right_base - right_peak,
-                        _EPSILON,
-                    )
                     trapezoidal_clauses.append(
-                        _BatchTrapezoidalClause(
+                        _TrapezoidalClause(
                             input_index=input_index,
                             left_base=left_base,
                             left_peak=left_peak,
                             right_peak=right_peak,
                             right_base=right_base,
-                            inverse_left=inverse_left,
-                            inverse_right=inverse_right,
+                            inverse_left=(
+                                1.0 / max(left_peak - left_base, _EPSILON)
+                            ),
+                            inverse_right=(
+                                1.0 / max(right_base - right_peak, _EPSILON)
+                            ),
                         )
                     )
                 else:
@@ -429,12 +396,12 @@ class TSKInferenceEngine:
             trapezoidal_clauses_tuple = tuple(trapezoidal_clauses)
 
             scalar_compiled.append(
-                (
-                    mask_value,
-                    triangular_clauses_tuple,
-                    trapezoidal_clauses_tuple,
-                    tuple(rule_coefficients),
-                    rule_offset,
+                _CompiledScalarRule(
+                    mask_value=mask_value,
+                    triangular_clauses=triangular_clauses_tuple,
+                    trapezoidal_clauses=trapezoidal_clauses_tuple,
+                    coefficients=tuple(rule_coefficients),
+                    offset=rule_offset,
                 )
             )
             batch_compiled.append(
