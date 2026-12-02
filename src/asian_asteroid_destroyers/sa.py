@@ -575,19 +575,19 @@ class AgentShip:
 
     def within_radius(self, radius: float) -> list[AsteroidView]:
         asteroid_distances = self.distances
-        return [
-            asteroid
-            for asteroid in self.asteroids
-            if asteroid_distances.item(asteroid.index) < radius
-        ]
+        if asteroid_distances.size == 0:
+            return []
+        matching_indices = np.flatnonzero(asteroid_distances < radius)
+        asteroids = self.asteroids
+        return [asteroids[index] for index in matching_indices.tolist()]
 
     def within_radius_wrapper(self, radius: float) -> list[AsteroidView]:
         asteroid_distances_wrapped = self.distances_wrap
-        return [
-            asteroid
-            for asteroid in self.asteroids
-            if asteroid_distances_wrapped.item(asteroid.index) < radius
-        ]
+        if asteroid_distances_wrapped.size == 0:
+            return []
+        matching_indices = np.flatnonzero(asteroid_distances_wrapped < radius)
+        asteroids = self.asteroids
+        return [asteroids[index] for index in matching_indices.tolist()]
 
     def nearest_n_asteroids(self, n_asteroids: int) -> list[AsteroidView]:
         distances = self.distances
