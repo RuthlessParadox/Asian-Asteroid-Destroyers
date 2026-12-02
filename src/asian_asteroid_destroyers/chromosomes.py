@@ -221,6 +221,7 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
     inputs_count = blueprint.inputs_count
 
     antecedent_map = np.zeros((rules_count, inputs_count), dtype=np.intp)
+    antecedent_active = np.zeros((rules_count, inputs_count), dtype=bool)
     coefficients = np.zeros((rules_count, inputs_count), dtype=np.float64)
     offsets = np.zeros(rules_count, dtype=np.float64)
     activation_masks = np.zeros(rules_count, dtype=np.float64)
@@ -228,6 +229,7 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
     for rule_index, rule in enumerate(blueprint.rules):
         for input_index, membership_function_index in rule.antecedents:
             antecedent_map[rule_index, input_index] = membership_function_index
+            antecedent_active[rule_index, input_index] = True
 
         for input_index, coefficient in enumerate(
             rule.consequent_coefficients
@@ -243,11 +245,12 @@ def compile_subsystem(blueprint: SubsystemChromosome) -> TSKInferenceEngine:
         rules_count=rules_count,
         inputs_count=inputs_count,
         antecedent_map=antecedent_map,
-        mf_types=membership_function_types,
-        mf_params=membership_function_params,
+        membership_function_types=membership_function_types,
+        membership_function_params=membership_function_params,
         coefficients=coefficients,
         offsets=offsets,
         activation_masks=activation_masks,
+        antecedent_active=antecedent_active,
     )
 
 

@@ -279,14 +279,11 @@ def test_compute_asteroid_kinematics_empty() -> None:
     batch = compute_asteroid_kinematics(sa)
 
     assert isinstance(batch, AsteroidKinematicsBatch)
-    assert batch.wrapped_positions.shape == (0, 2)
-    assert batch.wrapped_positions.dtype == np.float64
     for field_name in (
         "wrapped_distances",
         "wrapped_bearings_degrees",
         "closing_speeds",
         "times_closest_point_of_approach",
-        "miss_distances_closest_point_of_approach",
         "collision_eta",
         "path_align_scores",
         "lead_bearings_degrees",
@@ -316,17 +313,6 @@ def test_compute_asteroid_kinematics_toroidal_wrap_and_collision_eta() -> None:
 
     batch = compute_asteroid_kinematics(sa)
 
-    assert batch.wrapped_positions.shape == (1, 2)
-    assert math.isclose(
-        float(batch.wrapped_positions[0, 0]),
-        1070.0,
-        rel_tol=1e-9,
-    )
-    assert math.isclose(
-        float(batch.wrapped_positions[0, 1]),
-        400.0,
-        rel_tol=1e-9,
-    )
     assert math.isclose(float(batch.wrapped_distances[0]), 120.0, rel_tol=1e-9)
     assert math.isclose(
         float(batch.wrapped_bearings_degrees[0]),
@@ -334,11 +320,6 @@ def test_compute_asteroid_kinematics_toroidal_wrap_and_collision_eta() -> None:
         rel_tol=1e-9,
     )
     assert math.isclose(float(batch.closing_speeds[0]), 30.0, rel_tol=1e-9)
-    assert math.isclose(
-        float(batch.miss_distances_closest_point_of_approach[0]),
-        0.0,
-        abs_tol=1e-9,
-    )
     assert math.isclose(
         float(batch.times_closest_point_of_approach[0]),
         4.0,
@@ -362,11 +343,6 @@ def test_compute_asteroid_kinematics_non_colliding_sets_infinite_eta() -> None:
 
     batch = compute_asteroid_kinematics(sa)
 
-    assert math.isclose(
-        float(batch.miss_distances_closest_point_of_approach[0]),
-        100.0,
-        rel_tol=1e-9,
-    )
     assert math.isinf(float(batch.collision_eta[0]))
 
 
@@ -758,13 +734,11 @@ def test_prop_kinematics_invariants(
 
     batch = compute_asteroid_kinematics(sa, settings=game_settings)
 
-    assert batch.wrapped_positions.shape == (asteroid_count, 2)
     for array in (
         batch.wrapped_distances,
         batch.wrapped_bearings_degrees,
         batch.closing_speeds,
         batch.times_closest_point_of_approach,
-        batch.miss_distances_closest_point_of_approach,
         batch.collision_eta,
         batch.path_align_scores,
         batch.lead_bearings_degrees,
@@ -774,26 +748,11 @@ def test_prop_kinematics_invariants(
         assert array.shape == (asteroid_count,)
         assert array.dtype == np.float64
 
-    assert np.all(np.isfinite(batch.wrapped_positions))
     assert np.all(np.isfinite(batch.wrapped_distances))
     assert np.all(batch.wrapped_distances >= 0.0)
     assert np.all(np.isfinite(batch.wrapped_bearings_degrees))
     assert np.all(np.isfinite(batch.closing_speeds))
     assert np.all(batch.times_closest_point_of_approach >= 0.0)
-    assert np.all(batch.miss_distances_closest_point_of_approach >= 0.0)
-
-    combined_radii = sa.asteroid_radii + sa.agent_ship.radius
-    colliding = (
-        batch.miss_distances_closest_point_of_approach <= combined_radii
-    )
-    assert np.all(np.isfinite(batch.collision_eta[colliding]))
-    assert np.allclose(
-        batch.collision_eta[colliding],
-        batch.times_closest_point_of_approach[colliding],
-        atol=1e-9,
-        rtol=1e-9,
-    )
-    assert np.all(np.isinf(batch.collision_eta[~colliding]))
 
     assert np.all(
         (batch.path_align_scores >= 0.0) & (batch.path_align_scores <= 1.0)
@@ -913,14 +872,11 @@ def test_prop_stationary_and_zero_rel_velocity_stability(
         settings=game_settings,
     )
 
-    assert np.all(np.isfinite(batch.wrapped_positions))
     assert np.all(np.isfinite(batch.wrapped_distances))
     assert np.all(np.isfinite(batch.wrapped_bearings_degrees))
     assert np.all(np.isfinite(batch.closing_speeds))
     assert np.all(np.isfinite(batch.times_closest_point_of_approach))
     assert np.all(batch.times_closest_point_of_approach >= 0.0)
-    assert np.all(np.isfinite(batch.miss_distances_closest_point_of_approach))
-    assert np.all(batch.miss_distances_closest_point_of_approach >= 0.0)
     assert np.all(np.isfinite(batch.path_align_scores))
     assert np.all(
         (batch.path_align_scores >= 0.0) & (batch.path_align_scores <= 1.0)

@@ -475,6 +475,56 @@ class TestCompileSubsystem:
         ):
             compile_subsystem(subsystem)
 
+    def test_inactive_antecedent_slots_do_not_zero_rule_firing(self) -> None:
+        subsystem = SubsystemChromosome(
+            inputs_count=2,
+            membership_function_pool=[
+                MFParamTriangular(left=0.0, center=0.0, right=0.4),
+                MFParamTrapezoidal(
+                    left_base=0.0,
+                    left_peak=0.2,
+                    right_peak=0.8,
+                    right_base=1.0,
+                ),
+            ],
+            rules=[
+                RuleGene(
+                    antecedents=[(1, 1)],
+                    consequent_coefficients=[0.0, 0.0],
+                    consequent_offset=0.75,
+                    activation_gate=1.0,
+                ),
+            ],
+        )
+
+        engine = compile_subsystem(subsystem)
+        assert engine.infer([0.8, 0.5]) == pytest.approx(0.75)
+
+    def test_activation_gate_threshold_disables_rule(self) -> None:
+        subsystem = SubsystemChromosome(
+            inputs_count=1,
+            membership_function_pool=[
+                MFParamTriangular(left=0.0, center=0.5, right=1.0),
+            ],
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[0.0],
+                    consequent_offset=0.9,
+                    activation_gate=0.5,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[0.0],
+                    consequent_offset=0.25,
+                    activation_gate=0.51,
+                ),
+            ],
+        )
+
+        engine = compile_subsystem(subsystem)
+        assert engine.infer([0.5]) == pytest.approx(0.25)
+
 
 class TestFlattenAndHydrate:
     def test_round_trip_preserves_structure_and_values(self) -> None:
