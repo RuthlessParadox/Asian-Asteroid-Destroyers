@@ -425,10 +425,9 @@ class AgentShip:
     def distances(self) -> npt.NDArray[np.float64]:
         cache_distance = self._cache_distance
         if cache_distance is None:
-            assert self._sa is not None
-            cache_distance = self._compute_distances(
-                self._sa.asteroid_positions
-            )
+            sa = self._sa
+            assert sa is not None
+            cache_distance = self._compute_distances(sa.asteroid_positions)
             self._cache_distance = cache_distance
         return cache_distance
 
@@ -436,8 +435,9 @@ class AgentShip:
     def bearings(self) -> npt.NDArray[np.float64]:
         cache_bearing = self._cache_bearing
         if cache_bearing is None:
-            assert self._sa is not None
-            cache_bearing = self._compute_bearings(self._sa.asteroid_positions)
+            sa = self._sa
+            assert sa is not None
+            cache_bearing = self._compute_bearings(sa.asteroid_positions)
             self._cache_bearing = cache_bearing
         return cache_bearing
 
@@ -445,13 +445,14 @@ class AgentShip:
     def positions_wrap(self) -> npt.NDArray[np.float64]:
         cache_position_wrap = self._cache_position_wrap
         if cache_position_wrap is None:
-            assert self._sa is not None
-            positions = self._sa.asteroid_positions
+            sa = self._sa
+            assert sa is not None
+            positions = sa.asteroid_positions
             if positions.shape[0] == 0:
                 cache_position_wrap = np.empty((0, 2), dtype=np.float64)
             else:
-                map_size = self._sa.map_size
-                half_map_size = self._sa.half_map_size
+                map_size = sa.map_size
+                half_map_size = sa.half_map_size
                 delta = positions - self._ship_position_vector
                 cache_position_wrap = np.where(
                     np.abs(delta) > half_map_size,
@@ -489,9 +490,10 @@ class AgentShip:
     def bullet_distances(self) -> npt.NDArray[np.float64]:
         cache_bullet_distance = self._cache_bullet_distance
         if cache_bullet_distance is None:
-            assert self._sa is not None
+            sa = self._sa
+            assert sa is not None
             cache_bullet_distance = self._compute_distances(
-                self._sa.bullet_positions
+                sa.bullet_positions
             )
             self._cache_bullet_distance = cache_bullet_distance
         return cache_bullet_distance
@@ -500,10 +502,9 @@ class AgentShip:
     def bullet_bearings(self) -> npt.NDArray[np.float64]:
         cache_bullet_bearing = self._cache_bullet_bearing
         if cache_bullet_bearing is None:
-            assert self._sa is not None
-            cache_bullet_bearing = self._compute_bearings(
-                self._sa.bullet_positions
-            )
+            sa = self._sa
+            assert sa is not None
+            cache_bullet_bearing = self._compute_bearings(sa.bullet_positions)
             self._cache_bullet_bearing = cache_bullet_bearing
         return cache_bullet_bearing
 
@@ -511,10 +512,9 @@ class AgentShip:
     def mine_distances(self) -> npt.NDArray[np.float64]:
         cache_mine_distance = self._cache_mine_distance
         if cache_mine_distance is None:
-            assert self._sa is not None
-            cache_mine_distance = self._compute_distances(
-                self._sa.mine_positions
-            )
+            sa = self._sa
+            assert sa is not None
+            cache_mine_distance = self._compute_distances(sa.mine_positions)
             self._cache_mine_distance = cache_mine_distance
         return cache_mine_distance
 
@@ -522,10 +522,9 @@ class AgentShip:
     def mine_bearings(self) -> npt.NDArray[np.float64]:
         cache_mine_bearing = self._cache_mine_bearing
         if cache_mine_bearing is None:
-            assert self._sa is not None
-            cache_mine_bearing = self._compute_bearings(
-                self._sa.mine_positions
-            )
+            sa = self._sa
+            assert sa is not None
+            cache_mine_bearing = self._compute_bearings(sa.mine_positions)
             self._cache_mine_bearing = cache_mine_bearing
         return cache_mine_bearing
 
