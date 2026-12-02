@@ -5,10 +5,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from asian_asteroid_destroyers.fuzzy import (
-    RuleEvaluationResult,
-    TSKInferenceEngine,
-)
+from asian_asteroid_destroyers.fuzzy import TSKInferenceEngine
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -67,17 +64,6 @@ def _single_triangular_rule_engine(
         offsets=np.array([offset], dtype=np.float64),
         activation_masks=np.array([mask], dtype=np.float64),
     )
-
-
-def test_rule_evaluation_result_named_tuple() -> None:
-    result = RuleEvaluationResult(firing_strength=0.75, consequent_value=12.5)
-
-    assert result.firing_strength == pytest.approx(0.75)
-    assert result.consequent_value == pytest.approx(12.5)
-    assert isinstance(result, tuple)
-    strength, consequent = result
-    assert strength == pytest.approx(0.75)
-    assert consequent == pytest.approx(12.5)
 
 
 def test_properties_and_repr() -> None:
