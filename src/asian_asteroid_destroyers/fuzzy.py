@@ -63,6 +63,7 @@ class TSKInferenceEngine:
         "_batch_rules",
         "_active_coefficient_matrix",
         "_active_offsets",
+        "_scratch_1d",
     )
 
     _rules_count: Final[int]
@@ -81,6 +82,8 @@ class TSKInferenceEngine:
     _batch_rules: Final[tuple[_CompiledBatchRule, ...]]
     _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
     _active_offsets: Final[npt.NDArray[np.float64]]
+
+    _scratch_1d: npt.NDArray[np.float64]
 
     def __init__(
         self,
@@ -119,6 +122,8 @@ class TSKInferenceEngine:
             self._active_coefficient_matrix,
             self._active_offsets,
         ) = self._compile_rules()
+
+        self._scratch_1d = np.empty(0, dtype=np.float64)
 
     @property
     def rules_count(self) -> int:
@@ -231,53 +236,79 @@ class TSKInferenceEngine:
             (batch_size, active_rule_count),
             dtype=np.float64,
         )
+        clause_scratch = self._get_scratch(batch_size)
 
         for rule_index, rule in enumerate(active_rules):
-            rule_firing = np.ones(batch_size, dtype=np.float64)
+            destination = firing_matrix[:, rule_index]
+            initialized = False
 
             for (
                 input_index,
                 left,
-                center,
+                _center,
                 right,
                 inverse_left,
                 inverse_right,
             ) in rule.triangular_clauses:
                 x_column = batch_array[:, input_index]
-                left_mask = (x_column > left) & (x_column < center)
-                right_mask = (x_column >= center) & (x_column < right)
-                mu = np.zeros(batch_size, dtype=np.float64)
-                if np.any(left_mask):
-                    mu[left_mask] = (x_column[left_mask] - left) * inverse_left
-                if np.any(right_mask):
-                    mu[right_mask] = (
-                        right - x_column[right_mask]
-                    ) * inverse_right
-                rule_firing *= mu
+                if not initialized:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
 
             for (
                 input_index,
                 left_base,
-                left_peak,
-                right_peak,
+                _left_peak,
+                _right_peak,
                 right_base,
                 inverse_left,
                 inverse_right,
             ) in rule.trapezoidal_clauses:
                 x_column = batch_array[:, input_index]
-                mu = np.ones(batch_size, dtype=np.float64)
-                outside = (x_column <= left_base) | (x_column >= right_base)
-                rise = (~outside) & (x_column < left_peak)
-                fall = (~outside) & (x_column > right_peak)
-                if np.any(outside):
-                    mu[outside] = 0.0
-                if np.any(rise):
-                    mu[rise] = (x_column[rise] - left_base) * inverse_left
-                if np.any(fall):
-                    mu[fall] = (right_base - x_column[fall]) * inverse_right
-                rule_firing *= mu
+                if not initialized:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
 
-            firing_matrix[:, rule_index] = rule_firing * rule.mask_value
+            if not initialized:
+                destination.fill(1.0)
+
+            mask_value = rule.mask_value
+            if mask_value != 1.0:
+                destination *= mask_value
 
         total_weights = np.sum(firing_matrix, axis=1)
         active_mask = total_weights != 0.0
@@ -432,3 +463,37 @@ class TSKInferenceEngine:
             active_coefficient_matrix,
             active_offsets,
         )
+
+    def _get_scratch(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_1d.shape[0] < size:
+            self._scratch_1d = np.empty(size, dtype=np.float64)
+        return self._scratch_1d[:size]
+
+    @staticmethod
+    def _evaluate_triangular_into_output(
+        x_column: npt.NDArray[np.float64],
+        left: float,
+        right: float,
+        inverse_left: float,
+        inverse_right: float,
+        output: npt.NDArray[np.float64],
+    ) -> None:
+        rise_slope = (x_column - left) * inverse_left
+        fall_slope = (right - x_column) * inverse_right
+        np.minimum(rise_slope, fall_slope, out=output)
+        np.clip(output, 0.0, 1.0, out=output)
+
+    @staticmethod
+    def _evaluate_trapezoidal_into_output(
+        x_column: npt.NDArray[np.float64],
+        left_base: float,
+        right_base: float,
+        inverse_left: float,
+        inverse_right: float,
+        output: npt.NDArray[np.float64],
+    ) -> None:
+        rise_slope = (x_column - left_base) * inverse_left
+        fall_slope = (right_base - x_column) * inverse_right
+        np.minimum(rise_slope, 1.0, out=output)
+        np.minimum(output, fall_slope, out=output)
+        np.clip(output, 0.0, 1.0, out=output)
