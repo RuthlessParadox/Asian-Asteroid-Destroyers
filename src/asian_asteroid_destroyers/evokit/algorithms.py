@@ -60,6 +60,119 @@ class EvolutionAlgorithm(Protocol[R_co]):
     ) -> R_co: ...
 
 
+def run_simple_evolution(
+    toolbox: Toolbox,
+    cx_pb: float,
+    mut_pb: float,
+    generations: int,
+    population_size: int,
+    *,
+    seed: int | np.random.Generator | None = None,
+    master_seed: int | None = None,
+    workers: int | None = None,
+    hall_of_fame: HallOfFame | None = None,
+    statistics: Statistics | None = None,
+    training_timer: Timer | None = None,
+    logbook: Logbook | None = None,
+    history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
+    checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
+    initial_population: Population | None = None,
+    start_generation: int = 1,
+) -> TrainingResult:
+    _validate_parameters(
+        cx_pb,
+        mut_pb,
+        generations,
+        population_size,
+        initial_population,
+        start_generation,
+    )
+
+    resolved_master_seed = (
+        master_seed
+        if master_seed is not None
+        else int(np.random.default_rng().integers(1, 2**31 - 1))
+    )
+
+    rng = (
+        seed
+        if isinstance(seed, np.random.Generator)
+        else np.random.default_rng(seed)
+    )
+    population = (
+        initial_population
+        if initial_population is not None
+        else toolbox.population(population_size)
+    )
+
+    with _create_process_pool(workers) as executor:
+        if start_generation == 1:
+            _evaluate_seeded_individuals(
+                pool=executor,
+                evaluate_function=toolbox.evaluate,
+                individuals=population,
+                generation_seed=derive_generation_seed(
+                    resolved_master_seed, 0
+                ),
+            )
+            _record_generation_metrics(
+                generation=0,
+                population=population,
+                hall_of_fame=hall_of_fame,
+                statistics=statistics,
+                training_timer=None,
+                logbook=logbook,
+                history_logger=history_logger,
+                time_saver=None,
+                checkpoint_callback=checkpoint_callback,
+            )
+
+        for generation in range(start_generation, generations + 1):
+            if training_timer is not None and time_saver is not None:
+                training_timer.start()
+
+            parents = toolbox.select_parents(population, population_size)
+            offspring = [toolbox.clone(individual) for individual in parents]
+
+            _apply_crossover(toolbox, offspring, cx_pb, rng)
+            _apply_mutation(toolbox, offspring, mut_pb, rng)
+
+            _evaluate_seeded_individuals(
+                pool=executor,
+                evaluate_function=toolbox.evaluate,
+                individuals=offspring,
+                generation_seed=derive_generation_seed(
+                    resolved_master_seed, generation
+                ),
+            )
+
+            population = toolbox.select_survivors(
+                [*population, *offspring],
+                population_size,
+            )
+
+            _record_generation_metrics(
+                generation=generation,
+                population=population,
+                hall_of_fame=hall_of_fame,
+                statistics=statistics,
+                training_timer=training_timer,
+                logbook=logbook,
+                history_logger=history_logger,
+                time_saver=time_saver,
+                checkpoint_callback=checkpoint_callback,
+            )
+
+    return TrainingResult(
+        final_population=population,
+        logbook=logbook,
+        history_logger=history_logger,
+        time_saver=time_saver,
+        hall_of_fame=hall_of_fame,
+    )
+
+
 def run_nsga_evolution(
     toolbox: Toolbox,
     cx_pb: float,
