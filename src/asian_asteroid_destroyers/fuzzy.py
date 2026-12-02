@@ -61,6 +61,7 @@ class TSKInferenceEngine:
         "_active_coefficient_matrix",
         "_active_offsets",
         "_scratch_1d",
+        "_weighted_scratch",
     )
 
     _rules_count: Final[int]
@@ -80,6 +81,7 @@ class TSKInferenceEngine:
     _active_offsets: Final[npt.NDArray[np.float64]]
 
     _scratch_1d: npt.NDArray[np.float64]
+    _weighted_scratch: npt.NDArray[np.float64]
 
     def __init__(
         self,
@@ -119,6 +121,7 @@ class TSKInferenceEngine:
         ) = self._compile_rules()
 
         self._scratch_1d = np.empty(0, dtype=np.float64)
+        self._weighted_scratch = np.empty((0, 0), dtype=np.float64)
 
     @property
     def rules_count(self) -> int:
@@ -192,10 +195,10 @@ class TSKInferenceEngine:
                 continue
 
             strength = firing * antecedents.mask_value
-            coefficients = rule.coefficients
-            consequent = rule.offset
-            for i in range(input_count):
-                consequent += coefficients[i] * inputs[i]
+            consequent = rule.offset + sum(
+                coefficient * value
+                for coefficient, value in zip(rule.coefficients, inputs)
+            )
 
             weighted_sum += strength * consequent
             total_weight += strength
@@ -217,111 +220,22 @@ class TSKInferenceEngine:
         batch_array = np.asarray(inputs_batch, dtype=np.float64)
         if batch_array.ndim != 2 or batch_array.shape[1] != self._inputs_count:
             raise ValueError(
-                f"Expected 2D input batch with shape (N, {self._inputs_count}), "
-                + f"got shape {batch_array.shape}."
+                "Expected 2D input batch with shape "
+                + f"(N, {self._inputs_count}), got shape {batch_array.shape}."
             )
 
         batch_size = batch_array.shape[0]
-        active_rules = self._compiled_rules
-        active_rule_count = len(active_rules)
-        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+        if (
+            batch_size == 0
+            or self._rules_count == 0
+            or not self._compiled_rules
+        ):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        firing_matrix = np.ones(
-            (batch_size, active_rule_count),
-            dtype=np.float64,
-        )
-        clause_scratch = self._get_scratch(batch_size)
-
-        for rule_index, rule in enumerate(active_rules):
-            antecedents = rule.antecedents
-            destination = firing_matrix[:, rule_index]
-            initialized = False
-
-            for (
-                input_index,
-                left,
-                _center,
-                right,
-                inverse_left,
-                inverse_right,
-            ) in antecedents.triangular_clauses:
-                x_column = batch_array[:, input_index]
-                if not initialized:
-                    self._evaluate_triangular_into_output(
-                        x_column,
-                        left,
-                        right,
-                        inverse_left,
-                        inverse_right,
-                        destination,
-                    )
-                    initialized = True
-                else:
-                    self._evaluate_triangular_into_output(
-                        x_column,
-                        left,
-                        right,
-                        inverse_left,
-                        inverse_right,
-                        clause_scratch,
-                    )
-                    destination *= clause_scratch
-
-            for (
-                input_index,
-                left_base,
-                _left_peak,
-                _right_peak,
-                right_base,
-                inverse_left,
-                inverse_right,
-            ) in antecedents.trapezoidal_clauses:
-                x_column = batch_array[:, input_index]
-                if not initialized:
-                    self._evaluate_trapezoidal_into_output(
-                        x_column,
-                        left_base,
-                        right_base,
-                        inverse_left,
-                        inverse_right,
-                        destination,
-                    )
-                    initialized = True
-                else:
-                    self._evaluate_trapezoidal_into_output(
-                        x_column,
-                        left_base,
-                        right_base,
-                        inverse_left,
-                        inverse_right,
-                        clause_scratch,
-                    )
-                    destination *= clause_scratch
-
-            if not initialized:
-                destination.fill(1.0)
-
-            mask_value = antecedents.mask_value
-            if mask_value != 1.0:
-                destination *= mask_value
-
-        total_weights = np.sum(firing_matrix, axis=1)
-        active_mask = total_weights != 0.0
-        if not np.any(active_mask):
-            return np.full(batch_size, fallback_default, dtype=np.float64)
-
-        consequents = (
-            batch_array @ self._active_coefficient_matrix
-            + self._active_offsets[np.newaxis, :]
-        )
-
-        weighted_sums = np.sum(firing_matrix * consequents, axis=1)
-        safe_weights = np.where(active_mask, total_weights, 1.0)
-        return np.where(
-            active_mask,
-            weighted_sums / safe_weights,
-            fallback_default,
+        return self._infer_batch_unchecked(
+            batch_array=batch_array,
+            batch_size=batch_size,
+            fallback_default=fallback_default,
         )
 
     @override
@@ -446,10 +360,136 @@ class TSKInferenceEngine:
 
         return tuple(compiled_rules), active_coefficient_matrix, active_offsets
 
-    def _get_scratch(self, size: int) -> npt.NDArray[np.float64]:
+    def _infer_batch_unchecked(
+        self,
+        batch_array: npt.NDArray[np.float64],
+        batch_size: int,
+        fallback_default: float = 0.0,
+    ) -> npt.NDArray[np.float64]:
+        active_rules = self._compiled_rules
+        active_rule_count = len(active_rules)
+        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+            return np.full(batch_size, fallback_default, dtype=np.float64)
+
+        firing_matrix = np.ones(
+            (batch_size, active_rule_count),
+            dtype=np.float64,
+        )
+        clause_scratch = self._get_scratch_1d(batch_size)
+
+        for rule_index, rule in enumerate(active_rules):
+            antecedents = rule.antecedents
+            destination = firing_matrix[:, rule_index]
+            initialized = False
+
+            for (
+                input_index,
+                left,
+                _center,
+                right,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.triangular_clauses:
+                x_column = batch_array[:, input_index]
+                if not initialized:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_triangular_into_output(
+                        x_column,
+                        left,
+                        right,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
+
+            for (
+                input_index,
+                left_base,
+                _left_peak,
+                _right_peak,
+                right_base,
+                inverse_left,
+                inverse_right,
+            ) in antecedents.trapezoidal_clauses:
+                x_column = batch_array[:, input_index]
+                if not initialized:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        destination,
+                    )
+                    initialized = True
+                else:
+                    self._evaluate_trapezoidal_into_output(
+                        x_column,
+                        left_base,
+                        right_base,
+                        inverse_left,
+                        inverse_right,
+                        clause_scratch,
+                    )
+                    destination *= clause_scratch
+
+            if not initialized:
+                destination.fill(1.0)
+
+            mask_value = antecedents.mask_value
+            if mask_value != 1.0:
+                destination *= mask_value
+
+        total_weights = np.sum(firing_matrix, axis=1)
+        active_mask = total_weights != 0.0
+        if not np.any(active_mask):
+            return np.full(batch_size, fallback_default, dtype=np.float64)
+
+        consequents = (
+            batch_array @ self._active_coefficient_matrix
+            + self._active_offsets[np.newaxis, :]
+        )
+
+        weighted_buffer = self._get_weighted_scratch(
+            batch_size,
+            active_rule_count,
+        )
+        np.multiply(firing_matrix, consequents, out=weighted_buffer)
+        weighted_sums = np.sum(weighted_buffer, axis=1)
+        safe_weights = np.where(active_mask, total_weights, 1.0)
+        return np.where(
+            active_mask,
+            weighted_sums / safe_weights,
+            fallback_default,
+        )
+
+    def _get_scratch_1d(self, size: int) -> npt.NDArray[np.float64]:
         if self._scratch_1d.shape[0] < size:
             self._scratch_1d = np.empty(size, dtype=np.float64)
         return self._scratch_1d[:size]
+
+    def _get_weighted_scratch(
+        self,
+        batch_size: int,
+        active_rules_count: int,
+    ) -> npt.NDArray[np.float64]:
+        rows, columns = self._weighted_scratch.shape
+        if rows < batch_size or columns < active_rules_count:
+            self._weighted_scratch = np.empty(
+                (max(rows, batch_size), max(columns, active_rules_count)),
+                dtype=np.float64,
+            )
+        return self._weighted_scratch[:batch_size, :active_rules_count]
 
     @staticmethod
     def _evaluate_triangular_into_output(
