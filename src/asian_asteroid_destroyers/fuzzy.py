@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from typing_extensions import override
@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
-__all__ = ["RuleEvaluationResult", "TSKInferenceEngine"]
+__all__ = ["TSKInferenceEngine"]
 
 _EPSILON: Final[float] = 1e-10
 
@@ -50,11 +50,6 @@ _CompiledScalarRule = tuple[
     tuple[_Coefficient, ...],
     _Offset,
 ]
-
-
-class RuleEvaluationResult(NamedTuple):
-    firing_strength: float
-    consequent_value: float
 
 
 class TSKInferenceEngine:
