@@ -34,18 +34,16 @@ class _TrapezoidalClause(NamedTuple):
     inverse_right: float
 
 
-class _CompiledScalarRule(NamedTuple):
+class _CompiledAntecedents(NamedTuple):
     mask_value: float
     triangular_clauses: tuple[_TriangularClause, ...]
     trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
+
+
+class _CompiledRule(NamedTuple):
+    antecedents: _CompiledAntecedents
     coefficients: tuple[float, ...]
     offset: float
-
-
-class _CompiledBatchRule(NamedTuple):
-    mask_value: float
-    triangular_clauses: tuple[_TriangularClause, ...]
-    trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
 
 
 class TSKInferenceEngine:
@@ -59,8 +57,7 @@ class TSKInferenceEngine:
         "_coefficients",
         "_offsets",
         "_activation_masks",
-        "_scalar_rules",
-        "_batch_rules",
+        "_compiled_rules",
         "_active_coefficient_matrix",
         "_active_offsets",
         "_scratch_1d",
@@ -78,8 +75,7 @@ class TSKInferenceEngine:
     _offsets: Final[npt.NDArray[np.float64]]
     _activation_masks: Final[npt.NDArray[np.float64]]
 
-    _scalar_rules: Final[tuple[_CompiledScalarRule, ...]]
-    _batch_rules: Final[tuple[_CompiledBatchRule, ...]]
+    _compiled_rules: Final[tuple[_CompiledRule, ...]]
     _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
     _active_offsets: Final[npt.NDArray[np.float64]]
 
@@ -117,8 +113,7 @@ class TSKInferenceEngine:
         self._activation_masks = activation_masks
 
         (
-            self._scalar_rules,
-            self._batch_rules,
+            self._compiled_rules,
             self._active_coefficient_matrix,
             self._active_offsets,
         ) = self._compile_rules()
@@ -145,13 +140,14 @@ class TSKInferenceEngine:
                 f"Expected input sequence of length {input_count}, "
                 + f"got length {len(inputs)}."
             )
-        if self._rules_count == 0 or not self._scalar_rules:
+        if self._rules_count == 0 or not self._compiled_rules:
             return fallback_default
 
         weighted_sum = 0.0
         total_weight = 0.0
 
-        for rule in self._scalar_rules:
+        for rule in self._compiled_rules:
+            antecedents = rule.antecedents
             firing = 1.0
 
             for (
@@ -161,7 +157,7 @@ class TSKInferenceEngine:
                 right,
                 inverse_left,
                 inverse_right,
-            ) in rule.triangular_clauses:
+            ) in antecedents.triangular_clauses:
                 x = inputs[input_index]
                 if x <= left or x >= right:
                     firing = 0.0
@@ -182,7 +178,7 @@ class TSKInferenceEngine:
                 right_base,
                 inverse_left,
                 inverse_right,
-            ) in rule.trapezoidal_clauses:
+            ) in antecedents.trapezoidal_clauses:
                 x = inputs[input_index]
                 if x <= left_base or x >= right_base:
                     firing = 0.0
@@ -195,7 +191,7 @@ class TSKInferenceEngine:
             if firing == 0.0:
                 continue
 
-            strength = firing * rule.mask_value
+            strength = firing * antecedents.mask_value
             coefficients = rule.coefficients
             consequent = rule.offset
             for i in range(input_count):
@@ -226,11 +222,10 @@ class TSKInferenceEngine:
             )
 
         batch_size = batch_array.shape[0]
-        if batch_size == 0 or self._rules_count == 0 or not self._batch_rules:
-            return np.full(batch_size, fallback_default, dtype=np.float64)
-
-        active_rules = self._batch_rules
+        active_rules = self._compiled_rules
         active_rule_count = len(active_rules)
+        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+            return np.full(batch_size, fallback_default, dtype=np.float64)
 
         firing_matrix = np.ones(
             (batch_size, active_rule_count),
@@ -239,6 +234,7 @@ class TSKInferenceEngine:
         clause_scratch = self._get_scratch(batch_size)
 
         for rule_index, rule in enumerate(active_rules):
+            antecedents = rule.antecedents
             destination = firing_matrix[:, rule_index]
             initialized = False
 
@@ -249,7 +245,7 @@ class TSKInferenceEngine:
                 right,
                 inverse_left,
                 inverse_right,
-            ) in rule.triangular_clauses:
+            ) in antecedents.triangular_clauses:
                 x_column = batch_array[:, input_index]
                 if not initialized:
                     self._evaluate_triangular_into_output(
@@ -280,7 +276,7 @@ class TSKInferenceEngine:
                 right_base,
                 inverse_left,
                 inverse_right,
-            ) in rule.trapezoidal_clauses:
+            ) in antecedents.trapezoidal_clauses:
                 x_column = batch_array[:, input_index]
                 if not initialized:
                     self._evaluate_trapezoidal_into_output(
@@ -306,7 +302,7 @@ class TSKInferenceEngine:
             if not initialized:
                 destination.fill(1.0)
 
-            mask_value = rule.mask_value
+            mask_value = antecedents.mask_value
             if mask_value != 1.0:
                 destination *= mask_value
 
@@ -338,13 +334,11 @@ class TSKInferenceEngine:
     def _compile_rules(
         self,
     ) -> tuple[
-        tuple[_CompiledScalarRule, ...],
-        tuple[_CompiledBatchRule, ...],
+        tuple[_CompiledRule, ...],
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
     ]:
-        scalar_compiled: list[_CompiledScalarRule] = []
-        batch_compiled: list[_CompiledBatchRule] = []
+        compiled_rules: list[_CompiledRule] = []
         active_coefficient_rows: list[list[float]] = []
         active_offsets_list: list[float] = []
 
@@ -423,23 +417,16 @@ class TSKInferenceEngine:
 
             rule_coefficients = coefficient_rows[rule_index]
             rule_offset = offsets_list[rule_index]
-            triangular_clauses_tuple = tuple(triangular_clauses)
-            trapezoidal_clauses_tuple = tuple(trapezoidal_clauses)
 
-            scalar_compiled.append(
-                _CompiledScalarRule(
-                    mask_value=mask_value,
-                    triangular_clauses=triangular_clauses_tuple,
-                    trapezoidal_clauses=trapezoidal_clauses_tuple,
+            compiled_rules.append(
+                _CompiledRule(
+                    antecedents=_CompiledAntecedents(
+                        mask_value=mask_value,
+                        triangular_clauses=tuple(triangular_clauses),
+                        trapezoidal_clauses=tuple(trapezoidal_clauses),
+                    ),
                     coefficients=tuple(rule_coefficients),
                     offset=rule_offset,
-                )
-            )
-            batch_compiled.append(
-                _CompiledBatchRule(
-                    mask_value=mask_value,
-                    triangular_clauses=triangular_clauses_tuple,
-                    trapezoidal_clauses=trapezoidal_clauses_tuple,
                 )
             )
             active_coefficient_rows.append(rule_coefficients)
@@ -457,12 +444,7 @@ class TSKInferenceEngine:
             )
             active_offsets = np.empty(0, dtype=np.float64)
 
-        return (
-            tuple(scalar_compiled),
-            tuple(batch_compiled),
-            active_coefficient_matrix,
-            active_offsets,
-        )
+        return tuple(compiled_rules), active_coefficient_matrix, active_offsets
 
     def _get_scratch(self, size: int) -> npt.NDArray[np.float64]:
         if self._scratch_1d.shape[0] < size:
