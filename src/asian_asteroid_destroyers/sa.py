@@ -80,10 +80,6 @@ class SituationalAwarenessMetrics:
     def update(self, sa: SituationalAwareness) -> None:
         sizes = sa.asteroid_sizes
         if sizes.size == 0:
-            self.average_asteroid_size = 0.0
-            self.std_asteroid_size = 0.0
-            self.average_asteroid_speed = 0.0
-            self.std_asteroid_speed = 0.0
             return
 
         velocities = sa.asteroid_velocities
