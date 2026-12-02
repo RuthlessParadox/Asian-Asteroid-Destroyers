@@ -332,6 +332,10 @@ class AgentShip:
         "last_speed",
         "_ship_position_vector",
         "_ship_velocity_vector",
+        "_tti_scratch_a",
+        "_tti_scratch_b",
+        "_tti_scratch_c",
+        "_tti_scratch_d",
         "_cache_distance",
         "_cache_bearing",
         "_cache_position_wrap",
@@ -366,6 +370,11 @@ class AgentShip:
 
     _ship_position_vector: npt.NDArray[np.float64]
     _ship_velocity_vector: npt.NDArray[np.float64]
+
+    _tti_scratch_a: npt.NDArray[np.float64]
+    _tti_scratch_b: npt.NDArray[np.float64]
+    _tti_scratch_c: npt.NDArray[np.float64]
+    _tti_scratch_d: npt.NDArray[np.float64]
 
     _cache_distance: npt.NDArray[np.float64] | None
     _cache_bearing: npt.NDArray[np.float64] | None
@@ -404,6 +413,11 @@ class AgentShip:
 
         self._ship_position_vector = np.zeros(2, dtype=np.float64)
         self._ship_velocity_vector = np.zeros(2, dtype=np.float64)
+
+        self._tti_scratch_a = np.empty(0, dtype=np.float64)
+        self._tti_scratch_b = np.empty(0, dtype=np.float64)
+        self._tti_scratch_c = np.empty(0, dtype=np.float64)
+        self._tti_scratch_d = np.empty(0, dtype=np.float64)
 
         self._invalidate_caches()
 
@@ -701,25 +715,63 @@ class AgentShip:
             & (discriminant >= 0.0)
         )
 
-        discriminant_square_root = np.zeros_like(discriminant)
-        discriminant_square_root[valid_quad] = np.sqrt(
-            discriminant[valid_quad]
+        discriminant_square_root, inverse_2a, t_1_buffer, t_2_buffer = (
+            self._ensure_tti_scratch(asteroid_count)
         )
+        discriminant_square_root.fill(0.0)
+        inverse_2a.fill(0.0)
+        t_1_buffer.fill(np.inf)
+        t_2_buffer.fill(np.inf)
 
-        inverse_2a = np.zeros_like(quadratic_a)
-        inverse_2a[valid_quad] = 0.5 / quadratic_a[valid_quad]
+        np.sqrt(discriminant, out=discriminant_square_root, where=valid_quad)
+        np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
 
-        t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
-        t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
+        np.negative(quadratic_b, out=t_1_buffer)
+        t_1_buffer -= discriminant_square_root
+        t_1_buffer *= inverse_2a
 
-        t_1_pos = np.where(valid_quad & (t_1 >= 0.0), t_1, np.inf)
-        t_2_pos = np.where(valid_quad & (t_2 >= 0.0), t_2, np.inf)
-        earliest = np.minimum(t_1_pos, t_2_pos)
+        np.negative(quadratic_b, out=t_2_buffer)
+        t_2_buffer += discriminant_square_root
+        t_2_buffer *= inverse_2a
+
+        valid_non_negative_1 = valid_quad & (t_1_buffer >= 0.0)
+        t_1_position = np.where(valid_non_negative_1, t_1_buffer, np.inf)
+
+        valid_non_negative_2 = valid_quad & (t_2_buffer >= 0.0)
+        t_2_position = np.where(valid_non_negative_2, t_2_buffer, np.inf)
+
+        earliest = np.minimum(t_1_position, t_2_position)
 
         return np.where(
             already_colliding,
             0.0,
             np.where(np.isfinite(earliest), earliest, np.nan),
+        )
+
+    def _ensure_tti_scratch(
+        self,
+        count: int,
+    ) -> tuple[
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+    ]:
+        buffer_a = self._grow_scratch_1d(count, self._tti_scratch_a)
+        buffer_b = self._grow_scratch_1d(count, self._tti_scratch_b)
+        buffer_c = self._grow_scratch_1d(count, self._tti_scratch_c)
+        buffer_d = self._grow_scratch_1d(count, self._tti_scratch_d)
+
+        self._tti_scratch_a = buffer_a
+        self._tti_scratch_b = buffer_b
+        self._tti_scratch_c = buffer_c
+        self._tti_scratch_d = buffer_d
+
+        return (
+            buffer_a[:count],
+            buffer_b[:count],
+            buffer_c[:count],
+            buffer_d[:count],
         )
 
     def _compute_bullet_ratio(self) -> float:
@@ -738,6 +790,17 @@ class AgentShip:
         return (
             self.bullets_remaining / shots_needed if shots_needed > 0 else 1.0
         )
+
+    @staticmethod
+    def _grow_scratch_1d(
+        required_capacity: int,
+        buffer: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        current = buffer.shape[0]
+        if required_capacity <= current:
+            return buffer
+        new_capacity = max(current * 2, required_capacity)
+        return np.empty(new_capacity, dtype=np.float64)
 
 
 class SituationalAwareness:
