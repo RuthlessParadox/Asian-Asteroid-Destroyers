@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import numpy as np
 
@@ -13,7 +13,6 @@ from asian_asteroid_destroyers.geometry import (
     norm_turn_rate_ship,
     norm_wrapped_distance,
     trim_angle,
-    trim_angle_array,
 )
 
 if TYPE_CHECKING:
@@ -33,8 +32,13 @@ __all__ = [
     "summarize_threat_and_target",
 ]
 
-_RAD_TO_DEG: float = 180.0 / math.pi
-_DEG_TO_RAD: float = math.pi / 180.0
+_RAD_TO_DEG: Final[float] = 180.0 / math.pi
+_DEG_TO_RAD: Final[float] = math.pi / 180.0
+_EPSILON_DISTANCE: Final[float] = 1e-9
+_EPSILON_SPEED_2: Final[float] = 1e-9
+_EPSILON_QUADRATIC_A: Final[float] = 1e-9
+_EPSILON_QUADRATIC_B: Final[float] = 1e-9
+_MIN_HIT_TIME: Final[float] = 1e-6
 
 
 def _clamp_float(value: float, low: float, high: float) -> float:
@@ -45,22 +49,25 @@ def _clamp_float(value: float, low: float, high: float) -> float:
     return value
 
 
+def _wrap_signed_degrees_array(
+    angles: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    wrapped = ((angles + 180.0) % 360.0) - 180.0
+    return np.where(wrapped <= -180.0, wrapped + 360.0, wrapped)
+
+
 class AsteroidKinematicsBatch(NamedTuple):
     """Vectorized per-asteroid kinematic and intercept metrics relative to ship.
 
     All arrays have length `N = asteroid_count` unless `N == 0` (empty typed arrays).
     """
 
-    wrapped_positions: npt.NDArray[np.float64]  # (N, 2)
     wrapped_distances: npt.NDArray[np.float64]  # (N,)
     wrapped_bearings_degrees: npt.NDArray[np.float64]  # (N,)
     closing_speeds: npt.NDArray[np.float64]  # (N,) positive = approaching
     times_closest_point_of_approach: npt.NDArray[
         np.float64
     ]  # (N,) seconds to closest approach (>= 0)
-    miss_distances_closest_point_of_approach: npt.NDArray[
-        np.float64
-    ]  # (N,) distance at CPA
     collision_eta: npt.NDArray[np.float64]  # (N,) inf if no predicted hit
     path_align_scores: npt.NDArray[np.float64]  # (N,) [0, 1] danger alignment
     lead_bearings_degrees: npt.NDArray[
@@ -104,14 +111,11 @@ class PrimaryTargetSummary(NamedTuple):
 
 def _empty_kinematics_batch() -> AsteroidKinematicsBatch:
     empty_1d = np.empty(0, dtype=np.float64)
-    empty_2d = np.empty((0, 2), dtype=np.float64)
     return AsteroidKinematicsBatch(
-        wrapped_positions=empty_2d,
         wrapped_distances=empty_1d,
         wrapped_bearings_degrees=empty_1d,
         closing_speeds=empty_1d,
         times_closest_point_of_approach=empty_1d,
-        miss_distances_closest_point_of_approach=empty_1d,
         collision_eta=empty_1d,
         path_align_scores=empty_1d,
         lead_bearings_degrees=empty_1d,
@@ -134,120 +138,104 @@ def compute_asteroid_kinematics(
 
     ship = sa.agent_ship
     ship_heading = ship.heading
-
-    ship_position_array = np.array(ship.position, dtype=np.float64)
-    ship_velocity_array = np.array(ship.velocity, dtype=np.float64)
+    ship_x, ship_y = ship.position
+    ship_vx, ship_vy = ship.velocity
 
     asteroid_velocities = sa.asteroid_velocities
     asteroid_radii = sa.asteroid_radii
 
-    # 1. Toroidal / wrapped asteroid coordinates relative to ship
-    map_size = sa.map_size
-    half_map = 0.5 * map_size
-    raw_delta = asteroid_positions - ship_position_array
-    wrapped_positions = np.where(
-        np.abs(raw_delta) > half_map,
-        asteroid_positions - np.sign(raw_delta) * map_size,
-        asteroid_positions,
-    )
+    # 1. Toroidal relative coordinates, distance, line of sight, and bearing
+    map_width = sa.map_width
+    map_height = sa.map_height
+    half_width = 0.5 * map_width
+    half_height = 0.5 * map_height
 
-    relative_positions = wrapped_positions - ship_position_array
-    relative_positions_x = relative_positions[:, 0]
-    relative_positions_y = relative_positions[:, 1]
-    distances_squared = (
-        relative_positions_x * relative_positions_x
-        + relative_positions_y * relative_positions_y
-    )
+    dx = asteroid_positions[:, 0] - ship_x
+    dy = asteroid_positions[:, 1] - ship_y
+
+    if map_width > 0.0:
+        dx = np.where(
+            np.abs(dx) > half_width,
+            dx - np.sign(dx) * map_width,
+            dx,
+        )
+    if map_height > 0.0:
+        dy = np.where(
+            np.abs(dy) > half_height,
+            dy - np.sign(dy) * map_height,
+            dy,
+        )
+
+    distances_squared = dx * dx + dy * dy
     distances = np.sqrt(distances_squared)
-    safe_distances = np.maximum(distances, 1e-9)
-    inverse_safe_distances = 1.0 / safe_distances
+    inverse_distances = 1.0 / np.maximum(distances, _EPSILON_DISTANCE)
 
-    lines_of_sight_x = relative_positions_x * inverse_safe_distances
-    lines_of_sight_y = relative_positions_y * inverse_safe_distances
-
-    bearings_degrees = (
-        np.arctan2(relative_positions_y, relative_positions_x) * _RAD_TO_DEG
-    )
+    lines_of_sight_x = dx * inverse_distances
+    lines_of_sight_y = dy * inverse_distances
+    bearings_degrees = np.arctan2(dy, dx) * _RAD_TO_DEG
 
     # 2. Relative velocity & closing speed (positive = approaching)
-    relative_velocities = asteroid_velocities - ship_velocity_array
-    relative_velocities_x = relative_velocities[:, 0]
-    relative_velocities_y = relative_velocities[:, 1]
+    asteroids_vx = asteroid_velocities[:, 0]
+    asteroids_vy = asteroid_velocities[:, 1]
+    relative_vx = asteroids_vx - ship_vx
+    relative_vy = asteroids_vy - ship_vy
+
     closing_speeds = -(
-        relative_velocities_x * lines_of_sight_x
-        + relative_velocities_y * lines_of_sight_y
+        relative_vx * lines_of_sight_x + relative_vy * lines_of_sight_y
     )
 
-    # 3. Closest Point of Approach (CPA)
-    negative_dot_products_position_velocity = -(
-        relative_positions_x * relative_velocities_x
-        + relative_positions_y * relative_velocities_y
-    )
+    # 3. Closest Point of Approach (CPA) & collision ETA
+    negative_dot_relative_velocities = -(dx * relative_vx + dy * relative_vy)
     relative_speeds_squared = (
-        relative_velocities_x * relative_velocities_x
-        + relative_velocities_y * relative_velocities_y
+        relative_vx * relative_vx + relative_vy * relative_vy
     )
 
-    has_relative_speed = relative_speeds_squared > 1e-9
-    safe_relative_speeds_squared = np.where(
+    has_relative_speed = relative_speeds_squared > _EPSILON_SPEED_2
+    inverse_relative_speeds_squared = np.where(
         has_relative_speed,
-        relative_speeds_squared,
-        1.0,
-    )
-    times_closest_point_of_approach_raw = np.where(
-        has_relative_speed,
-        negative_dot_products_position_velocity / safe_relative_speeds_squared,
+        1.0 / relative_speeds_squared,
         0.0,
     )
     times_closest_point_of_approach = np.maximum(
-        times_closest_point_of_approach_raw,
+        negative_dot_relative_velocities * inverse_relative_speeds_squared,
         0.0,
     )
 
-    closest_point_of_approach_dx = (
-        relative_positions_x
-        + relative_velocities_x * times_closest_point_of_approach
+    closest_points_of_approach_dx = (
+        dx + relative_vx * times_closest_point_of_approach
     )
-    closest_point_of_approach_dy = (
-        relative_positions_y
-        + relative_velocities_y * times_closest_point_of_approach
+    closest_points_of_approach_dy = (
+        dy + relative_vy * times_closest_point_of_approach
     )
-    miss_distances_closest_point_of_approach = np.sqrt(
-        closest_point_of_approach_dx * closest_point_of_approach_dx
-        + closest_point_of_approach_dy * closest_point_of_approach_dy
+    miss_distances_squared = (
+        closest_points_of_approach_dx * closest_points_of_approach_dx
+        + closest_points_of_approach_dy * closest_points_of_approach_dy
     )
 
     combined_radii = asteroid_radii + ship.radius
-    will_collide = miss_distances_closest_point_of_approach <= combined_radii
+    will_collide = miss_distances_squared <= (combined_radii * combined_radii)
     collision_eta = np.where(
-        will_collide,
-        times_closest_point_of_approach,
-        np.inf,
+        will_collide, times_closest_point_of_approach, np.inf
     )
 
     # 4. Path alignment danger score in [0, 1]
-    asteroid_velocities_x = asteroid_velocities[:, 0]
-    asteroid_velocities_y = asteroid_velocities[:, 1]
     asteroid_speeds_squared = (
-        asteroid_velocities_x * asteroid_velocities_x
-        + asteroid_velocities_y * asteroid_velocities_y
+        asteroids_vx * asteroids_vx + asteroids_vy * asteroids_vy
     )
-    asteroids_have_speed = asteroid_speeds_squared > 1e-9
-    safe_asteroid_speeds = np.where(
+    asteroids_have_speed = asteroid_speeds_squared > _EPSILON_SPEED_2
+    inverse_asteroid_speeds = np.where(
         asteroids_have_speed,
-        np.sqrt(asteroid_speeds_squared),
-        1.0,
+        1.0 / np.sqrt(asteroid_speeds_squared),
+        0.0,
     )
-    inverse_asteroid_speeds = 1.0 / safe_asteroid_speeds
 
-    toward_ship_dot = -(
-        asteroid_velocities_x * inverse_asteroid_speeds * lines_of_sight_x
-        + asteroid_velocities_y * inverse_asteroid_speeds * lines_of_sight_y
+    toward_ship = -(
+        asteroids_vx * inverse_asteroid_speeds * lines_of_sight_x
+        + asteroids_vy * inverse_asteroid_speeds * lines_of_sight_y
     )
-    clamped_toward_ship = np.clip(toward_ship_dot, 0.0, 1.0)
     asteroid_aim_dangers = np.where(
         asteroids_have_speed,
-        clamped_toward_ship,
+        np.clip(toward_ship, 0.0, 1.0),
         0.5,
     )
 
@@ -267,55 +255,52 @@ def compute_asteroid_kinematics(
     )
 
     # 5. Quadratic ballistic intercept / lead angle
-    bullet_speed = max(settings.bullet_speed, 1e-6)
+    bullet_speed = max(settings.bullet_speed, _MIN_HIT_TIME)
     inverse_bullet_speed = 1.0 / bullet_speed
     bullet_speed_squared = bullet_speed * bullet_speed
 
     quadratic_a = asteroid_speeds_squared - bullet_speed_squared
-    quadratic_b = 2.0 * (
-        relative_positions_x * asteroid_velocities_x
-        + relative_positions_y * asteroid_velocities_y
-    )
+    quadratic_b = 2.0 * (dx * asteroids_vx + dy * asteroids_vy)
     quadratic_c = distances_squared
 
     hit_t = distances * inverse_bullet_speed
     discriminant = quadratic_b * quadratic_b - 4.0 * quadratic_a * quadratic_c
 
     abs_quadratic_a = np.abs(quadratic_a)
-    non_linear_mask = (abs_quadratic_a > 1e-9) & (discriminant >= 0.0)
+    non_linear_mask = (abs_quadratic_a > _EPSILON_QUADRATIC_A) & (
+        discriminant >= 0.0
+    )
     if np.any(non_linear_mask):
         discriminant_square_root = np.sqrt(np.maximum(discriminant, 0.0))
-        safe_quadratic_a = np.where(abs_quadratic_a > 1e-9, quadratic_a, 1.0)
+        safe_quadratic_a = np.where(non_linear_mask, quadratic_a, 1.0)
         inverse_2a = 0.5 / safe_quadratic_a
         t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
         t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
 
-        position_t_1 = np.where(t_1 > 1e-6, t_1, np.inf)
-        position_t_2 = np.where(t_2 > 1e-6, t_2, np.inf)
-        best_position_t = np.minimum(position_t_1, position_t_2)
+        position_t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
+        position_t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
+        best_t = np.minimum(position_t_1, position_t_2)
 
-        hit_t = np.where(
-            non_linear_mask & np.isfinite(best_position_t),
-            best_position_t,
-            hit_t,
-        )
+        hit_t = np.where(non_linear_mask & np.isfinite(best_t), best_t, hit_t)
 
     abs_quadratic_b = np.abs(quadratic_b)
-    near_linear_mask = (abs_quadratic_a <= 1e-9) & (abs_quadratic_b > 1e-9)
+    near_linear_mask = (abs_quadratic_a <= _EPSILON_QUADRATIC_A) & (
+        abs_quadratic_b > _EPSILON_QUADRATIC_B
+    )
     if np.any(near_linear_mask):
-        safe_quadratic_b = np.where(abs_quadratic_b > 1e-9, quadratic_b, -1.0)
+        safe_quadratic_b = np.where(near_linear_mask, quadratic_b, -1.0)
         t_linear = -quadratic_c / safe_quadratic_b
         hit_t = np.where(
-            near_linear_mask & (t_linear > 1e-6),
+            near_linear_mask & (t_linear > _MIN_HIT_TIME),
             t_linear,
             hit_t,
         )
 
-    aim_dx = relative_positions_x + asteroid_velocities_x * hit_t
-    aim_dy = relative_positions_y + asteroid_velocities_y * hit_t
+    aim_dx = dx + asteroids_vx * hit_t
+    aim_dy = dy + asteroids_vy * hit_t
     lead_bearings_degrees = np.arctan2(aim_dy, aim_dx) * _RAD_TO_DEG
 
-    signed_lead_errors_degrees = trim_angle_array(
+    signed_lead_errors_degrees = _wrap_signed_degrees_array(
         lead_bearings_degrees - ship_heading
     )
     aim_error_norm = np.clip(
@@ -325,14 +310,10 @@ def compute_asteroid_kinematics(
     )
 
     return AsteroidKinematicsBatch(
-        wrapped_positions=wrapped_positions,
         wrapped_distances=distances,
         wrapped_bearings_degrees=bearings_degrees,
         closing_speeds=closing_speeds,
         times_closest_point_of_approach=times_closest_point_of_approach,
-        miss_distances_closest_point_of_approach=(
-            miss_distances_closest_point_of_approach
-        ),
         collision_eta=collision_eta,
         path_align_scores=path_align_scores,
         lead_bearings_degrees=lead_bearings_degrees,
@@ -364,13 +345,14 @@ def build_per_asteroid_feature_map(
             features.update(extra_per_asteroid_signals)
         return features
 
-    danger_horizon = max(0.6 * settings.max_tti_seconds, 1e-6)
-    inverse_danger_horizon = 1.0 / danger_horizon
-
-    has_eta = np.isfinite(kinematics.collision_eta)
+    inverse_danger_horizon = 1.0 / max(
+        0.6 * settings.max_tti_seconds,
+        _MIN_HIT_TIME,
+    )
+    collision_eta = kinematics.collision_eta
     effective_time = np.where(
-        has_eta,
-        kinematics.collision_eta,
+        np.isfinite(collision_eta),
+        collision_eta,
         kinematics.times_closest_point_of_approach + 1.5,
     )
     danger_time_norm = np.clip(
@@ -379,9 +361,8 @@ def build_per_asteroid_feature_map(
         1.0,
     )
 
-    inverse_max_asteroid_speed = 1.0 / settings.max_asteroid_speed
     closing_speed_norm = np.clip(
-        kinematics.closing_speeds * inverse_max_asteroid_speed,
+        kinematics.closing_speeds / settings.max_asteroid_speed,
         -1.0,
         1.0,
     )
@@ -402,7 +383,7 @@ def build_per_asteroid_feature_map(
     max_wrapped_distance = 0.5 * math.hypot(sa.map_width, sa.map_height)
     if max_wrapped_distance > 0.0:
         range_norm = np.clip(
-            kinematics.wrapped_distances * (1.0 / max_wrapped_distance),
+            kinematics.wrapped_distances / max_wrapped_distance,
             0.0,
             1.0,
         )
@@ -516,13 +497,15 @@ def summarize_threat_and_target(
     ship_heading = sa.agent_ship.heading
     map_width = sa.map_width
     map_height = sa.map_height
-    danger_horizon = max(0.6 * settings.max_tti_seconds, 1e-6)
-    inverse_danger_horizon = 1.0 / danger_horizon
+    inverse_danger_horizon = 1.0 / max(
+        0.6 * settings.max_tti_seconds,
+        _MIN_HIT_TIME,
+    )
     inverse_max_turn_rate = 1.0 / settings.max_turn_rate
 
     threat_index = int(np.argmax(threat_scores))
     max_threat = _clamp_float(
-        float(threat_scores.item(threat_index)),
+        float(threat_scores[threat_index]),
         0.0,
         1.0,
     )
@@ -532,8 +515,7 @@ def summarize_threat_and_target(
     field_threat_norm = _clamp_float(float(np.mean(top_threats)), 0.0, 1.0)
 
     threat_relative_bearing = trim_angle(
-        float(kinematics.wrapped_bearings_degrees.item(threat_index))
-        - ship_heading
+        float(kinematics.wrapped_bearings_degrees[threat_index]) - ship_heading
     )
     threat_bearing_signed = _clamp_float(
         threat_relative_bearing * inverse_max_turn_rate,
@@ -541,13 +523,11 @@ def summarize_threat_and_target(
         1.0,
     )
 
-    threat_eta = float(kinematics.collision_eta.item(threat_index))
+    threat_eta = float(kinematics.collision_eta[threat_index])
     threat_effective_time = (
         threat_eta
         if math.isfinite(threat_eta)
-        else float(
-            kinematics.times_closest_point_of_approach.item(threat_index)
-        )
+        else float(kinematics.times_closest_point_of_approach[threat_index])
         + 1.5
     )
     threat_danger_time_norm = _clamp_float(
@@ -567,18 +547,17 @@ def summarize_threat_and_target(
 
     target_index = int(np.argmax(target_scores))
     best_target_score = _clamp_float(
-        float(target_scores.item(target_index)),
+        float(target_scores[target_index]),
         0.0,
         1.0,
     )
     target_aim_error_norm = _clamp_float(
-        float(kinematics.aim_error_norm.item(target_index)),
+        float(kinematics.aim_error_norm[target_index]),
         0.0,
         1.0,
     )
     target_bearing_error_degrees = trim_angle(
-        float(kinematics.wrapped_bearings_degrees.item(target_index))
-        - ship_heading
+        float(kinematics.wrapped_bearings_degrees[target_index]) - ship_heading
     )
     target_aim_error_signed = _clamp_float(
         target_bearing_error_degrees * inverse_max_turn_rate,
@@ -591,14 +570,14 @@ def summarize_threat_and_target(
         1.0,
     )
     target_lead_error_signed = _clamp_float(
-        float(kinematics.signed_lead_errors_degrees.item(target_index))
+        float(kinematics.signed_lead_errors_degrees[target_index])
         * inverse_max_turn_rate,
         -1.0,
         1.0,
     )
     target_range_norm = _clamp_float(
         norm_wrapped_distance(
-            float(kinematics.wrapped_distances.item(target_index)),
+            float(kinematics.wrapped_distances[target_index]),
             map_width,
             map_height,
         ),
