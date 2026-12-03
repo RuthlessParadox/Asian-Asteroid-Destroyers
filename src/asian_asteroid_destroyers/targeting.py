@@ -46,7 +46,6 @@ def _wrap_signed_degrees_into_output(
     angles: npt.NDArray[np.float64],
     output: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]:
-    """Writes signed angles in (-180.0, 180.0] into `output`."""
     np.add(angles, 180.0, out=output)
     np.remainder(output, 360.0, out=output)
     np.subtract(output, 180.0, out=output)
@@ -55,29 +54,18 @@ def _wrap_signed_degrees_into_output(
 
 
 class AsteroidKinematicsBatch(NamedTuple):
-    """Vectorized per-asteroid kinematic and intercept metrics relative to ship.
-
-    All arrays have length `N = asteroid_count` unless `N == 0` (empty typed arrays).
-    """
-
-    wrapped_distances: npt.NDArray[np.float64]  # (N,)
-    wrapped_bearings_degrees: npt.NDArray[np.float64]  # (N,)
-    closing_speeds: npt.NDArray[np.float64]  # (N,) positive = approaching
-    times_closest_point_of_approach: npt.NDArray[
-        np.float64
-    ]  # (N,) seconds to closest approach (>= 0)
-    collision_eta: npt.NDArray[np.float64]  # (N,) inf if no predicted hit
-    path_align_scores: npt.NDArray[np.float64]  # (N,) [0, 1] danger alignment
-    lead_bearings_degrees: npt.NDArray[
-        np.float64
-    ]  # (N,) intercept heading (deg)
-    signed_lead_errors_degrees: npt.NDArray[np.float64]  # (N,) (-180, 180]
-    aim_error_norm: npt.NDArray[np.float64]  # (N,) [0, 1]
+    wrapped_distances: npt.NDArray[np.float64]
+    wrapped_bearings_degrees: npt.NDArray[np.float64]
+    closing_speeds: npt.NDArray[np.float64]
+    times_closest_point_of_approach: npt.NDArray[np.float64]
+    collision_eta: npt.NDArray[np.float64]
+    path_align_scores: npt.NDArray[np.float64]
+    lead_bearings_degrees: npt.NDArray[np.float64]
+    signed_lead_errors_degrees: npt.NDArray[np.float64]
+    aim_error_norm: npt.NDArray[np.float64]
 
 
 class ShipContextSnapshot(NamedTuple):
-    """Normalized ship and environment scalars available to downstream nodes."""
-
     ship_speed_norm: float
     ship_turn_rate_norm: float
     ammo_ratio_norm: float
@@ -85,8 +73,6 @@ class ShipContextSnapshot(NamedTuple):
 
 
 class PrimaryThreatSummary(NamedTuple):
-    """Aggregated threat signals derived from per-asteroid threat scores."""
-
     has_threat: bool
     threat_index: int
     max_threat: float
@@ -96,8 +82,6 @@ class PrimaryThreatSummary(NamedTuple):
 
 
 class PrimaryTargetSummary(NamedTuple):
-    """Aggregated offensive target signals derived from per-asteroid target scores."""
-
     has_target: bool
     target_index: int
     best_target_score: float
