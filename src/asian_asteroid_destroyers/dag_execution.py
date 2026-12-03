@@ -329,11 +329,7 @@ class FuzzyDagExecutor:
                             target_scores,
                             ship_context,
                         )
-                    summaries: tuple[
-                        PrimaryThreatSummary,
-                        PrimaryTargetSummary,
-                        dict[str, float],
-                    ]
+                    assert summaries is not None
                     summary_ship_map = summaries[2]
 
                 for column_index, item in enumerate(resolved_inputs):
@@ -395,11 +391,7 @@ class FuzzyDagExecutor:
                         target_scores,
                         ship_context,
                     )
-                summaries: tuple[
-                    PrimaryThreatSummary,
-                    PrimaryTargetSummary,
-                    dict[str, float],
-                ]
+                assert summaries is not None
                 active_ship_features = summaries[2]
                 input_vector = self._ship_input_buffers[slot]
 
