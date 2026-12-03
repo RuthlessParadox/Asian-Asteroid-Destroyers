@@ -106,6 +106,7 @@ class FuzzyDagExecutor:
         "_ship_slot_values",
         "_per_asteroid_outputs",
         "_ship_outputs",
+        "_node_output_map",
     )
 
     _nodes: Final[tuple[_CompiledDagNode, ...]]
@@ -127,6 +128,7 @@ class FuzzyDagExecutor:
     _ship_slot_values: Final[list[float]]
     _per_asteroid_outputs: Final[dict[str, npt.NDArray[np.float64]]]
     _ship_outputs: Final[dict[str, float]]
+    _node_output_map: Final[dict[str, npt.NDArray[np.float64]]]
 
     def __init__(
         self,
@@ -249,6 +251,7 @@ class FuzzyDagExecutor:
             name: _EMPTY_F64 for name in per_asteroid_names_tuple
         }
         self._ship_outputs = dict.fromkeys(ship_names_tuple, 0.0)
+        self._node_output_map = {}
 
     @property
     def settings(self) -> KesslerGameSettings:
@@ -270,13 +273,14 @@ class FuzzyDagExecutor:
         per_asteroid_map: dict[str, npt.NDArray[np.float64]] | None
         if asteroid_count == 0:
             per_asteroid_map = None
-        elif self._does_need_asteroid_features:
-            per_asteroid_map = targeting_engine.build_feature_map(
-                sa,
-                kinematics,
-            )
         else:
-            per_asteroid_map = None
+            node_output_map = self._node_output_map
+            node_output_map.clear()
+            if self._does_need_asteroid_features:
+                node_output_map.update(
+                    targeting_engine.build_feature_map(sa, kinematics)
+                )
+            per_asteroid_map = node_output_map
 
         threat_scores, target_scores, batch_buffer = (
             self._ensure_asteroid_buffers(asteroid_count)
