@@ -17,7 +17,6 @@ class EvolutionConfig:
     save_interval: int
     cx_pb: float
     mut_pb: float
-    gene_size: int
     scenarios_path: Path
 
 
@@ -62,10 +61,6 @@ def load_baseline_config(
     if not isinstance(mut_pb, float):
         raise TypeError("mut_pb in pyproject.toml must be a float")
 
-    gene_size = evolution_table["gene_size"]
-    if not isinstance(gene_size, int):
-        raise TypeError("gene_size in pyproject.toml must be an integer")
-
     scenarios_path = evolution_table["scenarios_path"]
     if not isinstance(scenarios_path, str):
         raise TypeError("scenarios_path in pyproject.toml must be a string")
@@ -76,6 +71,5 @@ def load_baseline_config(
         save_interval=save_interval,
         cx_pb=cx_pb,
         mut_pb=mut_pb,
-        gene_size=gene_size,
         scenarios_path=Path(scenarios_path),
     )
