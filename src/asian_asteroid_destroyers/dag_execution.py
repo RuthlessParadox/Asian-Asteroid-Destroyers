@@ -7,12 +7,7 @@ import numpy as np
 
 from asian_asteroid_destroyers.chromosomes import compile_subsystem
 from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
-from asian_asteroid_destroyers.targeting import (
-    build_per_asteroid_feature_map,
-    build_ship_context_snapshot,
-    compute_asteroid_kinematics,
-    summarize_threat_and_target,
-)
+from asian_asteroid_destroyers.targeting import TargetingEngine
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -97,6 +92,7 @@ class FuzzyDagExecutor:
     __slots__: tuple[str, ...] = (
         "_nodes",
         "_settings",
+        "_targeting_engine",
         "_max_per_asteroid_inputs",
         "_per_asteroid_slot_names",
         "_ship_slot_names",
@@ -110,11 +106,11 @@ class FuzzyDagExecutor:
         "_ship_slot_values",
         "_per_asteroid_outputs",
         "_ship_outputs",
-        "_reusable_feature_map",
     )
 
     _nodes: Final[tuple[_CompiledDagNode, ...]]
     _settings: Final[KesslerGameSettings]
+    _targeting_engine: Final[TargetingEngine]
 
     _max_per_asteroid_inputs: Final[int]
     _per_asteroid_slot_names: Final[tuple[str, ...]]
@@ -131,7 +127,6 @@ class FuzzyDagExecutor:
     _ship_slot_values: Final[list[float]]
     _per_asteroid_outputs: Final[dict[str, npt.NDArray[np.float64]]]
     _ship_outputs: Final[dict[str, float]]
-    _reusable_feature_map: Final[dict[str, npt.NDArray[np.float64]]]
 
     def __init__(
         self,
@@ -139,6 +134,7 @@ class FuzzyDagExecutor:
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._settings = settings
+        self._targeting_engine = TargetingEngine(settings=settings)
 
         compiled_nodes_list: list[_CompiledDagNode] = []
 
@@ -253,7 +249,6 @@ class FuzzyDagExecutor:
             name: _EMPTY_F64 for name in per_asteroid_names_tuple
         }
         self._ship_outputs = dict.fromkeys(ship_names_tuple, 0.0)
-        self._reusable_feature_map = {}
 
     @property
     def settings(self) -> KesslerGameSettings:
@@ -261,9 +256,9 @@ class FuzzyDagExecutor:
 
     def execute(self, sa: SituationalAwareness) -> DagExecutionResult:
         """Evaluates all DAG nodes in topological order against `sa`."""
-        settings = self._settings
-        kinematics = compute_asteroid_kinematics(sa, settings=settings)
-        ship_context = build_ship_context_snapshot(sa, settings=settings)
+        targeting_engine = self._targeting_engine
+        kinematics = targeting_engine.compute_kinematics(sa)
+        ship_context = targeting_engine.build_ship_context(sa)
         ship_context_values: tuple[float, float, float, float] = (
             ship_context.ship_speed_norm,
             ship_context.ship_turn_rate_norm,
@@ -276,16 +271,12 @@ class FuzzyDagExecutor:
         if asteroid_count == 0:
             per_asteroid_map = None
         elif self._does_need_asteroid_features:
-            per_asteroid_map = build_per_asteroid_feature_map(
+            per_asteroid_map = targeting_engine.build_feature_map(
                 sa,
                 kinematics,
-                settings=settings,
             )
         else:
-            per_asteroid_map: dict[str, npt.NDArray[np.float64]] = (
-                self._reusable_feature_map
-            )
-            per_asteroid_map.clear()
+            per_asteroid_map = None
 
         threat_scores, target_scores, batch_buffer = (
             self._ensure_asteroid_buffers(asteroid_count)
@@ -523,11 +514,10 @@ class FuzzyDagExecutor:
         target_scores: npt.NDArray[np.float64],
         ship_context: ShipContextSnapshot,
     ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
-        return summarize_threat_and_target(
+        return self._targeting_engine.summarize(
             sa=sa,
             kinematics=kinematics,
             threat_scores=threat_scores,
             target_scores=target_scores,
             ship_context=ship_context,
-            settings=self._settings,
         )
