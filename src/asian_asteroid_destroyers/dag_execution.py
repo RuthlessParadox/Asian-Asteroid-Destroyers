@@ -33,14 +33,14 @@ if TYPE_CHECKING:
 
 __all__ = ["DagExecutionResult", "FuzzyDagExecutor"]
 
-_SHIP_CONTEXT_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "ship_speed_norm",
-        "ship_turn_rate_norm",
-        "ammo_ratio_norm",
-        "asteroid_count_norm",
-    }
-)
+_EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
+
+_SHIP_CONTEXT_KEY_TO_SLOT: Final[dict[str, int]] = {
+    "ship_speed_norm": 0,
+    "ship_turn_rate_norm": 1,
+    "ammo_ratio_norm": 2,
+    "asteroid_count_norm": 3,
+}
 
 _SUMMARY_SHIP_KEYS: Final[frozenset[str]] = frozenset(
     {
@@ -100,6 +100,7 @@ class FuzzyDagExecutor:
         "_per_asteroid_slot_names",
         "_ship_slot_names",
         "_does_need_final_summaries",
+        "_does_need_asteroid_features",
         "_threat_buffer",
         "_target_buffer",
         "_batch_buffer",
@@ -113,6 +114,7 @@ class FuzzyDagExecutor:
     _per_asteroid_slot_names: Final[tuple[str, ...]]
     _ship_slot_names: Final[tuple[str, ...]]
     _does_need_final_summaries: Final[bool]
+    _does_need_asteroid_features: Final[bool]
 
     _threat_buffer: npt.NDArray[np.float64]
     _target_buffer: npt.NDArray[np.float64]
@@ -136,6 +138,7 @@ class FuzzyDagExecutor:
 
         max_inputs = 0
         summaries_already_built = False
+        needs_asteroid_features = False
 
         for node in chromosome.nodes:
             engine = compile_subsystem(node.subsystem)
@@ -160,12 +163,12 @@ class FuzzyDagExecutor:
                             slot=ship_node_slots[key],
                         )
                     )
-                elif key in _SHIP_CONTEXT_KEYS:
+                elif key in _SHIP_CONTEXT_KEY_TO_SLOT:
                     resolved_inputs.append(
                         _ResolvedInput(
                             kind=_InputKind.SHIP_CONTEXT,
                             key=key,
-                            slot=-1,
+                            slot=_SHIP_CONTEXT_KEY_TO_SLOT[key],
                         )
                     )
                 elif key in _SUMMARY_SHIP_KEYS:
@@ -186,6 +189,7 @@ class FuzzyDagExecutor:
                             slot=-1,
                         )
                     )
+                    needs_asteroid_features = True
 
             if needs_summaries_here:
                 summaries_already_built = True
@@ -219,10 +223,11 @@ class FuzzyDagExecutor:
         self._per_asteroid_slot_names = tuple(per_asteroid_slot_names)
         self._ship_slot_names = tuple(ship_slot_names)
         self._does_need_final_summaries = not summaries_already_built
+        self._does_need_asteroid_features = needs_asteroid_features
 
         self._ship_input_buffers = ship_input_buffers
-        self._threat_buffer = np.empty(0, dtype=np.float64)
-        self._target_buffer = np.empty(0, dtype=np.float64)
+        self._threat_buffer = _EMPTY_F64
+        self._target_buffer = _EMPTY_F64
         self._batch_buffer = None
 
     @property
@@ -234,13 +239,25 @@ class FuzzyDagExecutor:
         settings = self._settings
         kinematics = compute_asteroid_kinematics(sa, settings=settings)
         ship_context = build_ship_context_snapshot(sa, settings=settings)
-        per_asteroid_map = build_per_asteroid_feature_map(
-            sa,
-            kinematics,
-            settings=settings,
+        ship_context_values: tuple[float, float, float, float] = (
+            ship_context.ship_speed_norm,
+            ship_context.ship_turn_rate_norm,
+            ship_context.ammo_ratio_norm,
+            ship_context.asteroid_count_norm,
         )
 
         asteroid_count = sa.asteroid_sizes.size
+        if self._does_need_asteroid_features:
+            per_asteroid_map: dict[str, npt.NDArray[np.float64]] | None = (
+                build_per_asteroid_feature_map(
+                    sa,
+                    kinematics,
+                    settings=settings,
+                )
+            )
+        else:
+            per_asteroid_map = {} if asteroid_count > 0 else None
+
         threat_scores, target_scores, batch_buffer = (
             self._ensure_asteroid_buffers(asteroid_count)
         )
@@ -272,12 +289,13 @@ class FuzzyDagExecutor:
 
             if node.scope == "per_asteroid":
                 if asteroid_count == 0:
-                    empty = np.empty(0, dtype=np.float64)
-                    per_asteroid_slot_arrays[slot] = empty
-                    per_asteroid_map[node_name] = empty
+                    per_asteroid_slot_arrays[slot] = _EMPTY_F64
+                    if per_asteroid_map is not None:
+                        per_asteroid_map[node_name] = _EMPTY_F64
                     continue
 
                 assert batch_buffer is not None
+                assert per_asteroid_map is not None
                 resolved_inputs = compiled.inputs
                 input_count = len(resolved_inputs)
                 batch_view = batch_buffer[:, :input_count]
@@ -297,12 +315,9 @@ class FuzzyDagExecutor:
                         assert node_array is not None
                         batch_view[:, column_index] = node_array
                     elif kind == _InputKind.SHIP_CONTEXT:
-                        batch_view[:, column_index] = (
-                            self._extract_ship_context_value(
-                                item.key,
-                                ship_context,
-                            )
-                        )
+                        batch_view[:, column_index] = ship_context_values[
+                            item.slot
+                        ]
                     elif kind == _InputKind.SUMMARY_SHIP:
                         if summaries is None:
                             summaries = self._build_summaries(
@@ -355,10 +370,7 @@ class FuzzyDagExecutor:
                     if kind == _InputKind.SHIP_NODE:
                         input_vector[index] = ship_slot_values[item.slot]
                     elif kind == _InputKind.SHIP_CONTEXT:
-                        input_vector[index] = self._extract_ship_context_value(
-                            item.key,
-                            ship_context,
-                        )
+                        input_vector[index] = ship_context_values[item.slot]
                     elif kind == _InputKind.SUMMARY_SHIP:
                         value = active_ship_features.get(item.key)
                         if value is None:
@@ -419,8 +431,7 @@ class FuzzyDagExecutor:
         npt.NDArray[np.float64] | None,
     ]:
         if asteroid_count == 0:
-            empty = np.empty(0, dtype=np.float64)
-            return empty, empty, None
+            return _EMPTY_F64, _EMPTY_F64, None
 
         if self._threat_buffer.shape[0] < asteroid_count:
             new_cap = max(self._threat_buffer.shape[0] * 2, asteroid_count)
@@ -477,18 +488,3 @@ class FuzzyDagExecutor:
             ship_context=ship_context,
             settings=self._settings,
         )
-
-    @staticmethod
-    def _extract_ship_context_value(
-        key: str,
-        ship_context: ShipContextSnapshot,
-    ) -> float:
-        if key == "ship_speed_norm":
-            return ship_context.ship_speed_norm
-        if key == "ship_turn_rate_norm":
-            return ship_context.ship_turn_rate_norm
-        if key == "ammo_ratio_norm":
-            return ship_context.ammo_ratio_norm
-        if key == "asteroid_count_norm":
-            return ship_context.asteroid_count_norm
-        raise KeyError(f"Unknown ship context key '{key}'.")
