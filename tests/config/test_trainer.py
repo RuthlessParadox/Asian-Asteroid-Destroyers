@@ -16,7 +16,6 @@ def mock_baseline() -> EvolutionConfig:
         save_interval=5,
         cx_pb=0.5,
         mut_pb=0.1,
-        gene_size=20,
         scenarios_path=Path("scenarios.json"),
     )
 
@@ -33,7 +32,6 @@ def test_get_trainer_config_defaults(
     assert args.save_interval == 5
     assert args.cx_pb == 0.5
     assert args.mut_pb == 0.1
-    assert args.gene_size == 20
     assert args.scenarios_path == Path("scenarios.json")
     assert args.resume is None
 
@@ -56,8 +54,6 @@ def test_get_trainer_config_custom_args(
             "0.7",
             "--mut-pb",
             "0.2",
-            "--gene-size",
-            "30",
             "--scenarios-path",
             "custom_scenarios.json",
         ],
@@ -69,7 +65,6 @@ def test_get_trainer_config_custom_args(
     assert args.save_interval == 10
     assert args.cx_pb == 0.7
     assert args.mut_pb == 0.2
-    assert args.gene_size == 30
     assert args.scenarios_path == Path("custom_scenarios.json")
     assert args.resume is None
 
@@ -103,7 +98,7 @@ def test_get_trainer_config_valid_resume_modifications(
 
 @pytest.mark.parametrize(
     "conflicting_arg",
-    ["--population-size", "--cx-pb", "--mut-pb", "--gene-size"],
+    ["--population-size", "--cx-pb", "--mut-pb"],
 )
 def test_resume_conflict_raises_value_error(
     monkeypatch: pytest.MonkeyPatch,
@@ -135,7 +130,6 @@ def test_resume_conflict_raises_value_error(
         ["--cx-pb", "not-a-float"],
         ["--cx-pb", "-0.1"],
         ["--mut-pb", "invalid"],
-        ["--gene-size", "-10"],
     ],
 )
 def test_invalid_argument_parsing_raises_system_exit(

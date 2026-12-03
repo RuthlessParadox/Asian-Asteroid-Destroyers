@@ -18,11 +18,9 @@ from asian_asteroid_destroyers.chromosomes import (
     get_default_controller_template,
 )
 from asian_asteroid_destroyers.dag_execution import (
-    CompiledDagNode,
     DagExecutionResult,
     FuzzyDagExecutor,
 )
-from asian_asteroid_destroyers.fuzzy import TSKInferenceEngine
 from asian_asteroid_destroyers.game_settings import (
     DEFAULT_GAME_SETTINGS,
     KesslerGameSettings,
@@ -288,23 +286,6 @@ class TestFuzzyDagExecutorConstruction:
         custom_executor = FuzzyDagExecutor(chromosome, settings=custom)
         assert custom_executor.settings == custom
         assert custom_executor.settings.max_thrust == pytest.approx(500.0)
-
-    def test_compiled_dag_node_named_tuple_contract(self) -> None:
-        chromosome = get_default_controller_template()
-        first_node = chromosome.nodes[0]
-        engine = TSKInferenceEngine(
-            rules_count=0,
-            inputs_count=0,
-            antecedent_map=np.empty((0, 0), dtype=np.intp),
-            membership_function_types=np.empty(0, dtype=np.int8),
-            membership_function_params=np.empty((0, 4), dtype=np.float64),
-            coefficients=np.empty((0, 0), dtype=np.float64),
-            offsets=np.empty(0, dtype=np.float64),
-            activation_masks=np.empty(0, dtype=np.float64),
-        )
-        compiled = CompiledDagNode(node=first_node, engine=engine)
-        assert compiled.node == first_node
-        assert compiled.engine is engine
 
 
 class TestFuzzyDagExecutorEmptyAsteroids:

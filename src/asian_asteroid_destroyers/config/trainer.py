@@ -20,7 +20,6 @@ class TrainerArgs:
     save_interval: int
     cx_pb: float
     mut_pb: float
-    gene_size: int
     scenarios_path: Path
     resume: Path | None = None
     seed: int | None = None
@@ -67,12 +66,6 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
         help="Mutation probability coefficient",
     )
     _ = parser.add_argument(
-        "--gene-size",
-        type=parse_positive_int,
-        default=baseline.gene_size,
-        help="Size of individual genetic configurations",
-    )
-    _ = parser.add_argument(
         "--scenarios-path",
         type=str,
         default=str(baseline.scenarios_path),
@@ -106,7 +99,6 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
     save_interval: int = namespace.save_interval  # pyright: ignore[reportAny]
     cx_pb: float = namespace.cx_pb  # pyright: ignore[reportAny]
     mut_pb: float = namespace.mut_pb  # pyright: ignore[reportAny]
-    gene_size: int = namespace.gene_size  # pyright: ignore[reportAny]
     scenarios_path: str = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
     )
@@ -120,7 +112,6 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
             "--population-size",
             "--cx-pb",
             "--mut-pb",
-            "--gene-size",
             "--seed",
         }
         conflicting_flags = forbidden_resume_flags.intersection(sys.argv)
@@ -139,7 +130,6 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
         save_interval=save_interval,
         cx_pb=cx_pb,
         mut_pb=mut_pb,
-        gene_size=gene_size,
         scenarios_path=Path(scenarios_path),
         resume=resume,
         seed=seed,
