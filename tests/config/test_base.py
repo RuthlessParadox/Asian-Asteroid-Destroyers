@@ -16,7 +16,6 @@ def test_load_baseline_config_success(tmp_path: Path) -> None:
     save_interval = 10
     cx_pb = 0.8
     mut_pb = 0.2
-    gene_size = 10
     scenarios_path = "scenarios/default.json"
     """
     config_file = tmp_path / "pyproject.toml"
@@ -29,7 +28,6 @@ def test_load_baseline_config_success(tmp_path: Path) -> None:
         save_interval=10,
         cx_pb=0.8,
         mut_pb=0.2,
-        gene_size=10,
         scenarios_path=Path("scenarios/default.json"),
     )
 
@@ -69,7 +67,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = 10
             cx_pb = 0.8
             mut_pb = 0.2
-            gene_size = 10
             scenarios_path = "path"
             """,
             "generations in pyproject.toml must be an integer",
@@ -82,7 +79,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = 10
             cx_pb = 0.8
             mut_pb = 0.2
-            gene_size = 10
             scenarios_path = "path"
             """,
             "population_size in pyproject.toml must be an integer",
@@ -95,7 +91,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = "not-an-int"
             cx_pb = 0.8
             mut_pb = 0.2
-            gene_size = 10
             scenarios_path = "path"
             """,
             "save_interval in pyproject.toml must be an integer",
@@ -108,7 +103,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = 10
             cx_pb = "not-a-float"
             mut_pb = 0.2
-            gene_size = 10
             scenarios_path = "path"
             """,
             "cx_pb in pyproject.toml must be a float",
@@ -121,7 +115,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = 10
             cx_pb = 0.8
             mut_pb = "not-a-float"
-            gene_size = 10
             scenarios_path = "path"
             """,
             "mut_pb in pyproject.toml must be a float",
@@ -134,20 +127,6 @@ def test_load_baseline_config_missing_evolution_table(tmp_path: Path) -> None:
             save_interval = 10
             cx_pb = 0.8
             mut_pb = 0.2
-            gene_size = "not-an-int"
-            scenarios_path = "path"
-            """,
-            "gene_size in pyproject.toml must be an integer",
-        ),
-        (
-            """
-            [tool.evolution]
-            generations = 100
-            population_size = 50
-            save_interval = 10
-            cx_pb = 0.8
-            mut_pb = 0.2
-            gene_size = 10
             scenarios_path = 12345
             """,
             "scenarios_path in pyproject.toml must be a string",
