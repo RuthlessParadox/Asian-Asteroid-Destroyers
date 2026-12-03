@@ -78,6 +78,7 @@ class _CompiledDagNode(NamedTuple):
     inputs: tuple[_ResolvedInput, ...]
     slot: int
     does_require_summaries_before: bool
+    has_summary_input: bool
 
 
 class DagExecutionResult(NamedTuple):
@@ -105,6 +106,11 @@ class FuzzyDagExecutor:
         "_target_buffer",
         "_batch_buffer",
         "_ship_input_buffers",
+        "_per_asteroid_slot_arrays",
+        "_ship_slot_values",
+        "_per_asteroid_outputs",
+        "_ship_outputs",
+        "_reusable_feature_map",
     )
 
     _nodes: Final[tuple[_CompiledDagNode, ...]]
@@ -120,6 +126,12 @@ class FuzzyDagExecutor:
     _target_buffer: npt.NDArray[np.float64]
     _batch_buffer: npt.NDArray[np.float64] | None
     _ship_input_buffers: Final[dict[int, list[float]]]
+
+    _per_asteroid_slot_arrays: Final[list[npt.NDArray[np.float64] | None]]
+    _ship_slot_values: Final[list[float]]
+    _per_asteroid_outputs: Final[dict[str, npt.NDArray[np.float64]]]
+    _ship_outputs: Final[dict[str, float]]
+    _reusable_feature_map: Final[dict[str, npt.NDArray[np.float64]]]
 
     def __init__(
         self,
@@ -145,6 +157,7 @@ class FuzzyDagExecutor:
 
             resolved_inputs: list[_ResolvedInput] = []
             needs_summaries_here = False
+            has_summary_input = False
 
             for key in node.input_keys:
                 if key in per_asteroid_node_slots:
@@ -172,6 +185,7 @@ class FuzzyDagExecutor:
                         )
                     )
                 elif key in _SUMMARY_SHIP_KEYS:
+                    has_summary_input = True
                     resolved_inputs.append(
                         _ResolvedInput(
                             kind=_InputKind.SUMMARY_SHIP,
@@ -214,14 +228,17 @@ class FuzzyDagExecutor:
                     inputs=tuple(resolved_inputs),
                     slot=slot,
                     does_require_summaries_before=needs_summaries_here,
+                    has_summary_input=has_summary_input,
                 )
             )
 
         self._nodes = tuple(compiled_nodes_list)
 
         self._max_per_asteroid_inputs = max_inputs
-        self._per_asteroid_slot_names = tuple(per_asteroid_slot_names)
-        self._ship_slot_names = tuple(ship_slot_names)
+        per_asteroid_names_tuple = tuple(per_asteroid_slot_names)
+        ship_names_tuple = tuple(ship_slot_names)
+        self._per_asteroid_slot_names = per_asteroid_names_tuple
+        self._ship_slot_names = ship_names_tuple
         self._does_need_final_summaries = not summaries_already_built
         self._does_need_asteroid_features = needs_asteroid_features
 
@@ -229,6 +246,14 @@ class FuzzyDagExecutor:
         self._threat_buffer = _EMPTY_F64
         self._target_buffer = _EMPTY_F64
         self._batch_buffer = None
+
+        self._per_asteroid_slot_arrays = [None] * len(per_asteroid_names_tuple)
+        self._ship_slot_values = [0.0] * len(ship_names_tuple)
+        self._per_asteroid_outputs = {
+            name: _EMPTY_F64 for name in per_asteroid_names_tuple
+        }
+        self._ship_outputs = dict.fromkeys(ship_names_tuple, 0.0)
+        self._reusable_feature_map = {}
 
     @property
     def settings(self) -> KesslerGameSettings:
@@ -247,25 +272,27 @@ class FuzzyDagExecutor:
         )
 
         asteroid_count = sa.asteroid_sizes.size
-        if self._does_need_asteroid_features:
-            per_asteroid_map: dict[str, npt.NDArray[np.float64]] | None = (
-                build_per_asteroid_feature_map(
-                    sa,
-                    kinematics,
-                    settings=settings,
-                )
+        per_asteroid_map: dict[str, npt.NDArray[np.float64]] | None
+        if asteroid_count == 0:
+            per_asteroid_map = None
+        elif self._does_need_asteroid_features:
+            per_asteroid_map = build_per_asteroid_feature_map(
+                sa,
+                kinematics,
+                settings=settings,
             )
         else:
-            per_asteroid_map = {} if asteroid_count > 0 else None
+            per_asteroid_map: dict[str, npt.NDArray[np.float64]] = (
+                self._reusable_feature_map
+            )
+            per_asteroid_map.clear()
 
         threat_scores, target_scores, batch_buffer = (
             self._ensure_asteroid_buffers(asteroid_count)
         )
 
-        per_asteroid_slot_arrays: list[npt.NDArray[np.float64] | None] = [
-            None
-        ] * len(self._per_asteroid_slot_names)
-        ship_slot_values: list[float] = [0.0] * len(self._ship_slot_names)
+        per_asteroid_slot_arrays = self._per_asteroid_slot_arrays
+        ship_slot_values = self._ship_slot_values
 
         summaries: (
             tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]
@@ -290,19 +317,38 @@ class FuzzyDagExecutor:
             if node.scope == "per_asteroid":
                 if asteroid_count == 0:
                     per_asteroid_slot_arrays[slot] = _EMPTY_F64
-                    if per_asteroid_map is not None:
-                        per_asteroid_map[node_name] = _EMPTY_F64
                     continue
 
                 assert batch_buffer is not None
-                assert per_asteroid_map is not None
                 resolved_inputs = compiled.inputs
                 input_count = len(resolved_inputs)
                 batch_view = batch_buffer[:, :input_count]
 
+                summary_ship_map: dict[str, float] | None = None
+                if compiled.has_summary_input:
+                    if summaries is None:
+                        summaries = self._build_summaries(
+                            sa,
+                            kinematics,
+                            threat_scores,
+                            target_scores,
+                            ship_context,
+                        )
+                    summaries: tuple[
+                        PrimaryThreatSummary,
+                        PrimaryTargetSummary,
+                        dict[str, float],
+                    ]
+                    summary_ship_map = summaries[2]
+
                 for column_index, item in enumerate(resolved_inputs):
                     kind = item.kind
                     if kind == _InputKind.PER_ASTEROID_FEATURE:
+                        if per_asteroid_map is None:
+                            raise KeyError(
+                                f"Per-asteroid node '{node_name}' requested "
+                                + f"feature '{item.key}' with no features."
+                            )
                         feature_array = per_asteroid_map.get(item.key)
                         if feature_array is None:
                             raise KeyError(
@@ -319,16 +365,8 @@ class FuzzyDagExecutor:
                             item.slot
                         ]
                     elif kind == _InputKind.SUMMARY_SHIP:
-                        if summaries is None:
-                            summaries = self._build_summaries(
-                                sa,
-                                kinematics,
-                                threat_scores,
-                                target_scores,
-                                ship_context,
-                            )
-                        assert summaries is not None
-                        summary_value = summaries[2].get(item.key)
+                        assert summary_ship_map is not None
+                        summary_value = summary_ship_map.get(item.key)
                         if summary_value is None:
                             raise KeyError(
                                 f"Per-asteroid node '{node_name}' requested "
@@ -345,7 +383,8 @@ class FuzzyDagExecutor:
                     fallback_default=node.fallback_default,
                 )
                 per_asteroid_slot_arrays[slot] = scores
-                per_asteroid_map[node_name] = scores
+                if per_asteroid_map is not None:
+                    per_asteroid_map[node_name] = scores
 
                 if node.role == "threat":
                     threat_scores = scores
@@ -361,7 +400,11 @@ class FuzzyDagExecutor:
                         target_scores,
                         ship_context,
                     )
-                assert summaries is not None
+                summaries: tuple[
+                    PrimaryThreatSummary,
+                    PrimaryTargetSummary,
+                    dict[str, float],
+                ]
                 active_ship_features = summaries[2]
                 input_vector = self._ship_input_buffers[slot]
 
@@ -403,16 +446,16 @@ class FuzzyDagExecutor:
 
         assert summaries is not None
 
-        per_asteroid_outputs: dict[str, npt.NDArray[np.float64]] = {}
+        per_asteroid_outputs = self._per_asteroid_outputs
         for slot_index, name in enumerate(self._per_asteroid_slot_names):
             array = per_asteroid_slot_arrays[slot_index]
-            if array is not None:
-                per_asteroid_outputs[name] = array
+            per_asteroid_outputs[name] = (
+                array if array is not None else _EMPTY_F64
+            )
 
-        ship_outputs: dict[str, float] = {
-            name: ship_slot_values[slot_index]
-            for slot_index, name in enumerate(self._ship_slot_names)
-        }
+        ship_outputs = self._ship_outputs
+        for slot_index, name in enumerate(self._ship_slot_names):
+            ship_outputs[name] = ship_slot_values[slot_index]
 
         return DagExecutionResult(
             ship_outputs=ship_outputs,
