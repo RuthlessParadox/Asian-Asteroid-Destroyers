@@ -42,15 +42,14 @@ def _clamp_float(value: float, low: float, high: float) -> float:
     return value
 
 
-def _wrap_signed_degrees_into_output(
+def _wrap_signed_degrees_in_place(
     angles: npt.NDArray[np.float64],
-    output: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]:
-    np.add(angles, 180.0, out=output)
-    np.remainder(output, 360.0, out=output)
-    np.subtract(output, 180.0, out=output)
-    output[output <= -180.0] += 360.0
-    return output
+    angles += 180.0
+    np.remainder(angles, 360.0, out=angles)
+    angles -= 180.0
+    angles[angles <= -180.0] += 360.0
+    return angles
 
 
 class AsteroidKinematicsBatch(NamedTuple):
@@ -96,6 +95,8 @@ class _KinematicsViews(NamedTuple):
     dy: npt.NDArray[np.float64]
     relative_vx: npt.NDArray[np.float64]
     relative_vy: npt.NDArray[np.float64]
+    lines_of_sight_x: npt.NDArray[np.float64]
+    lines_of_sight_y: npt.NDArray[np.float64]
     distances: npt.NDArray[np.float64]
     bearings_degrees: npt.NDArray[np.float64]
     closing_speeds: npt.NDArray[np.float64]
@@ -113,6 +114,7 @@ class _KinematicsViews(NamedTuple):
 
 
 class _FeatureViews(NamedTuple):
+    effective_time: npt.NDArray[np.float64]
     danger_time_norm: npt.NDArray[np.float64]
     closing_speed_norm: npt.NDArray[np.float64]
     size_norm: npt.NDArray[np.float64]
@@ -128,6 +130,8 @@ class _TargetingWorkspace:
         "_dy",
         "_relative_vx",
         "_relative_vy",
+        "_lines_of_sight_x",
+        "_lines_of_sight_y",
         "_distances",
         "_bearings_degrees",
         "_closing_speeds",
@@ -142,6 +146,7 @@ class _TargetingWorkspace:
         "_scratch_c",
         "_scratch_d",
         "_scratch_e",
+        "_effective_time",
         "_feature_map",
         "_ship_features",
     )
@@ -152,6 +157,8 @@ class _TargetingWorkspace:
     _dy: npt.NDArray[np.float64]
     _relative_vx: npt.NDArray[np.float64]
     _relative_vy: npt.NDArray[np.float64]
+    _lines_of_sight_x: npt.NDArray[np.float64]
+    _lines_of_sight_y: npt.NDArray[np.float64]
 
     _distances: npt.NDArray[np.float64]
     _bearings_degrees: npt.NDArray[np.float64]
@@ -169,6 +176,7 @@ class _TargetingWorkspace:
     _scratch_d: npt.NDArray[np.float64]
     _scratch_e: npt.NDArray[np.float64]
 
+    _effective_time: npt.NDArray[np.float64]
     _feature_map: dict[str, npt.NDArray[np.float64]]
     _ship_features: dict[str, float]
 
@@ -180,6 +188,8 @@ class _TargetingWorkspace:
         self._dy = np.empty(cap, dtype=np.float64)
         self._relative_vx = np.empty(cap, dtype=np.float64)
         self._relative_vy = np.empty(cap, dtype=np.float64)
+        self._lines_of_sight_x = np.empty(cap, dtype=np.float64)
+        self._lines_of_sight_y = np.empty(cap, dtype=np.float64)
 
         self._distances = np.empty(cap, dtype=np.float64)
         self._bearings_degrees = np.empty(cap, dtype=np.float64)
@@ -197,6 +207,7 @@ class _TargetingWorkspace:
         self._scratch_d = np.empty(cap, dtype=np.float64)
         self._scratch_e = np.empty(cap, dtype=np.float64)
 
+        self._effective_time = np.empty(cap, dtype=np.float64)
         empty_1d = np.empty(0, dtype=np.float64)
         self._feature_map = {
             "asteroid_danger_time_norm": empty_1d,
@@ -233,6 +244,8 @@ class _TargetingWorkspace:
         self._dy = np.empty(new_cap, dtype=np.float64)
         self._relative_vx = np.empty(new_cap, dtype=np.float64)
         self._relative_vy = np.empty(new_cap, dtype=np.float64)
+        self._lines_of_sight_x = np.empty(new_cap, dtype=np.float64)
+        self._lines_of_sight_y = np.empty(new_cap, dtype=np.float64)
 
         self._distances = np.empty(new_cap, dtype=np.float64)
         self._bearings_degrees = np.empty(new_cap, dtype=np.float64)
@@ -253,6 +266,8 @@ class _TargetingWorkspace:
         self._scratch_d = np.empty(new_cap, dtype=np.float64)
         self._scratch_e = np.empty(new_cap, dtype=np.float64)
 
+        self._effective_time = np.empty(new_cap, dtype=np.float64)
+
     def kinematics_views(self, count: int) -> _KinematicsViews:
         self.ensure_capacity(count)
         return _KinematicsViews(
@@ -260,6 +275,8 @@ class _TargetingWorkspace:
             dy=self._dy[:count],
             relative_vx=self._relative_vx[:count],
             relative_vy=self._relative_vy[:count],
+            lines_of_sight_x=self._lines_of_sight_x[:count],
+            lines_of_sight_y=self._lines_of_sight_y[:count],
             distances=self._distances[:count],
             bearings_degrees=self._bearings_degrees[:count],
             closing_speeds=self._closing_speeds[:count],
@@ -283,6 +300,7 @@ class _TargetingWorkspace:
     def feature_views(self, count: int) -> _FeatureViews:
         self.ensure_capacity(count)
         return _FeatureViews(
+            effective_time=self._effective_time[:count],
             danger_time_norm=self._scratch_a[:count],
             closing_speed_norm=self._scratch_b[:count],
             size_norm=self._scratch_c[:count],
@@ -419,6 +437,10 @@ class TargetingEngine:
         "_inverse_max_ammo_ratio",
         "_min_asteroid_size_float",
         "_size_scale",
+        "_cached_map_width",
+        "_cached_map_height",
+        "_cached_max_wrapped_distance",
+        "_cached_inverse_max_wrapped_distance",
     )
 
     _settings: Final[KesslerGameSettings]
@@ -434,6 +456,11 @@ class TargetingEngine:
     _inverse_max_ammo_ratio: Final[float]
     _min_asteroid_size_float: Final[float]
     _size_scale: Final[float]
+
+    _cached_map_width: float
+    _cached_map_height: float
+    _cached_max_wrapped_distance: float
+    _cached_inverse_max_wrapped_distance: float
 
     def __init__(
         self,
@@ -463,6 +490,11 @@ class TargetingEngine:
         self._min_asteroid_size_float = float(min_size)
         self._size_scale = 1.5 / size_span
 
+        self._cached_map_width = -1.0
+        self._cached_map_height = -1.0
+        self._cached_max_wrapped_distance = 0.0
+        self._cached_inverse_max_wrapped_distance = 0.0
+
     @property
     def settings(self) -> KesslerGameSettings:
         return self._settings
@@ -481,6 +513,8 @@ class TargetingEngine:
         dy = views.dy
         relative_vx = views.relative_vx
         relative_vy = views.relative_vy
+        lines_of_sight_x = views.lines_of_sight_x
+        lines_of_sight_y = views.lines_of_sight_y
 
         distances = views.distances
         bearings_degrees = views.bearings_degrees
@@ -533,8 +567,8 @@ class TargetingEngine:
         np.maximum(distances, _EPSILON_DISTANCE, out=scratch_a)
         np.divide(1.0, scratch_a, out=scratch_a)
 
-        lines_of_sight_x = dx * scratch_a
-        lines_of_sight_y = dy * scratch_a
+        np.multiply(dx, scratch_a, out=lines_of_sight_x)
+        np.multiply(dy, scratch_a, out=lines_of_sight_y)
         np.arctan2(dy, dx, out=bearings_degrees)
         bearings_degrees *= _RAD_TO_DEG
 
@@ -569,22 +603,21 @@ class TargetingEngine:
             out=times_closest_point_of_approach,
         )
 
-        closest_points_of_approach_dx = (
-            dx + relative_vx * times_closest_point_of_approach
-        )
-        closest_points_of_approach_dy = (
-            dy + relative_vy * times_closest_point_of_approach
-        )
         np.multiply(
-            closest_points_of_approach_dx,
-            closest_points_of_approach_dx,
+            relative_vx,
+            times_closest_point_of_approach,
             out=scratch_a,
         )
+        scratch_a += dx
+        np.multiply(scratch_a, scratch_a, out=scratch_a)
+
         np.multiply(
-            closest_points_of_approach_dy,
-            closest_points_of_approach_dy,
+            relative_vy,
+            times_closest_point_of_approach,
             out=scratch_e,
         )
+        scratch_e += dy
+        np.multiply(scratch_e, scratch_e, out=scratch_e)
         scratch_a += scratch_e
 
         combined_radii = asteroid_radii + ship.radius
@@ -610,11 +643,13 @@ class TargetingEngine:
                 where=asteroids_have_speed,
             )
 
-        toward_ship = -(
-            asteroids_vx * scratch_d * lines_of_sight_x
-            + asteroids_vy * scratch_d * lines_of_sight_y
-        )
-        np.clip(toward_ship, 0.0, 1.0, out=scratch_e)
+        np.multiply(asteroids_vx, scratch_d, out=scratch_a)
+        scratch_a *= lines_of_sight_x
+        np.multiply(asteroids_vy, scratch_d, out=scratch_e)
+        scratch_e *= lines_of_sight_y
+        scratch_e += scratch_a
+        np.negative(scratch_e, out=scratch_e)
+        np.clip(scratch_e, 0.0, 1.0, out=scratch_e)
 
         np.copyto(scratch_c, scratch_b)
         asteroid_aim_dangers = scratch_b
@@ -626,14 +661,15 @@ class TargetingEngine:
         nose_radians = ship_heading * _DEG_TO_RAD
         nose_x = math.cos(nose_radians)
         nose_y = math.sin(nose_radians)
-        ship_nose_align = np.clip(
-            lines_of_sight_x * nose_x + lines_of_sight_y * nose_y,
-            0.0,
-            1.0,
-        )
+
+        np.multiply(lines_of_sight_x, nose_x, out=scratch_a)
+        np.multiply(lines_of_sight_y, nose_y, out=scratch_d)
+        scratch_d += scratch_a
+        np.clip(scratch_d, 0.0, 1.0, out=scratch_d)
 
         np.multiply(0.6, asteroid_aim_dangers, out=path_align)
-        path_align += 0.4 * ship_nose_align
+        scratch_d *= 0.4
+        path_align += scratch_d
         np.clip(path_align, 0.0, 1.0, out=path_align)
 
         # 5. Quadratic ballistic intercept / lead angle
@@ -653,7 +689,9 @@ class TargetingEngine:
         np.multiply(distances, self._inverse_bullet_speed, out=scratch_e)
 
         np.multiply(scratch_b, scratch_b, out=scratch_d)
-        scratch_d -= 4.0 * quadratic_a * quadratic_c
+        np.multiply(quadratic_a, quadratic_c, out=scratch_a)
+        scratch_a *= 4.0
+        scratch_d -= scratch_a
 
         abs_quadratic_a = np.abs(quadratic_a)
         non_linear_mask = (abs_quadratic_a > _EPSILON_QUADRATIC_A) & (
@@ -683,15 +721,21 @@ class TargetingEngine:
             valid_linear_mask = near_linear_mask & (t_linear > _MIN_HIT_TIME)
             scratch_e[valid_linear_mask] = t_linear[valid_linear_mask]
 
-        aim_dx = dx + asteroids_vx * scratch_e
-        aim_dy = dy + asteroids_vy * scratch_e
-        np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
+        np.multiply(asteroids_vx, scratch_e, out=scratch_a)
+        scratch_a += dx
+        np.multiply(asteroids_vy, scratch_e, out=scratch_b)
+        scratch_b += dy
+
+        np.arctan2(scratch_b, scratch_a, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
 
-        _wrap_signed_degrees_into_output(
-            lead_bearings_degrees - ship_heading,
-            signed_lead_errors_degrees,
+        np.subtract(
+            lead_bearings_degrees,
+            ship_heading,
+            out=signed_lead_errors_degrees,
         )
+        _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
+
         np.abs(signed_lead_errors_degrees, out=aim_error_norm)
         aim_error_norm *= _INVERSE_180
         np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
@@ -722,12 +766,15 @@ class TargetingEngine:
         views = self._workspace.feature_views(asteroid_count)
 
         collision_eta = kinematics.collision_eta
-        effective_time = np.where(
-            np.isfinite(collision_eta),
-            collision_eta,
-            kinematics.times_closest_point_of_approach
-            + _NON_COLLISION_ETA_OFFSET,
+        effective_time = views.effective_time
+        np.add(
+            kinematics.times_closest_point_of_approach,
+            _NON_COLLISION_ETA_OFFSET,
+            out=effective_time,
         )
+        finite_eta_mask = np.isfinite(collision_eta)
+        effective_time[finite_eta_mask] = collision_eta[finite_eta_mask]
+
         danger_time_norm = views.danger_time_norm
         np.multiply(
             effective_time,
@@ -756,12 +803,14 @@ class TargetingEngine:
         size_norm -= 0.5
         np.clip(size_norm, 0.0, 1.0, out=size_norm)
 
-        max_wrapped_distance = 0.5 * math.hypot(sa.map_width, sa.map_height)
+        max_wrapped_distance, inverse_max_wrapped_distance = (
+            self._update_map_distance_cache(sa.map_width, sa.map_height)
+        )
         range_norm = views.range_norm
         if max_wrapped_distance > 0.0:
-            np.divide(
+            np.multiply(
                 kinematics.wrapped_distances,
-                max_wrapped_distance,
+                inverse_max_wrapped_distance,
                 out=range_norm,
             )
             np.clip(range_norm, 0.0, 1.0, out=range_norm)
@@ -922,10 +971,12 @@ class TargetingEngine:
             1.0,
         )
 
-        max_wrapped_distance = 0.5 * math.hypot(sa.map_width, sa.map_height)
+        max_wrapped_distance, inverse_max_wrapped_distance = (
+            self._update_map_distance_cache(sa.map_width, sa.map_height)
+        )
         raw_target_distance = kinematics.wrapped_distances.item(target_index)
         raw_range_norm = (
-            min(raw_target_distance / max_wrapped_distance, 1.0)
+            min(raw_target_distance * inverse_max_wrapped_distance, 1.0)
             if max_wrapped_distance > 0.0
             else 1.0
         )
@@ -951,3 +1002,24 @@ class TargetingEngine:
         )
 
         return threat_summary, target_summary, ship_features
+
+    def _update_map_distance_cache(
+        self,
+        map_width: float,
+        map_height: float,
+    ) -> tuple[float, float]:
+        if (
+            map_width != self._cached_map_width
+            or map_height != self._cached_map_height
+        ):
+            max_distance = 0.5 * math.hypot(map_width, map_height)
+            self._cached_map_width = map_width
+            self._cached_map_height = map_height
+            self._cached_max_wrapped_distance = max_distance
+            self._cached_inverse_max_wrapped_distance = (
+                1.0 / max_distance if max_distance > 0.0 else 0.0
+            )
+        return (
+            self._cached_max_wrapped_distance,
+            self._cached_inverse_max_wrapped_distance,
+        )
