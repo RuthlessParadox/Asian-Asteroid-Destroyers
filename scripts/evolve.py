@@ -37,6 +37,8 @@ from asian_asteroid_destroyers.infrastructure import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from asian_asteroid_destroyers.evokit import Individual, TrainingResult
 
 
@@ -50,7 +52,7 @@ class _MultiprocessingEvaluationWorker:
     def __call__(
         self,
         individual: Individual,
-        evaluation_seed: int,
+        evaluation_seed: int | Sequence[int],
     ) -> tuple[float, ...]:
         return self.evaluator.evaluate_individual(individual, evaluation_seed)
 
