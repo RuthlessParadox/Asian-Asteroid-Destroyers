@@ -891,8 +891,13 @@ def _valid_subsystems(draw: st.DrawFn) -> SubsystemChromosome:
 @st.composite
 def _valid_controllers(draw: st.DrawFn) -> ControllerChromosome:
     node_count = draw(st.integers(min_value=1, max_value=4))
-    available_roles = list(draw(st.permutations(["threat", "target"])))
-    available_roles: list[NodeRole]
+    available_roles: list[NodeRole] = []
+    if draw(st.booleans()):
+        available_roles.append("threat")
+        available_roles.append("target")
+    else:
+        available_roles.append("target")
+        available_roles.append("threat")
 
     nodes: list[SubsystemNode] = []
     for index in range(node_count):
