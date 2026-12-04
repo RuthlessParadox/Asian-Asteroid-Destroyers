@@ -46,18 +46,12 @@ from .time_saver import TimeSaver as TimeSaver
 from .timer import Timer as Timer
 from .toolbox import Toolbox as Toolbox, build_toolbox as build_toolbox
 from .types import (
-    BoolMatrix as BoolMatrix,
-    BoolVector as BoolVector,
     CloneMethod as CloneMethod,
     CrossoverOperator as CrossoverOperator,
     FitnessEvaluator as FitnessEvaluator,
-    FloatMatrix as FloatMatrix,
-    FloatVector as FloatVector,
     Gene as Gene,
     GenerationStats as GenerationStats,
     IndividualGenerator as IndividualGenerator,
-    IntMatrix as IntMatrix,
-    IntVector as IntVector,
     MapMethod as MapMethod,
     MutationOperator as MutationOperator,
     Population as Population,

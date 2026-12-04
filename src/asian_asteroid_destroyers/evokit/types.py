@@ -1,8 +1,6 @@
 from collections.abc import Callable, Iterable, Sequence
 from typing import TypedDict
 
-import numpy as np
-
 from .individual import Gene, Individual
 
 __all__ = [
@@ -10,12 +8,6 @@ __all__ = [
     "Individual",
     "Population",
     "GenerationStats",
-    "IntVector",
-    "IntMatrix",
-    "FloatVector",
-    "FloatMatrix",
-    "BoolVector",
-    "BoolMatrix",
     "IndividualGenerator",
     "PopulationGenerator",
     "CloneMethod",
@@ -36,13 +28,6 @@ class GenerationStats(TypedDict):
     median_fitness: float
     std_fitness: float
 
-
-IntVector = np.ndarray[tuple[int], np.dtype[np.int64]]
-IntMatrix = np.ndarray[tuple[int, int], np.dtype[np.int64]]
-FloatVector = np.ndarray[tuple[int], np.dtype[np.float64]]
-FloatMatrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
-BoolVector = np.ndarray[tuple[int], np.dtype[np.bool]]
-BoolMatrix = np.ndarray[tuple[int, int], np.dtype[np.bool]]
 
 IndividualGenerator = Callable[[], Individual]
 PopulationGenerator = Callable[[int], Population]
