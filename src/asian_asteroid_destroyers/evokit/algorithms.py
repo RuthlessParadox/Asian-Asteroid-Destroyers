@@ -138,17 +138,22 @@ def run_nsga_evolution(
             _apply_crossover(toolbox, offspring, cx_pb, rng)
             _apply_mutation(toolbox, offspring, mut_pb, rng)
 
+            combined_candidates = [*population, *offspring]
+            for candidate in combined_candidates:
+                if candidate.fitness.valid:
+                    del candidate.fitness.values
+
             _evaluate_seeded_individuals(
                 pool=executor,
                 evaluate_function=toolbox.evaluate,
-                individuals=offspring,
+                individuals=combined_candidates,
                 generation_seed=derive_generation_seed(
                     resolved_master_seed, generation
                 ),
             )
 
             population = toolbox.select_survivors(
-                [*population, *offspring],
+                combined_candidates,
                 population_size,
             )
 
