@@ -12,7 +12,7 @@
     {
       "name": "XFC_Drill_Tracking_Accuracy",
       "time_limit": 40.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.2,
       "asteroid_groups": [
         {
@@ -152,7 +152,7 @@
     {
       "name": "XFC_Drill_Crossfire_Density",
       "time_limit": 50.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.5,
       "asteroid_groups": [
         {
@@ -250,7 +250,7 @@
     {
       "name": "XFC_Drill_Zero_Velocity_Ambush",
       "time_limit": 35.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.0,
       "asteroid_groups": [
         {
@@ -386,7 +386,7 @@
     {
       "name": "XFC_Drill_Clustered_Debris_Shatter",
       "time_limit": 45.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.5,
       "asteroid_groups": [
         {
