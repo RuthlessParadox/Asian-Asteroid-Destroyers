@@ -37,9 +37,13 @@ MapMethod = Callable[
     Iterable[tuple[float, ...]],
 ]
 
-FitnessEvaluator = Callable[[Individual, int], tuple[float, ...]]
+FitnessEvaluator = Callable[
+    [Individual, int | Sequence[int]],
+    tuple[float, ...],
+]
 CrossoverOperator = Callable[
-    [Individual, Individual], tuple[Individual, Individual]
+    [Individual, Individual],
+    tuple[Individual, Individual],
 ]
 MutationOperator = Callable[[Individual], tuple[Individual]]
 SelectionOperator = Callable[[Population, int], Population]
