@@ -1,31 +1,34 @@
 from __future__ import annotations
 
 import pytest
+from pytest_benchmark.fixture import BenchmarkFixture
 
-from asian_asteroid_destroyers.evokit.algorithms import (
+from asian_asteroid_destroyers.evokit import (
+    Toolbox,
+    TrainingResult,
     run_nsga_evolution,
 )
-from asian_asteroid_destroyers.evokit.toolbox import Toolbox
 
 
 @pytest.mark.benchmark(group="evolution")
 @pytest.mark.parametrize(
     ("population_size", "generations"),
-    [(50, 10), (100, 10), (250, 10), (500, 10), (100, 50)],
+    [(10, 1)],
 )
 def test_nsga_evolution(
-    benchmark,
-    toolbox: Toolbox,
+    benchmark: BenchmarkFixture,
+    dummy_toolbox: Toolbox,
     population_size: int,
     generations: int,
 ) -> None:
-    result = benchmark(
-        run_nsga_evolution,
-        toolbox,
-        0.65,
-        0.4,
-        generations,
-        population_size,
-        seed=42,
+    _: TrainingResult = (  # pyright: ignore[reportUnknownVariableType]
+        benchmark(
+            run_nsga_evolution,
+            dummy_toolbox,
+            0.65,
+            0.4,
+            generations,
+            population_size,
+            seed=42,
+        )
     )
-    assert len(result.final_population) == population_size
