@@ -24,6 +24,7 @@ class TrainerArgs:
     resume: Path | None = None
     seed: int | None = None
     workers: int | None = None
+    re_evaluate_interval: int | None = None
 
 
 def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
@@ -89,6 +90,12 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
         default=None,
         help="Number of workers to use during multiprocessing",
     )
+    _ = parser.add_argument(
+        "--re-evaluate-interval",
+        type=int,
+        default=None,
+        help="Generation frequency for full survivor re-evaluation",
+    )
 
     namespace = parser.parse_args()
 
@@ -106,6 +113,9 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
     resume = Path(resume_str) if resume_str is not None else None
     seed: int | None = namespace.seed  # pyright: ignore[reportAny]
     workers: int | None = namespace.workers  # pyright: ignore[reportAny]
+    re_evaluate_interval: int | None = (  # pyright: ignore[reportAny]
+        namespace.re_evaluate_interval
+    )
 
     if resume is not None:
         forbidden_resume_flags = {
@@ -134,4 +144,5 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
         resume=resume,
         seed=seed,
         workers=workers,
+        re_evaluate_interval=re_evaluate_interval,
     )
