@@ -27,7 +27,7 @@ def mut_fuzzy_gaussian(
     mu: float = 0.0,
     sigma: float = 0.05,
     independent_probability: float = 0.05,
-    gate_flip_probability: float = 0.1,
+    gate_flip_probability: float = 0.04,
 ) -> MutationOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
