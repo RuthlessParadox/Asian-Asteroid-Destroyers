@@ -43,10 +43,6 @@ class FuzzyController(KesslerController):
         "_mine_trigger_radius",
         "_last_fire_time",
         "_last_mine_time",
-        "_last_thrust",
-        "_last_turn_rate",
-        "_volatility_sum",
-        "_step_count",
     )
 
     _name: Final[str]
@@ -62,11 +58,6 @@ class FuzzyController(KesslerController):
 
     _last_fire_time: float
     _last_mine_time: float
-    _last_thrust: float | None
-    _last_turn_rate: float | None
-
-    _volatility_sum: float
-    _step_count: int
 
     def __init__(
         self,
@@ -97,11 +88,6 @@ class FuzzyController(KesslerController):
 
         self._last_fire_time = -1e9
         self._last_mine_time = -1e9
-        self._last_thrust = None
-        self._last_turn_rate = None
-
-        self._volatility_sum = 0.0
-        self._step_count = 0
 
     @property
     @override
@@ -120,12 +106,6 @@ class FuzzyController(KesslerController):
     @property
     def settings(self) -> KesslerGameSettings:
         return self._settings
-
-    @property
-    def mean_volatility(self) -> float:
-        if self._step_count == 0:
-            return 0.0
-        return self._volatility_sum / self._step_count
 
     @override
     def actions(
@@ -201,7 +181,6 @@ class FuzzyController(KesslerController):
         if drop_mine:
             self._last_mine_time = simulation_time
 
-        self._record_volatility(thrust, turn_rate)
         return thrust, turn_rate, fire, drop_mine
 
     def _decide_fire(
@@ -266,16 +245,3 @@ class FuzzyController(KesslerController):
             return False
 
         return bool((distances <= self._mine_trigger_radius).any())
-
-    def _record_volatility(self, thrust: float, turn_rate: float) -> None:
-        max_thrust = self._settings.max_thrust
-        max_turn_rate = self._settings.max_turn_rate
-        if self._last_thrust is not None and self._last_turn_rate is not None:
-            delta_thrust = abs(thrust - self._last_thrust) / max_thrust
-            delta_turn_rate = (
-                abs(turn_rate - self._last_turn_rate) / max_turn_rate
-            )
-            self._volatility_sum += 0.5 * (delta_thrust + delta_turn_rate)
-            self._step_count += 1
-        self._last_thrust = thrust
-        self._last_turn_rate = turn_rate
