@@ -32,6 +32,7 @@ __all__ = [
     "clamp_gate_genes",
     "repair_geometry_array_in_place",
     "repair_geometry_invariants",
+    "clamp_genome_values_in_place",
     "get_default_controller_template",
 ]
 
@@ -496,6 +497,28 @@ def repair_geometry_invariants(
         min_width=min_width,
     )
     return genes.tolist()  # pyright: ignore[reportAny]
+
+
+def clamp_genome_values_in_place(
+    genes: npt.NDArray[np.float64],
+    gate_indices: npt.NDArray[np.intp],
+    triangular_array: npt.NDArray[np.intp],
+    trapezoidal_array: npt.NDArray[np.intp],
+    *,
+    param_min: float = -1.5,
+    param_max: float = 1.5,
+    min_width: float = 0.05,
+) -> None:
+    """Clamps gene magnitudes, repairs MF vertex order, and clamps gates."""
+    if genes.size > 0:
+        _ = np.clip(genes, param_min, param_max, out=genes)
+    repair_geometry_array_in_place(
+        genes,
+        triangular_array,
+        trapezoidal_array,
+        min_width=min_width,
+    )
+    clamp_gate_array_in_place(genes, gate_indices)
 
 
 def get_default_controller_template() -> ControllerChromosome:
