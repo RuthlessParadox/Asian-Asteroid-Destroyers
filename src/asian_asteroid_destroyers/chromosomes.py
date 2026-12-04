@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -54,11 +54,9 @@ class MFParamTriangular(NamedTuple):
     center: float
     right: float
 
-    GENE_COUNT: Final[int] = 3
-
     @property
     def gene_count(self) -> int:
-        return self.GENE_COUNT
+        return 3
 
 
 class MFParamTrapezoidal(NamedTuple):
@@ -69,11 +67,9 @@ class MFParamTrapezoidal(NamedTuple):
     right_peak: float
     right_base: float
 
-    GENE_COUNT: Final[int] = 4
-
     @property
     def gene_count(self) -> int:
-        return self.GENE_COUNT
+        return 4
 
 
 class RuleGene(NamedTuple):
@@ -464,7 +460,7 @@ def clamp_gate_genes(
     """Clamps `activation_gate` genes in a flat genome sequence to `[0.0, 1.0]`."""
     genes = np.array(flat_genes, dtype=np.float64)
     clamp_gate_array_in_place(genes, gate_indices)
-    return genes.tolist()
+    return genes.tolist()  # pyright: ignore[reportAny]
 
 
 def repair_geometry_array_in_place(
@@ -499,7 +495,7 @@ def repair_geometry_invariants(
         trapezoidal_array,
         min_width=min_width,
     )
-    return genes.tolist()
+    return genes.tolist()  # pyright: ignore[reportAny]
 
 
 def get_default_controller_template() -> ControllerChromosome:

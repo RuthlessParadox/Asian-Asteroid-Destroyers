@@ -473,7 +473,7 @@ class TestCompileSubsystem:
             ValueError,
             match="unknown membership function type",
         ):
-            compile_subsystem(subsystem)
+            _ = compile_subsystem(subsystem)
 
     def test_inactive_antecedent_slots_do_not_zero_rule_firing(self) -> None:
         subsystem = SubsystemChromosome(
@@ -569,10 +569,10 @@ class TestFlattenAndHydrate:
         flat_genes = flatten_chromosome(template)
 
         with pytest.raises((ValueError, IndexError)):
-            hydrate_chromosome_blueprint(flat_genes[:-1], template)
+            _ = hydrate_chromosome_blueprint(flat_genes[:-1], template)
 
         with pytest.raises(ValueError, match="Chromosome gene count mismatch"):
-            hydrate_chromosome_blueprint([*flat_genes, 0.0], template)
+            _ = hydrate_chromosome_blueprint([*flat_genes, 0.0], template)
 
     def test_flatten_unknown_mf_param_raises(self) -> None:
         unknown_membership_function = _UnknownMFParam()
@@ -601,7 +601,7 @@ class TestFlattenAndHydrate:
             ValueError,
             match="unknown membership function type",
         ):
-            flatten_chromosome(controller)
+            _ = flatten_chromosome(controller)
 
     def test_hydrate_unknown_mf_param_raises(self) -> None:
         unknown_membership_function = _UnknownMFParam()
@@ -630,7 +630,10 @@ class TestFlattenAndHydrate:
             ValueError,
             match="unknown membership function type",
         ):
-            hydrate_chromosome_blueprint([0.0, 0.0, 1.0, 0.0, 1.0], template)
+            _ = hydrate_chromosome_blueprint(
+                [0.0, 0.0, 1.0, 0.0, 1.0],
+                template,
+            )
 
 
 class TestGateClamping:
@@ -768,7 +771,7 @@ class TestGeometryRepair:
             ValueError,
             match="unknown membership function type",
         ):
-            create_geometry_repair_maps(controller)
+            _ = create_geometry_repair_maps(controller)
 
 
 class TestDefaultControllerTemplate:
@@ -888,8 +891,13 @@ def _valid_subsystems(draw: st.DrawFn) -> SubsystemChromosome:
 @st.composite
 def _valid_controllers(draw: st.DrawFn) -> ControllerChromosome:
     node_count = draw(st.integers(min_value=1, max_value=4))
-    available_roles = list(draw(st.permutations(["threat", "target"])))
-    available_roles: list[NodeRole]
+    available_roles: list[NodeRole] = []
+    if draw(st.booleans()):
+        available_roles.append("threat")
+        available_roles.append("target")
+    else:
+        available_roles.append("target")
+        available_roles.append("threat")
 
     nodes: list[SubsystemNode] = []
     for index in range(node_count):
@@ -999,11 +1007,11 @@ def test_clamp_gate_genes_bounds_and_idempotence(
     )
 
     clamped_once = clamp_gate_genes(perturbed, gate_indices)
-    for index in gate_indices.tolist():
+    for index in gate_indices.tolist():  # pyright: ignore[reportAny]
         index: int
         assert 0.0 <= clamped_once[index] <= 1.0
 
-    gate_set = set(gate_indices.tolist())
+    gate_set: set[int] = set(gate_indices.tolist())  # pyright: ignore[reportAny]
     for position, (before_value, after_value) in enumerate(
         zip(perturbed, clamped_once, strict=True)
     ):
@@ -1052,7 +1060,8 @@ def test_repair_geometry_invariants_ordering_and_idempotence(
     )
 
     for repair_map in (triangular_map, trapezoidal_map):
-        for row in repair_map.tolist():
+        for row in repair_map.tolist():  # pyright: ignore[reportAny]
+            row: list[int]
             for left_position, right_position in zip(
                 row[:-1],
                 row[1:],
@@ -1062,7 +1071,7 @@ def test_repair_geometry_invariants_ordering_and_idempotence(
                 right_position: int
                 left_value = repaired[left_position]
                 right_value = repaired[right_position]
-                assume(
+                _ = assume(
                     math.isfinite(left_value) and math.isfinite(right_value)
                 )
                 assert right_value >= left_value + min_width - 1e-12
@@ -1131,7 +1140,8 @@ def test_default_template_fixtures_invariants(
     )
 
     for repair_map in (triangular_map, trapezoidal_map):
-        for row in repair_map.tolist():
+        for row in repair_map.tolist():  # pyright: ignore[reportAny]
+            row: list[int]
             for left_position, right_position in zip(
                 row[:-1],
                 row[1:],

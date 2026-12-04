@@ -256,19 +256,27 @@ class TSKInferenceEngine:
         active_coefficient_rows: list[list[float]] = []
         active_offsets_list: list[float] = []
 
-        membership_function_types: list[int] = (
+        membership_function_types: list[int] = (  # pyright: ignore[reportAny]
             self._membership_function_types.tolist()
         )
-        membership_function_params: list[list[float]] = (
-            self._membership_function_params.tolist()
+        membership_function_params: list[  # pyright: ignore[reportAny]
+            list[float]
+        ] = self._membership_function_params.tolist()
+        antecedent_map_rows: list[list[int]] = (  # pyright: ignore[reportAny]
+            self._antecedent_map.tolist()
         )
-        antecedent_map_rows: list[list[int]] = self._antecedent_map.tolist()
-        antecedent_active_rows: list[list[bool]] = (
-            self._antecedent_active.tolist()
+        antecedent_active_rows: list[  # pyright: ignore[reportAny]
+            list[bool]
+        ] = self._antecedent_active.tolist()
+        coefficient_rows: list[list[float]] = (  # pyright: ignore[reportAny]
+            self._coefficients.tolist()
         )
-        coefficient_rows: list[list[float]] = self._coefficients.tolist()
-        offsets_list: list[float] = self._offsets.tolist()
-        masks_list: list[float] = self._activation_masks.tolist()
+        offsets_list: list[float] = (  # pyright: ignore[reportAny]
+            self._offsets.tolist()
+        )
+        masks_list: list[float] = (  # pyright: ignore[reportAny]
+            self._activation_masks.tolist()
+        )
 
         for rule_index in range(self._rules_count):
             mask_value = masks_list[rule_index]
@@ -450,8 +458,12 @@ class TSKInferenceEngine:
             if mask_value != 1.0:
                 destination *= mask_value
 
-        total_weights = np.sum(firing_matrix, axis=1)
-        active_mask = total_weights != 0.0
+        total_weights: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = np.sum(firing_matrix, axis=1)
+        active_mask: npt.NDArray[np.bool] = (  # pyright: ignore[reportAny]
+            total_weights != 0.0
+        )
         if not np.any(active_mask):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
@@ -464,8 +476,10 @@ class TSKInferenceEngine:
             batch_size,
             active_rule_count,
         )
-        np.multiply(firing_matrix, consequents, out=weighted_buffer)
-        weighted_sums = np.sum(weighted_buffer, axis=1)
+        _ = np.multiply(firing_matrix, consequents, out=weighted_buffer)
+        weighted_sums: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = np.sum(weighted_buffer, axis=1)
         safe_weights = np.where(active_mask, total_weights, 1.0)
         return np.where(
             active_mask,
@@ -502,8 +516,8 @@ class TSKInferenceEngine:
     ) -> None:
         rise_slope = (x_column - left) * inverse_left
         fall_slope = (right - x_column) * inverse_right
-        np.minimum(rise_slope, fall_slope, out=output)
-        np.clip(output, 0.0, 1.0, out=output)
+        _ = np.minimum(rise_slope, fall_slope, out=output)
+        _ = np.clip(output, 0.0, 1.0, out=output)
 
     @staticmethod
     def _evaluate_trapezoidal_into_output(
@@ -516,6 +530,6 @@ class TSKInferenceEngine:
     ) -> None:
         rise_slope = (x_column - left_base) * inverse_left
         fall_slope = (right_base - x_column) * inverse_right
-        np.minimum(rise_slope, 1.0, out=output)
-        np.minimum(output, fall_slope, out=output)
-        np.clip(output, 0.0, 1.0, out=output)
+        _ = np.minimum(rise_slope, 1.0, out=output)
+        _ = np.minimum(output, fall_slope, out=output)
+        _ = np.clip(output, 0.0, 1.0, out=output)

@@ -29,7 +29,10 @@ def test_default_game_settings_values() -> None:
 def test_frozen_immutability() -> None:
     settings = KesslerGameSettings()
     with pytest.raises(FrozenInstanceError):
-        settings.max_thrust = 500.0  # type: ignore[misc]
+        # noinspection dataclass
+        settings.max_thrust = (  # pyright: ignore[reportAttributeAccessIssue]
+            500.0
+        )
 
 
 def test_value_equality() -> None:
@@ -63,7 +66,9 @@ def test_value_equality() -> None:
 def test_valid_boundary_and_custom_values(
     overrides: dict[str, float | int],
 ) -> None:
-    settings = KesslerGameSettings(**overrides)
+    settings = KesslerGameSettings(
+        **overrides,  # pyright: ignore[reportArgumentType]
+    )
     for field_name, expected_value in overrides.items():
         assert getattr(settings, field_name) == expected_value
 
@@ -99,7 +104,11 @@ def test_single_field_validation_errors(
     match_pattern: str,
 ) -> None:
     with pytest.raises(ValueError, match=match_pattern):
-        KesslerGameSettings(**{field_name: invalid_value})
+        _ = KesslerGameSettings(
+            **{  # pyright: ignore[reportArgumentType]
+                field_name: invalid_value
+            }
+        )
 
 
 @pytest.mark.parametrize(
@@ -119,7 +128,7 @@ def test_invalid_asteroid_size_range_raises(
         ValueError,
         match=r"min_asteroid_size must be < max_asteroid_size",
     ):
-        KesslerGameSettings(
+        _ = KesslerGameSettings(
             min_asteroid_size=min_size,
             max_asteroid_size=max_size,
         )

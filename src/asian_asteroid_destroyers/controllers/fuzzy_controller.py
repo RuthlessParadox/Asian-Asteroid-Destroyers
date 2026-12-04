@@ -226,13 +226,13 @@ class FuzzyController(KesslerController):
 
         target_index = target_summary.target_index
         lead_error_degrees = abs(
-            float(result.kinematics.signed_lead_errors_degrees[target_index])
+            result.kinematics.signed_lead_errors_degrees.item(target_index)
         )
         target_distance = max(
-            float(result.kinematics.wrapped_distances[target_index]),
+            result.kinematics.wrapped_distances.item(target_index),
             1.0,
         )
-        target_radius = max(float(self._sa.asteroid_radii[target_index]), 1.0)
+        target_radius = max(self._sa.asteroid_radii.item(target_index), 1.0)
 
         subtended_degrees = math.degrees(
             math.atan2(target_radius, target_distance)
