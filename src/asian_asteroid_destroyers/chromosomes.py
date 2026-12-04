@@ -464,7 +464,7 @@ def clamp_gate_genes(
     """Clamps `activation_gate` genes in a flat genome sequence to `[0.0, 1.0]`."""
     genes = np.array(flat_genes, dtype=np.float64)
     clamp_gate_array_in_place(genes, gate_indices)
-    return genes.tolist()
+    return genes.tolist()  # pyright: ignore[reportAny]
 
 
 def repair_geometry_array_in_place(
@@ -499,7 +499,7 @@ def repair_geometry_invariants(
         trapezoidal_array,
         min_width=min_width,
     )
-    return genes.tolist()
+    return genes.tolist()  # pyright: ignore[reportAny]
 
 
 def get_default_controller_template() -> ControllerChromosome:

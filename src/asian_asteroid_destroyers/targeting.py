@@ -46,7 +46,7 @@ def _wrap_signed_degrees_in_place(
     angles: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]:
     angles += 180.0
-    np.remainder(angles, 360.0, out=angles)
+    _ = np.remainder(angles, 360.0, out=angles)
     angles -= 180.0
     angles[angles <= -180.0] += 360.0
     return angles
@@ -548,76 +548,85 @@ class TargetingEngine:
         half_width = 0.5 * map_width
         half_height = 0.5 * map_height
 
-        np.subtract(asteroid_positions[:, 0], ship_x, out=dx)
-        np.subtract(asteroid_positions[:, 1], ship_y, out=dy)
+        _ = np.subtract(asteroid_positions[:, 0], ship_x, out=dx)
+        _ = np.subtract(asteroid_positions[:, 1], ship_y, out=dy)
 
         if map_width > 0.0:
-            np.abs(dx, out=scratch_a)
+            _ = np.abs(dx, out=scratch_a)
             wrap_x_mask = scratch_a > half_width
             if np.any(wrap_x_mask):
                 dx[wrap_x_mask] -= np.sign(dx[wrap_x_mask]) * map_width
 
         if map_height > 0.0:
-            np.abs(dy, out=scratch_a)
+            _ = np.abs(dy, out=scratch_a)
             wrap_y_mask = scratch_a > half_height
             if np.any(wrap_y_mask):
                 dy[wrap_y_mask] -= np.sign(dy[wrap_y_mask]) * map_height
 
-        np.hypot(dx, dy, out=distances)
-        np.maximum(distances, _EPSILON_DISTANCE, out=scratch_a)
-        np.divide(1.0, scratch_a, out=scratch_a)
+        _ = np.hypot(dx, dy, out=distances)
+        _ = np.maximum(distances, _EPSILON_DISTANCE, out=scratch_a)
+        _ = np.divide(1.0, scratch_a, out=scratch_a)
 
-        np.multiply(dx, scratch_a, out=lines_of_sight_x)
-        np.multiply(dy, scratch_a, out=lines_of_sight_y)
-        np.arctan2(dy, dx, out=bearings_degrees)
+        _ = np.multiply(dx, scratch_a, out=lines_of_sight_x)
+        _ = np.multiply(dy, scratch_a, out=lines_of_sight_y)
+        _ = np.arctan2(dy, dx, out=bearings_degrees)
         bearings_degrees *= _RAD_TO_DEG
 
         # 2. Relative velocity & closing speed (positive = approaching)
-        np.subtract(asteroids_vx, ship_vx, out=relative_vx)
-        np.subtract(asteroids_vy, ship_vy, out=relative_vy)
+        _ = np.subtract(asteroids_vx, ship_vx, out=relative_vx)
+        _ = np.subtract(asteroids_vy, ship_vy, out=relative_vy)
 
-        np.multiply(relative_vx, lines_of_sight_x, out=closing_speeds)
-        np.multiply(relative_vy, lines_of_sight_y, out=scratch_d)
+        _ = np.multiply(relative_vx, lines_of_sight_x, out=closing_speeds)
+        _ = np.multiply(relative_vy, lines_of_sight_y, out=scratch_d)
         closing_speeds += scratch_d
-        np.negative(closing_speeds, out=closing_speeds)
+        _ = np.negative(closing_speeds, out=closing_speeds)
 
         # 3. Closest Point of Approach (CPA) & collision ETA
-        np.multiply(dx, relative_vx, out=scratch_c)
-        np.multiply(dy, relative_vy, out=scratch_d)
+        _ = np.multiply(dx, relative_vx, out=scratch_c)
+        _ = np.multiply(dy, relative_vy, out=scratch_d)
         scratch_c += scratch_d
-        np.negative(scratch_c, out=scratch_c)
+        _ = np.negative(scratch_c, out=scratch_c)
 
-        np.multiply(relative_vx, relative_vx, out=scratch_d)
-        np.multiply(relative_vy, relative_vy, out=scratch_e)
+        _ = np.multiply(relative_vx, relative_vx, out=scratch_d)
+        _ = np.multiply(relative_vy, relative_vy, out=scratch_e)
         scratch_d += scratch_e
 
         has_relative_speed = scratch_d > _EPSILON_SPEED_2
         scratch_b.fill(0.0)
         with np.errstate(divide="ignore", invalid="ignore"):
-            np.divide(1.0, scratch_d, out=scratch_b, where=has_relative_speed)
+            _ = np.divide(
+                1.0,
+                scratch_d,
+                out=scratch_b,
+                where=has_relative_speed,
+            )
 
-        np.multiply(scratch_c, scratch_b, out=times_closest_point_of_approach)
-        np.maximum(
+        _ = np.multiply(
+            scratch_c,
+            scratch_b,
+            out=times_closest_point_of_approach,
+        )
+        _ = np.maximum(
             times_closest_point_of_approach,
             0.0,
             out=times_closest_point_of_approach,
         )
 
-        np.multiply(
+        _ = np.multiply(
             relative_vx,
             times_closest_point_of_approach,
             out=scratch_a,
         )
         scratch_a += dx
-        np.multiply(scratch_a, scratch_a, out=scratch_a)
+        _ = np.multiply(scratch_a, scratch_a, out=scratch_a)
 
-        np.multiply(
+        _ = np.multiply(
             relative_vy,
             times_closest_point_of_approach,
             out=scratch_e,
         )
         scratch_e += dy
-        np.multiply(scratch_e, scratch_e, out=scratch_e)
+        _ = np.multiply(scratch_e, scratch_e, out=scratch_e)
         scratch_a += scratch_e
 
         combined_radii = asteroid_radii + ship.radius
@@ -628,28 +637,28 @@ class TargetingEngine:
         ]
 
         # 4. Path alignment danger score in [0, 1]
-        np.multiply(asteroids_vx, asteroids_vx, out=scratch_b)
-        np.multiply(asteroids_vy, asteroids_vy, out=scratch_e)
+        _ = np.multiply(asteroids_vx, asteroids_vx, out=scratch_b)
+        _ = np.multiply(asteroids_vy, asteroids_vy, out=scratch_e)
         scratch_b += scratch_e
 
         asteroids_have_speed = scratch_b > _EPSILON_SPEED_2
         scratch_d.fill(0.0)
         with np.errstate(divide="ignore", invalid="ignore"):
-            np.sqrt(scratch_b, out=scratch_e, where=asteroids_have_speed)
-            np.divide(
+            _ = np.sqrt(scratch_b, out=scratch_e, where=asteroids_have_speed)
+            _ = np.divide(
                 1.0,
                 scratch_e,
                 out=scratch_d,
                 where=asteroids_have_speed,
             )
 
-        np.multiply(asteroids_vx, scratch_d, out=scratch_a)
+        _ = np.multiply(asteroids_vx, scratch_d, out=scratch_a)
         scratch_a *= lines_of_sight_x
-        np.multiply(asteroids_vy, scratch_d, out=scratch_e)
+        _ = np.multiply(asteroids_vy, scratch_d, out=scratch_e)
         scratch_e *= lines_of_sight_y
         scratch_e += scratch_a
-        np.negative(scratch_e, out=scratch_e)
-        np.clip(scratch_e, 0.0, 1.0, out=scratch_e)
+        _ = np.negative(scratch_e, out=scratch_e)
+        _ = np.clip(scratch_e, 0.0, 1.0, out=scratch_e)
 
         np.copyto(scratch_c, scratch_b)
         asteroid_aim_dangers = scratch_b
@@ -662,34 +671,34 @@ class TargetingEngine:
         nose_x = math.cos(nose_radians)
         nose_y = math.sin(nose_radians)
 
-        np.multiply(lines_of_sight_x, nose_x, out=scratch_a)
-        np.multiply(lines_of_sight_y, nose_y, out=scratch_d)
+        _ = np.multiply(lines_of_sight_x, nose_x, out=scratch_a)
+        _ = np.multiply(lines_of_sight_y, nose_y, out=scratch_d)
         scratch_d += scratch_a
-        np.clip(scratch_d, 0.0, 1.0, out=scratch_d)
+        _ = np.clip(scratch_d, 0.0, 1.0, out=scratch_d)
 
-        np.multiply(0.6, asteroid_aim_dangers, out=path_align)
+        _ = np.multiply(0.6, asteroid_aim_dangers, out=path_align)
         scratch_d *= 0.4
         path_align += scratch_d
-        np.clip(path_align, 0.0, 1.0, out=path_align)
+        _ = np.clip(path_align, 0.0, 1.0, out=path_align)
 
         # 5. Quadratic ballistic intercept / lead angle
-        np.multiply(dx, dx, out=scratch_a)
-        np.multiply(dy, dy, out=scratch_e)
+        _ = np.multiply(dx, dx, out=scratch_a)
+        _ = np.multiply(dy, dy, out=scratch_e)
         scratch_a += scratch_e
 
-        np.subtract(scratch_c, self._bullet_speed_squared, out=scratch_c)
+        _ = np.subtract(scratch_c, self._bullet_speed_squared, out=scratch_c)
         quadratic_a = scratch_c
         quadratic_c = scratch_a
 
-        np.multiply(dx, asteroids_vx, out=scratch_b)
-        np.multiply(dy, asteroids_vy, out=scratch_e)
+        _ = np.multiply(dx, asteroids_vx, out=scratch_b)
+        _ = np.multiply(dy, asteroids_vy, out=scratch_e)
         scratch_b += scratch_e
         scratch_b *= 2.0
 
-        np.multiply(distances, self._inverse_bullet_speed, out=scratch_e)
+        _ = np.multiply(distances, self._inverse_bullet_speed, out=scratch_e)
 
-        np.multiply(scratch_b, scratch_b, out=scratch_d)
-        np.multiply(quadratic_a, quadratic_c, out=scratch_a)
+        _ = np.multiply(scratch_b, scratch_b, out=scratch_d)
+        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_a)
         scratch_a *= 4.0
         scratch_d -= scratch_a
 
@@ -721,24 +730,24 @@ class TargetingEngine:
             valid_linear_mask = near_linear_mask & (t_linear > _MIN_HIT_TIME)
             scratch_e[valid_linear_mask] = t_linear[valid_linear_mask]
 
-        np.multiply(asteroids_vx, scratch_e, out=scratch_a)
+        _ = np.multiply(asteroids_vx, scratch_e, out=scratch_a)
         scratch_a += dx
-        np.multiply(asteroids_vy, scratch_e, out=scratch_b)
+        _ = np.multiply(asteroids_vy, scratch_e, out=scratch_b)
         scratch_b += dy
 
-        np.arctan2(scratch_b, scratch_a, out=lead_bearings_degrees)
+        _ = np.arctan2(scratch_b, scratch_a, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
 
-        np.subtract(
+        _ = np.subtract(
             lead_bearings_degrees,
             ship_heading,
             out=signed_lead_errors_degrees,
         )
-        _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
+        _ = _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
 
-        np.abs(signed_lead_errors_degrees, out=aim_error_norm)
+        _ = np.abs(signed_lead_errors_degrees, out=aim_error_norm)
         aim_error_norm *= _INVERSE_180
-        np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
+        _ = np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
 
         return AsteroidKinematicsBatch(
             wrapped_distances=distances,
@@ -767,7 +776,7 @@ class TargetingEngine:
 
         collision_eta = kinematics.collision_eta
         effective_time = views.effective_time
-        np.add(
+        _ = np.add(
             kinematics.times_closest_point_of_approach,
             _NON_COLLISION_ETA_OFFSET,
             out=effective_time,
@@ -776,24 +785,24 @@ class TargetingEngine:
         effective_time[finite_eta_mask] = collision_eta[finite_eta_mask]
 
         danger_time_norm = views.danger_time_norm
-        np.multiply(
+        _ = np.multiply(
             effective_time,
             self._inverse_danger_horizon,
             out=danger_time_norm,
         )
-        np.subtract(1.0, danger_time_norm, out=danger_time_norm)
-        np.clip(danger_time_norm, 0.0, 1.0, out=danger_time_norm)
+        _ = np.subtract(1.0, danger_time_norm, out=danger_time_norm)
+        _ = np.clip(danger_time_norm, 0.0, 1.0, out=danger_time_norm)
 
         closing_speed_norm = views.closing_speed_norm
-        np.multiply(
+        _ = np.multiply(
             kinematics.closing_speeds,
             self._inverse_max_asteroid_speed,
             out=closing_speed_norm,
         )
-        np.clip(closing_speed_norm, -1.0, 1.0, out=closing_speed_norm)
+        _ = np.clip(closing_speed_norm, -1.0, 1.0, out=closing_speed_norm)
 
         size_norm = views.size_norm
-        np.subtract(
+        _ = np.subtract(
             sa.asteroid_sizes,
             self._min_asteroid_size_float,
             out=size_norm,
@@ -801,24 +810,24 @@ class TargetingEngine:
         )
         size_norm *= self._size_scale
         size_norm -= 0.5
-        np.clip(size_norm, 0.0, 1.0, out=size_norm)
+        _ = np.clip(size_norm, 0.0, 1.0, out=size_norm)
 
         max_wrapped_distance, inverse_max_wrapped_distance = (
             self._update_map_distance_cache(sa.map_width, sa.map_height)
         )
         range_norm = views.range_norm
         if max_wrapped_distance > 0.0:
-            np.multiply(
+            _ = np.multiply(
                 kinematics.wrapped_distances,
                 inverse_max_wrapped_distance,
                 out=range_norm,
             )
-            np.clip(range_norm, 0.0, 1.0, out=range_norm)
+            _ = np.clip(range_norm, 0.0, 1.0, out=range_norm)
         else:
             range_norm.fill(1.0)
 
         path_align_norm = views.path_align_norm
-        np.clip(kinematics.path_align_scores, 0.0, 1.0, out=path_align_norm)
+        _ = np.clip(kinematics.path_align_scores, 0.0, 1.0, out=path_align_norm)
 
         feature_map = views.feature_map
         feature_map["asteroid_danger_time_norm"] = danger_time_norm
