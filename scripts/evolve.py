@@ -200,6 +200,7 @@ def main() -> None:
         seed=rng,
         master_seed=master_seed,
         workers=args.workers,
+        re_evaluate_interval=args.re_evaluate_interval,
         hall_of_fame=hall_of_fame,
         logbook=logbook,
         history_logger=history_logger,
