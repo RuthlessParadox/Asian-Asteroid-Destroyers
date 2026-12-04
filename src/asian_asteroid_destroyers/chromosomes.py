@@ -541,7 +541,7 @@ def get_default_controller_template() -> ControllerChromosome:
         ]
 
     # 1. Per-asteroid threat score [0..1]
-    # Inputs: [norm_danger_time, norm_closing_speed, norm_size, norm_proximity_align]
+    # Inputs: [asteroid_danger_time_norm, asteroid_closing_speed_norm, asteroid_size_norm, asteroid_path_align_norm]
     threat_node = SubsystemNode(
         name="asteroid_threat",
         scope="per_asteroid",
@@ -559,19 +559,25 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 2), (1, 2)],
-                    consequent_coefficients=[0.4, 0.4, 0.1, 0.1],
-                    consequent_offset=0.2,
+                    consequent_coefficients=[0.45, 0.4, 0.1, 0.15],
+                    consequent_offset=0.25,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1), (3, 2)],
+                    consequent_coefficients=[0.3, 0.25, 0.15, 0.25],
+                    consequent_offset=0.15,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(0, 1), (2, 2)],
-                    consequent_coefficients=[0.2, 0.2, 0.3, 0.1],
+                    consequent_coefficients=[0.25, 0.2, 0.3, 0.1],
                     consequent_offset=0.1,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(0, 0)],
-                    consequent_coefficients=[0.1, 0.0, 0.0, 0.0],
+                    consequent_coefficients=[0.1, 0.05, 0.05, 0.0],
                     consequent_offset=0.0,
                     activation_gate=1.0,
                 ),
@@ -580,7 +586,7 @@ def get_default_controller_template() -> ControllerChromosome:
     )
 
     # 2. Per-asteroid offensive target suitability [0..1]
-    # Inputs: [norm_aim_error, norm_range, norm_size, ast_threat_score]
+    # Inputs: [asteroid_aim_error_norm, asteroid_range_norm, asteroid_size_norm, asteroid_threat]
     target_node = SubsystemNode(
         name="asteroid_target",
         scope="per_asteroid",
@@ -598,13 +604,25 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 0), (1, 1)],
-                    consequent_coefficients=[-0.3, -0.2, 0.3, 0.1],
-                    consequent_offset=0.6,
+                    consequent_coefficients=[-0.35, -0.2, 0.25, 0.2],
+                    consequent_offset=0.65,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0), (1, 0)],
+                    consequent_coefficients=[-0.25, -0.1, 0.2, 0.25],
+                    consequent_offset=0.7,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(3, 2)],
+                    consequent_coefficients=[-0.15, -0.15, 0.2, 0.45],
+                    consequent_offset=0.35,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(1, 2)],
-                    consequent_coefficients=[-0.2, -0.3, 0.2, 0.0],
+                    consequent_coefficients=[-0.2, -0.3, 0.2, 0.05],
                     consequent_offset=0.2,
                     activation_gate=1.0,
                 ),
@@ -613,7 +631,7 @@ def get_default_controller_template() -> ControllerChromosome:
     )
 
     # 3. Ship-level threat gate [0..1]
-    # Inputs: [max_threat, field_threat_norm, norm_ship_speed]
+    # Inputs: [max_threat, field_threat_norm, ship_speed_norm]
     threat_gate_node = SubsystemNode(
         name="threat_gate",
         scope="ship",
@@ -629,14 +647,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 2)],
-                    consequent_coefficients=[0.6, 0.2, 0.0],
-                    consequent_offset=0.3,
+                    consequent_coefficients=[0.65, 0.25, 0.0],
+                    consequent_offset=0.35,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(0, 1), (1, 1)],
-                    consequent_coefficients=[0.3, 0.3, 0.0],
-                    consequent_offset=0.1,
+                    consequent_coefficients=[0.35, 0.35, 0.0],
+                    consequent_offset=0.15,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(1, 2)],
+                    consequent_coefficients=[0.25, 0.55, 0.0],
+                    consequent_offset=0.2,
                     activation_gate=1.0,
                 ),
                 RuleGene(
@@ -665,8 +689,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 1), (2, 0)],
-                    consequent_coefficients=[0.0, 0.2, -0.3],
-                    consequent_offset=0.7,
+                    consequent_coefficients=[0.0, 0.2, -0.35],
+                    consequent_offset=0.75,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1), (2, 1)],
+                    consequent_coefficients=[0.0, 0.15, -0.3],
+                    consequent_offset=0.45,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(2, 2)],
+                    consequent_coefficients=[0.0, 0.0, -0.5],
+                    consequent_offset=0.1,
                     activation_gate=1.0,
                 ),
             ],
@@ -688,8 +724,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(2, 2)],
-                    consequent_coefficients=[-0.2, 0.3, 0.4],
-                    consequent_offset=0.4,
+                    consequent_coefficients=[-0.2, 0.35, 0.4],
+                    consequent_offset=0.45,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1), (2, 1)],
+                    consequent_coefficients=[0.0, 0.3, 0.3],
+                    consequent_offset=0.35,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(2, 0)],
+                    consequent_coefficients=[0.0, 0.0, 0.0],
+                    consequent_offset=0.0,
                     activation_gate=1.0,
                 ),
             ],
@@ -712,14 +760,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 2)],
-                    consequent_coefficients=[0.8, 0.0, -0.2],
+                    consequent_coefficients=[0.85, 0.0, -0.25],
                     consequent_offset=0.1,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(0, 0)],
-                    consequent_coefficients=[0.8, 0.0, -0.2],
+                    consequent_coefficients=[0.85, 0.0, -0.25],
                     consequent_offset=-0.1,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1)],
+                    consequent_coefficients=[0.5, 0.0, -0.3],
+                    consequent_offset=0.0,
                     activation_gate=1.0,
                 ),
             ],
@@ -741,14 +795,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 2)],
-                    consequent_coefficients=[-0.8, 0.0, -0.2],
+                    consequent_coefficients=[-0.85, 0.0, -0.25],
                     consequent_offset=-0.2,
                     activation_gate=1.0,
                 ),
                 RuleGene(
                     antecedents=[(0, 0)],
-                    consequent_coefficients=[-0.8, 0.0, -0.2],
+                    consequent_coefficients=[-0.85, 0.0, -0.25],
                     consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 1)],
+                    consequent_coefficients=[-0.7, 0.0, -0.25],
+                    consequent_offset=0.25,
                     activation_gate=1.0,
                 ),
             ],
@@ -771,8 +831,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 1), (1, 2)],
-                    consequent_coefficients=[0.4, 0.4, 0.1],
+                    consequent_coefficients=[0.4, 0.45, 0.1],
+                    consequent_offset=0.25,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 2), (1, 1)],
+                    consequent_coefficients=[0.45, 0.35, 0.1],
                     consequent_offset=0.2,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[0.1, 0.1, 0.0],
+                    consequent_offset=0.0,
                     activation_gate=1.0,
                 ),
             ],
@@ -794,8 +866,20 @@ def get_default_controller_template() -> ControllerChromosome:
             rules=[
                 RuleGene(
                     antecedents=[(0, 2), (1, 1)],
-                    consequent_coefficients=[0.4, 0.3, 0.2],
-                    consequent_offset=0.1,
+                    consequent_coefficients=[0.45, 0.35, 0.2],
+                    consequent_offset=0.15,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(1, 2)],
+                    consequent_coefficients=[0.2, 0.5, 0.25],
+                    consequent_offset=0.15,
+                    activation_gate=1.0,
+                ),
+                RuleGene(
+                    antecedents=[(0, 0), (1, 0)],
+                    consequent_coefficients=[0.0, 0.0, 0.0],
+                    consequent_offset=0.0,
                     activation_gate=1.0,
                 ),
             ],
