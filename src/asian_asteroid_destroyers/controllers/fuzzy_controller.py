@@ -64,8 +64,8 @@ class FuzzyController(KesslerController):
         chromosome: ControllerChromosome,
         name: str = "AsianAsteroidDestroyersFuzzy",
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
-        fire_threshold: float = 0.5,
-        mine_threshold: float = 0.65,
+        fire_threshold: float = 0.35,
+        mine_threshold: float = 0.55,
         mine_trigger_radius: float | None = None,
     ) -> None:
         self._name = name
@@ -217,9 +217,9 @@ class FuzzyController(KesslerController):
             math.atan2(target_radius, target_distance)
         )
         aim_tolerance_degrees = _clamp(
-            subtended_degrees * 1.35 + 2.0,
-            2.5,
-            18.0,
+            subtended_degrees * 1.6 + 3.0,
+            3.0,
+            22.0,
         )
 
         return lead_error_degrees <= aim_tolerance_degrees
