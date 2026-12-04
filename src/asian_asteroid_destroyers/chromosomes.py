@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -54,11 +54,9 @@ class MFParamTriangular(NamedTuple):
     center: float
     right: float
 
-    GENE_COUNT: Final[int] = 3
-
     @property
     def gene_count(self) -> int:
-        return self.GENE_COUNT
+        return 3
 
 
 class MFParamTrapezoidal(NamedTuple):
@@ -69,11 +67,9 @@ class MFParamTrapezoidal(NamedTuple):
     right_peak: float
     right_base: float
 
-    GENE_COUNT: Final[int] = 4
-
     @property
     def gene_count(self) -> int:
-        return self.GENE_COUNT
+        return 4
 
 
 class RuleGene(NamedTuple):
