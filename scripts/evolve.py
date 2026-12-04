@@ -61,7 +61,7 @@ def main() -> None:
 
     template = get_default_controller_template()
     flat_genes_length = len(flatten_chromosome(template))
-    weights = (1.0, 1.0, 1.0, -1.0, -1.0)
+    weights = (1.0, 1.0, 1.0, -1.0)
 
     if args.resume is not None:
         data_directory = args.resume
@@ -135,7 +135,7 @@ def main() -> None:
 
     select_parents_operator = sel_random(seed=rng)
     select_survivors_operator = sel_nsga_3(
-        objective_count=5,
+        objective_count=4,
         subdivisions=4,
         seed=rng,
     )

@@ -46,7 +46,7 @@ _TIE_EPSILON = 1e-15
 
 
 def sel_nsga_3(
-    objective_count: int = 5,
+    objective_count: int = 4,
     subdivisions: int = 4,
     *,
     inner_subdivisions: int | None = None,
