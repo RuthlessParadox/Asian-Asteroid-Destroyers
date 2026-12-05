@@ -181,7 +181,7 @@ def run_demo(
         template if template is not None else get_default_controller_template()
     )
     best_genome = _select_best_genome_from_history(
-        history_path=args.history_parquet,
+        history_path=args.history_path,
         target_generation=args.generation,
     )
     chromosome = hydrate_chromosome_blueprint(best_genome, resolved_template)
