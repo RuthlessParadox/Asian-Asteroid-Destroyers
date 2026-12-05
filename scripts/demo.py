@@ -61,17 +61,34 @@ def _parse_fitness(values: list[float]) -> _ParsedFitness:
     )
 
 
+def _safety_score(deaths: float) -> float:
+    clamped_deaths = max(deaths, 0.0)
+    return 1.0 / (1.0 + clamped_deaths)
+
+
+def _engagement_score(fitness: _ParsedFitness) -> float:
+    safety = _safety_score(fitness.deaths)
+    return (
+        0.45 * fitness.asteroid_fraction
+        + 0.25 * fitness.accuracy
+        + 0.20 * safety
+        + 0.10 * fitness.survival_fraction
+    )
+
+
 def _is_better_candidate(
     candidate: _ParsedFitness,
     current_best: _ParsedFitness,
 ) -> bool:
-    if candidate.deaths != current_best.deaths:
-        return candidate.deaths < current_best.deaths
-    if candidate.survival_fraction != current_best.survival_fraction:
-        return candidate.survival_fraction > current_best.survival_fraction
+    candidate_score = _engagement_score(candidate)
+    best_score = _engagement_score(current_best)
+    if candidate_score != best_score:
+        return candidate_score > best_score
     if candidate.asteroid_fraction != current_best.asteroid_fraction:
         return candidate.asteroid_fraction > current_best.asteroid_fraction
-    return candidate.accuracy > current_best.accuracy
+    if candidate.accuracy != current_best.accuracy:
+        return candidate.accuracy > current_best.accuracy
+    return candidate.deaths < current_best.deaths
 
 
 def _select_best_genome_from_history(
