@@ -1,6 +1,8 @@
 from .base import (
+    DemoConfig as DemoConfig,
     EvolutionConfig as EvolutionConfig,
-    load_baseline_config as load_baseline_config,
+    load_demo_config as load_demo_config,
+    load_evolution_config as load_evolution_config,
 )
 from .parsers import (
     parse_non_negative_float as parse_non_negative_float,

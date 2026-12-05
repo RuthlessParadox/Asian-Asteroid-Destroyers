@@ -6,10 +6,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .base import load_baseline_config
-from .parsers import parse_non_negative_float, parse_positive_int
+from .base import load_evolution_config
+from .parsers import (
+    parse_non_negative_float,
+    parse_non_negative_int,
+    parse_positive_int,
+)
 
 if TYPE_CHECKING:
+    import os
+
     from .base import EvolutionConfig
 
 
@@ -27,9 +33,12 @@ class TrainerArgs:
     re_evaluate_interval: int | None = None
 
 
-def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
+def get_trainer_config(
+    baseline: EvolutionConfig | None = None,
+    config_path: str | os.PathLike[str] = "pyproject.toml",
+) -> TrainerArgs:
     if baseline is None:
-        baseline = load_baseline_config("pyproject.toml")
+        baseline = load_evolution_config(config_path)
 
     parser = argparse.ArgumentParser(
         description="Run evolutionary training with layered hyperparameters.",
@@ -86,13 +95,13 @@ def get_trainer_config(baseline: EvolutionConfig | None = None) -> TrainerArgs:
     )
     _ = parser.add_argument(
         "--workers",
-        type=int,
+        type=parse_non_negative_int,
         default=None,
         help="Number of workers to use during multiprocessing",
     )
     _ = parser.add_argument(
         "--re-evaluate-interval",
-        type=int,
+        type=parse_non_negative_int,
         default=None,
         help="Generation frequency for full survivor re-evaluation",
     )

@@ -20,26 +20,42 @@ class EvolutionConfig:
     scenarios_path: Path
 
 
-def load_baseline_config(
-    config_path: str | os.PathLike[str] = "pyproject.toml",
-) -> EvolutionConfig:
-    config_path = Path(config_path)
-    if not config_path.is_file():
+@dataclass(frozen=True)
+class DemoConfig:
+    scenarios_path: Path
+    controller_name: str
+    realtime_multiplier: float | None = None
+    frame_skip: int | None = None
+
+
+def _read_tool_table(
+    config_path: str | os.PathLike[str],
+    section_name: str,
+) -> dict[str, object]:
+    resolved_path = Path(config_path)
+    if not resolved_path.is_file():
         raise FileNotFoundError(
-            f"Required configuration file missing: {config_path}"
+            f"Required configuration file missing: {resolved_path}"
         )
 
-    with open(config_path, "rb") as file:
+    with open(resolved_path, "rb") as file:
         toml_data = tomli.load(file)
 
     tool_table: dict[str, object] = (  # pyright: ignore[reportAny]
         toml_data.get("tool", {})
     )
-    evolution_table = cast(dict[str, object], tool_table.get("evolution", {}))
-    if not evolution_table:
+    section_table = cast(dict[str, object], tool_table.get(section_name, {}))
+    if not section_table:
         raise KeyError(
-            "Missing required [tool.evolution] table in pyproject.toml"
+            f"Missing required [tool.{section_name}] table in {resolved_path}"
         )
+    return section_table
+
+
+def load_evolution_config(
+    config_path: str | os.PathLike[str] = "pyproject.toml",
+) -> EvolutionConfig:
+    evolution_table = _read_tool_table(config_path, "evolution")
 
     generations = evolution_table["generations"]
     if not isinstance(generations, int):
@@ -72,4 +88,49 @@ def load_baseline_config(
         cx_pb=cx_pb,
         mut_pb=mut_pb,
         scenarios_path=Path(scenarios_path),
+    )
+
+
+def load_demo_config(
+    config_path: str | os.PathLike[str] = "pyproject.toml",
+) -> DemoConfig:
+    demo_table = _read_tool_table(config_path, "demo")
+
+    scenarios_path = demo_table["scenarios_path"]
+    if not isinstance(scenarios_path, str) or not scenarios_path:
+        raise TypeError(
+            "scenarios_path in [tool.demo] must be a non-empty string"
+        )
+
+    controller_name = demo_table["controller_name"]
+    if not isinstance(controller_name, str) or not controller_name:
+        raise TypeError(
+            "controller_name in [tool.demo] must be a non-empty string"
+        )
+
+    raw_realtime_multiplier = demo_table.get("realtime_multiplier")
+    if raw_realtime_multiplier is not None and not isinstance(
+        raw_realtime_multiplier,
+        (int, float),
+    ):
+        raise TypeError(
+            "realtime_multiplier in [tool.demo] must be a number or null"
+        )
+    realtime_multiplier = (
+        float(raw_realtime_multiplier)
+        if raw_realtime_multiplier is not None
+        else None
+    )
+
+    raw_frame_skip = demo_table.get("frame_skip")
+    if raw_frame_skip is not None and (
+        isinstance(raw_frame_skip, bool) or not isinstance(raw_frame_skip, int)
+    ):
+        raise TypeError("frame_skip in [tool.demo] must be an integer or null")
+
+    return DemoConfig(
+        scenarios_path=Path(scenarios_path),
+        controller_name=controller_name,
+        realtime_multiplier=realtime_multiplier,
+        frame_skip=raw_frame_skip,
     )
