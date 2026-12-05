@@ -10,6 +10,8 @@ from asian_asteroid_destroyers.evokit import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from asian_asteroid_destroyers.evokit import (
         CrossoverOperator,
         FitnessEvaluator,
@@ -51,7 +53,10 @@ def dummy_sel() -> SelectionOperator:
 
 @pytest.fixture
 def dummy_evaluator() -> FitnessEvaluator:
-    def dummy_closure(_ind_1: Individual, _seed: int) -> tuple[float, ...]:
+    def dummy_closure(
+        _individual_1: Individual,
+        _seed: int | Sequence[int],
+    ) -> tuple[float, ...]:
         return (0.0,)
 
     return dummy_closure
