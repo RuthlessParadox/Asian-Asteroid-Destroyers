@@ -542,7 +542,7 @@ class TestFuzzyDagExecutorErrorsAndTemplate:
         executor = FuzzyDagExecutor(ControllerChromosome(nodes=(bad_node,)))
 
         with pytest.raises(KeyError, match="unknown_per_asteroid_key"):
-            executor.execute(three_asteroid_sa)
+            _ = executor.execute(three_asteroid_sa)
 
     def test_unknown_ship_input_key_raises_key_error(
         self,
@@ -557,7 +557,7 @@ class TestFuzzyDagExecutorErrorsAndTemplate:
         executor = FuzzyDagExecutor(ControllerChromosome(nodes=(bad_node,)))
 
         with pytest.raises(KeyError, match="unknown_ship_key"):
-            executor.execute(empty_sa)
+            _ = executor.execute(empty_sa)
 
     def test_default_controller_template_executes_on_empty_sa(
         self,

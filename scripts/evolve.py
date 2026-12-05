@@ -7,10 +7,11 @@ import dill
 import numpy as np
 
 from asian_asteroid_destroyers.chromosomes import (
+    clamp_genome_values_in_place,
+    create_gate_indices,
     create_geometry_repair_maps,
     flatten_chromosome,
     get_default_controller_template,
-    repair_geometry_invariants,
 )
 from asian_asteroid_destroyers.config import get_trainer_config
 from asian_asteroid_destroyers.evaluation import FuzzyFitnessEvaluator
@@ -37,6 +38,8 @@ from asian_asteroid_destroyers.infrastructure import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from asian_asteroid_destroyers.evokit import Individual, TrainingResult
 
 
@@ -50,7 +53,7 @@ class _MultiprocessingEvaluationWorker:
     def __call__(
         self,
         individual: Individual,
-        evaluation_seed: int,
+        evaluation_seed: int | Sequence[int],
     ) -> tuple[float, ...]:
         return self.evaluator.evaluate_individual(individual, evaluation_seed)
 
@@ -60,8 +63,9 @@ def main() -> None:
     args = get_trainer_config()
 
     template = get_default_controller_template()
-    flat_genes_length = len(flatten_chromosome(template))
-    weights = (1.0, 1.0, 1.0, -1.0, -1.0)
+    baseline_genes = np.asarray(flatten_chromosome(template), dtype=np.float64)
+    flat_genes_length = baseline_genes.size
+    weights = (1.0, 1.0, 1.0, -1.0)
 
     if args.resume is not None:
         data_directory = args.resume
@@ -111,18 +115,29 @@ def main() -> None:
     )
 
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
+    gate_indices = create_gate_indices(template)
     individual_class = get_individual_class(weights)
+    seed_baseline_probability = 0.2
 
     def fuzzy_individual_factory() -> Individual:
-        raw_random_genes = [
-            float(rng.uniform(-1.0, 1.0)) for _ in range(flat_genes_length)
-        ]
-        valid_genes = repair_geometry_invariants(
-            raw_random_genes,
+        if rng.random() < seed_baseline_probability:
+            genes = baseline_genes + rng.normal(
+                0.0,
+                0.08,
+                size=flat_genes_length,
+            )
+        else:
+            genes = rng.uniform(-1.0, 1.0, size=flat_genes_length)
+
+        clamp_genome_values_in_place(
+            genes,
+            gate_indices,
             triangular_array,
             trapezoidal_array,
         )
-        return individual_class(valid_genes)
+        return individual_class(
+            genes.tolist(),  # pyright: ignore[reportAny]
+        )
 
     mate_operator = cx_fuzzy_blend(template=template, rng=rng, alpha=0.25)
     mutate_operator = mut_fuzzy_gaussian(
@@ -135,7 +150,7 @@ def main() -> None:
 
     select_parents_operator = sel_random(seed=rng)
     select_survivors_operator = sel_nsga_3(
-        objective_count=5,
+        objective_count=4,
         subdivisions=4,
         seed=rng,
     )
@@ -185,6 +200,7 @@ def main() -> None:
         seed=rng,
         master_seed=master_seed,
         workers=args.workers,
+        re_evaluate_interval=args.re_evaluate_interval,
         hall_of_fame=hall_of_fame,
         logbook=logbook,
         history_logger=history_logger,

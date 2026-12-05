@@ -88,13 +88,13 @@ def test_infer_input_length_mismatch_raises() -> None:
         ValueError,
         match="Expected input sequence of length 2",
     ):
-        engine.infer([1.0])
+        _ = engine.infer([1.0])
 
     with pytest.raises(
         ValueError,
         match="Expected input sequence of length 2",
     ):
-        engine.infer([1.0, 2.0, 3.0])
+        _ = engine.infer([1.0, 2.0, 3.0])
 
 
 def test_infer_batch_shape_mismatch_raises() -> None:
@@ -104,10 +104,10 @@ def test_infer_batch_shape_mismatch_raises() -> None:
     )
 
     with pytest.raises(ValueError, match="Expected 2D input batch"):
-        engine.infer_batch(np.array([1.0, 2.0], dtype=np.float64))
+        _ = engine.infer_batch(np.array([1.0, 2.0], dtype=np.float64))
 
     with pytest.raises(ValueError, match="Expected 2D input batch"):
-        engine.infer_batch(np.zeros((3, 1), dtype=np.float64))
+        _ = engine.infer_batch(np.zeros((3, 1), dtype=np.float64))
 
 
 def test_zero_rules_returns_fallback_default() -> None:
@@ -153,7 +153,7 @@ def test_infer_batch_empty_batch_returns_fallback_default() -> None:
 
 def test_unknown_membership_function_type_raises() -> None:
     with pytest.raises(ValueError, match="unknown membership function type"):
-        _make_engine(
+        _ = _make_engine(
             rules_count=1,
             inputs_count=1,
             antecedent_map=np.zeros((1, 1), dtype=np.intp),
@@ -451,7 +451,11 @@ def test_random_inputs_infer_matches_infer_batch() -> None:
 
     samples = rng.uniform(-6.0, 6.0, size=(25, inputs_count))
     scalar_results = [
-        engine.infer(row.tolist(), fallback_default=-12.34) for row in samples
+        engine.infer(
+            row.tolist(),  # pyright: ignore[reportAny]
+            fallback_default=-12.34,
+        )
+        for row in samples  # pyright: ignore[reportAny]
     ]
     batch_results = engine.infer_batch(samples, fallback_default=-12.34)
 

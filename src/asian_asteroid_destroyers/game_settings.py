@@ -64,7 +64,7 @@ class KesslerGameSettings:
         if self.max_asteroid_speed <= 0.0:
             raise ValueError(
                 "max_asteroid_speed must be > 0.0, "
-                f"got {self.max_asteroid_speed}."
+                + f"got {self.max_asteroid_speed}."
             )
         if self.max_tti_seconds <= 0.0:
             raise ValueError(
@@ -73,7 +73,7 @@ class KesslerGameSettings:
         if self.max_asteroid_count <= 0.0:
             raise ValueError(
                 "max_asteroid_count must be > 0.0, "
-                f"got {self.max_asteroid_count}."
+                + f"got {self.max_asteroid_count}."
             )
         if self.max_ammo_ratio <= 0.0:
             raise ValueError(
@@ -82,7 +82,7 @@ class KesslerGameSettings:
         if self.min_asteroid_size >= self.max_asteroid_size:
             raise ValueError(
                 "min_asteroid_size must be < max_asteroid_size, "
-                f"got {self.min_asteroid_size} >= {self.max_asteroid_size}."
+                + f"got {self.min_asteroid_size} >= {self.max_asteroid_size}."
             )
 
 

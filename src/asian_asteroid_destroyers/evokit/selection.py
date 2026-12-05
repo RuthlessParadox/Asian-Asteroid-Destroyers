@@ -10,14 +10,9 @@ from deap import tools
 from .types import Population
 
 if TYPE_CHECKING:
-    from .types import (
-        BoolMatrix,
-        FloatMatrix,
-        FloatVector,
-        IntMatrix,
-        IntVector,
-        SelectionOperator,
-    )
+    import numpy.typing as npt
+
+    from .types import SelectionOperator
 
 
 def sel_tournament(
@@ -51,7 +46,7 @@ _TIE_EPSILON = 1e-15
 
 
 def sel_nsga_3(
-    objective_count: int = 5,
+    objective_count: int = 4,
     subdivisions: int = 4,
     *,
     inner_subdivisions: int | None = None,
@@ -90,7 +85,7 @@ def sel_nsga_3(
         else np.random.default_rng(seed)
     )
     cached_weights: tuple[float, ...] | None = None
-    cached_min_sign: FloatVector | None = None
+    cached_min_sign: npt.NDArray[np.float64] | None = None
 
     def sel_nsga_3_wrapper(population: Population, k: int) -> Population:
         nonlocal cached_weights, cached_min_sign
@@ -130,11 +125,8 @@ def sel_nsga_3(
 
         critical_front = fronts[front_index]
         combined_indices = selected_indices + critical_front
-        # noinspection PyTypeChecker
         normalized = _normalize_objectives(
-            objectives=(  # pyright: ignore[reportArgumentType]
-                objectives[combined_indices]
-            ),
+            objectives=objectives[combined_indices],
             objective_count=objective_count,
             other_axis_indices=other_axis_indices,
         )
@@ -152,21 +144,18 @@ def sel_nsga_3(
     return sel_nsga_3_wrapper
 
 
-def _build_other_axis_indices(objective_count: int) -> IntMatrix:
+def _build_other_axis_indices(objective_count: int) -> npt.NDArray[np.int64]:
     rows: list[list[int]] = [
         [column for column in range(objective_count) if column != axis]
         for axis in range(objective_count)
     ]
-    # noinspection PyTypeChecker
-    return (  # pyright: ignore[reportReturnType]
-        np.asarray(rows, dtype=np.int64)
-    )
+    return np.asarray(rows, dtype=np.int64)
 
 
 def _generate_reference_points(
     objective_count: int,
     subdivisions: int,
-) -> FloatMatrix:
+) -> npt.NDArray[np.float64]:
     divider_combinations = itertools.combinations(
         range(subdivisions + objective_count - 1),
         objective_count - 1,
@@ -181,10 +170,7 @@ def _generate_reference_points(
     padded[:, 1:-1] = dividers
     padded[:, -1] = subdivisions + objective_count - 1
 
-    # noinspection PyTypeChecker
-    return (  # pyright: ignore[reportReturnType]
-        (np.diff(padded, axis=1) - 1) / subdivisions
-    )
+    return (np.diff(padded, axis=1) - 1) / subdivisions
 
 
 def _build_reference_points(
@@ -192,7 +178,7 @@ def _build_reference_points(
     subdivisions: int,
     inner_subdivisions: int | None,
     inner_scale: float,
-) -> FloatMatrix:
+) -> npt.NDArray[np.float64]:
     outer_points = _generate_reference_points(objective_count, subdivisions)
     if inner_subdivisions is None:
         return outer_points
@@ -200,27 +186,29 @@ def _build_reference_points(
     inner_raw = _generate_reference_points(objective_count, inner_subdivisions)
     center = 1.0 / objective_count
     inner_points = center + inner_scale * (inner_raw - center)
-    # noinspection PyTypeChecker
-    return (  # pyright: ignore[reportReturnType]
-        np.vstack([outer_points, inner_points])
-    )
+    return np.vstack([outer_points, inner_points])
 
 
-def _normalize_reference_directions(ref_points: FloatMatrix) -> FloatMatrix:
-    norms: FloatMatrix = (  # pyright: ignore[reportAny]
+def _normalize_reference_directions(
+    ref_points: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    norms: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
         np.linalg.norm(ref_points, axis=1, keepdims=True)
     )
     safe_norms = np.where(norms > _NORM_EPSILON, norms, 1.0)
-    # noinspection PyTypeChecker
-    return ref_points / safe_norms  # pyright: ignore[reportReturnType]
+    return ref_points / safe_norms
 
 
 def _extract_minimization_objectives(
     population: Population,
     expected_objectives: int,
     cached_weights: tuple[float, ...] | None,
-    cached_min_sign: FloatVector | None,
-) -> tuple[FloatMatrix, tuple[float, ...], FloatVector]:
+    cached_min_sign: npt.NDArray[np.float64] | None,
+) -> tuple[
+    npt.NDArray[np.float64],
+    tuple[float, ...],
+    npt.NDArray[np.float64],
+]:
     weights_tuple: tuple[float, ...] | None = cached_weights
     population_size = len(population)
     raw_matrix = np.empty(
@@ -259,34 +247,25 @@ def _extract_minimization_objectives(
         weights_array = np.asarray(weights_tuple, dtype=np.float64)
         if np.any(weights_array == 0.0):  # pyright: ignore[reportAny]
             raise ValueError("Fitness weights must be non-zero.")
-        # noinspection PyTypeChecker
-        min_sign: FloatVector = (  # pyright: ignore[reportAssignmentType]
-            np.where(weights_array > 0.0, -1.0, 1.0)
-        )
+        min_sign = np.where(weights_array > 0.0, -1.0, 1.0)
     else:
         min_sign = cached_min_sign
 
-    # noinspection PyTypeChecker
-    minimized: FloatMatrix = (  # pyright: ignore[reportAssignmentType]
-        raw_matrix * min_sign
-    )
+    minimized = raw_matrix * min_sign
     return minimized, weights_tuple, min_sign
 
 
 def _compute_dominance_matrix(
-    objectives: FloatMatrix,
+    objectives: npt.NDArray[np.float64],
     chunk_size: int = _DOMINANCE_CHUNK_SIZE,
-) -> BoolMatrix:
+) -> npt.NDArray[np.bool]:
     objective_count = objectives.shape[0]
-    dominates: BoolMatrix = np.zeros(
-        (objective_count, objective_count),
-        dtype=np.bool,
-    )
+    dominates = np.zeros((objective_count, objective_count), dtype=np.bool)
 
     for start in range(0, objective_count, chunk_size):
         end = min(start + chunk_size, objective_count)
         differences = objectives[start:end, None, :] - objectives[None, :, :]
-        dominates_chunk: BoolMatrix = (  # pyright: ignore[reportAny]
+        dominates_chunk: npt.NDArray[np.bool] = (  # pyright: ignore[reportAny]
             np.all(differences <= 0.0, axis=2)
             & np.any(differences < 0.0, axis=2)
         )
@@ -297,7 +276,7 @@ def _compute_dominance_matrix(
 
 
 def _non_dominated_sort(
-    objectives: FloatMatrix,
+    objectives: npt.NDArray[np.float64],
     max_selected: int | None = None,
 ) -> list[list[int]]:
     objective_count = objectives.shape[0]
@@ -305,7 +284,7 @@ def _non_dominated_sort(
         return []
 
     dominates = _compute_dominance_matrix(objectives)
-    domination_counts: IntVector = (  # pyright: ignore[reportAny]
+    domination_counts: npt.NDArray[np.int64] = (  # pyright: ignore[reportAny]
         np.sum(  # pyright: ignore[reportAny]
             dominates,
             axis=0,
@@ -357,17 +336,14 @@ def _non_dominated_sort(
 
 
 def _normalize_objectives(
-    objectives: FloatMatrix,
+    objectives: npt.NDArray[np.float64],
     objective_count: int,
-    other_axis_indices: IntMatrix,
-) -> FloatMatrix:
-    min_objective_vector: FloatVector = (  # pyright: ignore[reportAny]
-        np.min(objectives, axis=0)
-    )
-    # noinspection PyTypeChecker
-    translated: FloatMatrix = (  # pyright: ignore[reportAssignmentType]
-        objectives - min_objective_vector
-    )
+    other_axis_indices: npt.NDArray[np.int64],
+) -> npt.NDArray[np.float64]:
+    min_objective_vector: npt.NDArray[  # pyright: ignore[reportAny]
+        np.float64
+    ] = np.min(objectives, axis=0)
+    translated = objectives - min_objective_vector
 
     scaled = translated * _ASF_PENALTY_SCALE
     extreme_points = np.zeros(
@@ -377,7 +353,7 @@ def _normalize_objectives(
 
     for objective_index in range(objective_count):
         other_columns = scaled[:, other_axis_indices[objective_index]]
-        other_max: FloatVector = (  # pyright: ignore[reportAny]
+        other_max: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
             np.max(other_columns, axis=1)
         )
         asf_values = np.maximum(translated[:, objective_index], other_max)
@@ -390,43 +366,39 @@ def _normalize_objectives(
         translated_active=translated,
         objective_count=objective_count,
     )
-    # noinspection PyTypeChecker
-    return translated / intercepts  # pyright: ignore[reportReturnType]
+    return translated / intercepts
 
 
 def _compute_intercepts(
-    extreme_points: FloatMatrix,
-    translated_active: FloatMatrix,
+    extreme_points: npt.NDArray[np.float64],
+    translated_active: npt.NDArray[np.float64],
     objective_count: int,
-) -> FloatVector:
-    extreme_max: FloatVector = (  # pyright: ignore[reportAny]
+) -> npt.NDArray[np.float64]:
+    extreme_max: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
         np.max(extreme_points, axis=0)
     )
-    active_max: FloatVector = (  # pyright: ignore[reportAny]
+    active_max: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
         np.max(translated_active, axis=0)
     )
-    # noinspection PyTypeChecker
-    fallback: FloatVector = (  # pyright: ignore[reportAssignmentType]
-        np.where(
-            extreme_max > _INTERCEPT_EPSILON,
-            extreme_max,
-            np.where(active_max > _INTERCEPT_EPSILON, active_max, 1.0),
-        )
+    fallback = np.where(
+        extreme_max > _INTERCEPT_EPSILON,
+        extreme_max,
+        np.where(active_max > _INTERCEPT_EPSILON, active_max, 1.0),
     )
 
     ones = np.ones(objective_count, dtype=np.float64)
     try:
-        solved = np.linalg.solve(extreme_points, ones)
+        # noinspection bad-assignment
+        solved: npt.NDArray[np.float64] = (  # pyright: ignore[reportAssignmentType]
+            np.linalg.solve(extreme_points, ones)
+        )
     except np.linalg.LinAlgError:
         return fallback
 
     if not np.all(np.isfinite(solved)) or np.any(solved <= _INTERCEPT_EPSILON):
         return fallback
 
-    # noinspection PyTypeChecker
-    intercepts: FloatVector = (  # pyright: ignore[reportAssignmentType]
-        1.0 / solved
-    )
+    intercepts = 1.0 / solved
     if not np.all(np.isfinite(intercepts)) or np.any(
         intercepts <= _INTERCEPT_EPSILON
     ):
@@ -436,24 +408,24 @@ def _compute_intercepts(
 
 
 def _niching_selection(
-    normalized_objectives: FloatMatrix,
+    normalized_objectives: npt.NDArray[np.float64],
     selected_count: int,
     critical_front: list[int],
-    unit_reference_points: FloatMatrix,
+    unit_reference_points: npt.NDArray[np.float64],
     remaining_to_select_count: int,
     rng: np.random.Generator,
 ) -> list[int]:
     reference_count = unit_reference_points.shape[0]
-    objective_norm_squared: FloatVector = (  # pyright: ignore[reportAny]
-        np.einsum("ij,ij->i", normalized_objectives, normalized_objectives)
-    )
+    objective_norm_squared: npt.NDArray[  # pyright: ignore[reportAny]
+        np.float64
+    ] = np.einsum("ij,ij->i", normalized_objectives, normalized_objectives)
     projection_length = normalized_objectives @ unit_reference_points.T
     distances_squared = np.maximum(
         objective_norm_squared[:, None]
         - projection_length * projection_length,
         0.0,
     )
-    nearest_reference: IntVector = (  # pyright: ignore[reportAny]
+    nearest_reference: npt.NDArray[np.int64] = (  # pyright: ignore[reportAny]
         np.argmin(  # pyright: ignore[reportAny]
             distances_squared,
             axis=1,

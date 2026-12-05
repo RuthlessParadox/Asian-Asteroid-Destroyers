@@ -34,6 +34,9 @@ def test_get_trainer_config_defaults(
     assert args.mut_pb == 0.1
     assert args.scenarios_path == Path("scenarios.json")
     assert args.resume is None
+    assert args.seed is None
+    assert args.workers is None
+    assert args.re_evaluate_interval is None
 
 
 def test_get_trainer_config_custom_args(
@@ -67,6 +70,9 @@ def test_get_trainer_config_custom_args(
     assert args.mut_pb == 0.2
     assert args.scenarios_path == Path("custom_scenarios.json")
     assert args.resume is None
+    assert args.seed is None
+    assert args.workers is None
+    assert args.re_evaluate_interval is None
 
 
 def test_get_trainer_config_valid_resume_modifications(

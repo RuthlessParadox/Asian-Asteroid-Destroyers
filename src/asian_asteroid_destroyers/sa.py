@@ -165,12 +165,16 @@ class AsteroidView:
 
     @property
     def position(self) -> tuple[float, float]:
-        asteroid_position = self._sa.asteroid_positions[self._index]
+        asteroid_position: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.asteroid_positions[self._index]
         return asteroid_position.item(0), asteroid_position.item(1)
 
     @property
     def velocity(self) -> tuple[float, float]:
-        asteroid_velocity = self._sa.asteroid_velocities[self._index]
+        asteroid_velocity: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.asteroid_velocities[self._index]
         return asteroid_velocity.item(0), asteroid_velocity.item(1)
 
     @property
@@ -191,7 +195,9 @@ class AsteroidView:
 
     @property
     def position_wrap(self) -> tuple[float, float]:
-        asteroid_position_wrap = self._ship.positions_wrap[self._index]
+        asteroid_position_wrap: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._ship.positions_wrap[self._index]
         return asteroid_position_wrap.item(0), asteroid_position_wrap.item(1)
 
     @property
@@ -204,12 +210,16 @@ class AsteroidView:
 
     @property
     def speed(self) -> float:
-        asteroid_velocity = self._sa.asteroid_velocities[self._index]
+        asteroid_velocity: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.asteroid_velocities[self._index]
         return math.hypot(asteroid_velocity.item(0), asteroid_velocity.item(1))
 
     @property
     def heading(self) -> float:
-        asteroid_velocity = self._sa.asteroid_velocities[self._index]
+        asteroid_velocity: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.asteroid_velocities[self._index]
         return math.degrees(
             math.atan2(asteroid_velocity.item(1), asteroid_velocity.item(0))
         )
@@ -242,12 +252,16 @@ class BulletView:
 
     @property
     def position(self) -> tuple[float, float]:
-        bullet_position = self._sa.bullet_positions[self._index]
+        bullet_position: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.bullet_positions[self._index]
         return bullet_position.item(0), bullet_position.item(1)
 
     @property
     def velocity(self) -> tuple[float, float]:
-        bullet_velocity = self._sa.bullet_velocities[self._index]
+        bullet_velocity: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.bullet_velocities[self._index]
         return bullet_velocity.item(0), bullet_velocity.item(1)
 
     @property
@@ -285,7 +299,9 @@ class MineView:
 
     @property
     def position(self) -> tuple[float, float]:
-        mine_position = self._sa.mine_positions[self._index]
+        mine_position: npt.NDArray[  # pyright: ignore[reportAny]
+            np.float64
+        ] = self._sa.mine_positions[self._index]
         return mine_position.item(0), mine_position.item(1)
 
     @property
@@ -574,7 +590,10 @@ class AgentShip:
             return []
         matching_indices = np.flatnonzero(asteroid_distances < radius)
         asteroids = self.asteroids
-        return [asteroids[index] for index in matching_indices.tolist()]
+        return [
+            asteroids[index]
+            for index in matching_indices.tolist()  # pyright: ignore[reportAny]
+        ]
 
     def within_radius_wrapper(self, radius: float) -> list[AsteroidView]:
         asteroid_distances_wrapped = self.distances_wrap
@@ -582,7 +601,10 @@ class AgentShip:
             return []
         matching_indices = np.flatnonzero(asteroid_distances_wrapped < radius)
         asteroids = self.asteroids
-        return [asteroids[index] for index in matching_indices.tolist()]
+        return [
+            asteroids[index]
+            for index in matching_indices.tolist()  # pyright: ignore[reportAny]
+        ]
 
     def nearest_n_asteroids(self, n_asteroids: int) -> list[AsteroidView]:
         distances = self.distances
@@ -595,7 +617,10 @@ class AgentShip:
             k = n_asteroids - 1
             partition = np.argpartition(distances, k)[:n_asteroids]
             order = partition[np.argsort(distances[partition])]
-        return [self.asteroids[index] for index in order.tolist()]
+        return [
+            self.asteroids[index]
+            for index in order.tolist()  # pyright: ignore[reportAny]
+        ]
 
     def nearest_n_asteroids_wrapped(
         self,
@@ -611,7 +636,10 @@ class AgentShip:
             k = n_asteroids - 1
             partition = np.argpartition(distances_wrap, k)[:n_asteroids]
             order = partition[np.argsort(distances_wrap[partition])]
-        return [self.asteroids[index] for index in order.tolist()]
+        return [
+            self.asteroids[index]
+            for index in order.tolist()  # pyright: ignore[reportAny]
+        ]
 
     def soonest_impact_n_asteroids(
         self,
@@ -637,7 +665,10 @@ class AgentShip:
             sorted_indices = valid_indices[
                 partition[np.argsort(valid_ttis[partition])]
             ]
-        return [self.asteroids[index] for index in sorted_indices.tolist()]
+        return [
+            self.asteroids[index]
+            for index in sorted_indices.tolist()  # pyright: ignore[reportAny]
+        ]
 
     def _invalidate_caches(self) -> None:
         self._cache_distance = None
@@ -718,14 +749,18 @@ class AgentShip:
         t_1_buffer.fill(np.inf)
         t_2_buffer.fill(np.inf)
 
-        np.sqrt(discriminant, out=discriminant_square_root, where=valid_quad)
-        np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
+        _ = np.sqrt(
+            discriminant,
+            out=discriminant_square_root,
+            where=valid_quad,
+        )
+        _ = np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
 
-        np.negative(quadratic_b, out=t_1_buffer)
+        _ = np.negative(quadratic_b, out=t_1_buffer)
         t_1_buffer -= discriminant_square_root
         t_1_buffer *= inverse_2a
 
-        np.negative(quadratic_b, out=t_2_buffer)
+        _ = np.negative(quadratic_b, out=t_2_buffer)
         t_2_buffer += discriminant_square_root
         t_2_buffer *= inverse_2a
 

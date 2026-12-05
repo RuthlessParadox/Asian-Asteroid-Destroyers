@@ -12,7 +12,7 @@
     {
       "name": "XFC_Drill_Tracking_Accuracy",
       "time_limit": 40.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.2,
       "asteroid_groups": [
         {
@@ -107,10 +107,10 @@
         }
       ]
     },
-	{
+    {
       "name": "XFC_Drill_Crossfire_Density",
       "time_limit": 50.0,
-      "stop_if_no_ammo": true,
+      "stop_if_no_ammo": false,
       "ammo_limit_multiplier": 1.5,
       "asteroid_groups": [
         {

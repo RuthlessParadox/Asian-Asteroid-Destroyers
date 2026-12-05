@@ -1,8 +1,6 @@
 from collections.abc import Callable, Iterable, Sequence
 from typing import TypedDict
 
-import numpy as np
-
 from .individual import Gene, Individual
 
 __all__ = [
@@ -10,12 +8,6 @@ __all__ = [
     "Individual",
     "Population",
     "GenerationStats",
-    "IntVector",
-    "IntMatrix",
-    "FloatVector",
-    "FloatMatrix",
-    "BoolVector",
-    "BoolMatrix",
     "IndividualGenerator",
     "PopulationGenerator",
     "CloneMethod",
@@ -37,13 +29,6 @@ class GenerationStats(TypedDict):
     std_fitness: float
 
 
-IntVector = np.ndarray[tuple[int], np.dtype[np.int64]]
-IntMatrix = np.ndarray[tuple[int, int], np.dtype[np.int64]]
-FloatVector = np.ndarray[tuple[int], np.dtype[np.float64]]
-FloatMatrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
-BoolVector = np.ndarray[tuple[int], np.dtype[np.bool]]
-BoolMatrix = np.ndarray[tuple[int, int], np.dtype[np.bool]]
-
 IndividualGenerator = Callable[[], Individual]
 PopulationGenerator = Callable[[int], Population]
 CloneMethod = Callable[[Individual], Individual]
@@ -52,9 +37,13 @@ MapMethod = Callable[
     Iterable[tuple[float, ...]],
 ]
 
-FitnessEvaluator = Callable[[Individual, int], tuple[float, ...]]
+FitnessEvaluator = Callable[
+    [Individual, int | Sequence[int]],
+    tuple[float, ...],
+]
 CrossoverOperator = Callable[
-    [Individual, Individual], tuple[Individual, Individual]
+    [Individual, Individual],
+    tuple[Individual, Individual],
 ]
 MutationOperator = Callable[[Individual], tuple[Individual]]
 SelectionOperator = Callable[[Population, int], Population]

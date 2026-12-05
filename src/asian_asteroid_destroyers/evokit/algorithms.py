@@ -48,6 +48,7 @@ class EvolutionAlgorithm(Protocol[R_co]):
         seed: int | np.random.Generator | None = None,
         master_seed: int | None = None,
         workers: int | None = None,
+        re_evaluate_interval: int | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
         training_timer: Timer | None = None,
@@ -70,6 +71,7 @@ def run_nsga_evolution(
     seed: int | np.random.Generator | None = None,
     master_seed: int | None = None,
     workers: int | None = None,
+    re_evaluate_interval: int | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
     training_timer: Timer | None = None,
@@ -87,6 +89,7 @@ def run_nsga_evolution(
         population_size,
         initial_population,
         start_generation,
+        re_evaluate_interval,
     )
 
     resolved_master_seed = (
@@ -132,20 +135,40 @@ def run_nsga_evolution(
             if training_timer is not None and time_saver is not None:
                 training_timer.start()
 
+            generation_seed = derive_generation_seed(
+                resolved_master_seed,
+                generation,
+            )
+
             parents = toolbox.select_parents(population, population_size)
             offspring = [toolbox.clone(individual) for individual in parents]
 
             _apply_crossover(toolbox, offspring, cx_pb, rng)
             _apply_mutation(toolbox, offspring, mut_pb, rng)
 
+            should_re_evaluate_survivors = (
+                re_evaluate_interval is not None
+                and generation % re_evaluate_interval == 0
+            )
+            if should_re_evaluate_survivors:
+                for individual in population:
+                    if individual.fitness.valid:
+                        del individual.fitness.values
+
             _evaluate_seeded_individuals(
                 pool=executor,
                 evaluate_function=toolbox.evaluate,
                 individuals=offspring,
-                generation_seed=derive_generation_seed(
-                    resolved_master_seed, generation
-                ),
+                generation_seed=generation_seed,
             )
+
+            if should_re_evaluate_survivors:
+                _evaluate_seeded_individuals(
+                    pool=executor,
+                    evaluate_function=toolbox.evaluate,
+                    individuals=population,
+                    generation_seed=generation_seed,
+                )
 
             population = toolbox.select_survivors(
                 [*population, *offspring],
@@ -180,6 +203,7 @@ def _validate_parameters(
     population_size: int,
     initial_population: Population | None,
     start_generation: int,
+    re_evaluate_interval: int | None,
 ) -> None:
     if not (0.0 <= cx_pb <= 1.0):
         raise ValueError(
@@ -200,6 +224,11 @@ def _validate_parameters(
         raise ValueError(
             "Population size 'population_size' must be a positive integer. "
             + f"Got: {population_size}"
+        )
+    if re_evaluate_interval is not None and re_evaluate_interval <= 0:
+        raise ValueError(
+            "'re_evaluate_interval' must be a positive integer or None. "
+            + f"Got: {re_evaluate_interval}"
         )
     if start_generation < 1:
         raise ValueError(
