@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class DemoArgs:
-    history_parquet: Path
+    history_path: Path
     scenarios_path: Path
     controller_name: str
     realtime_multiplier: float | None = None
@@ -44,7 +44,7 @@ def get_demo_config(
     )
 
     _ = parser.add_argument(
-        "--history-parquet",
+        "--history-path",
         type=str,
         required=True,
         help="Path to HistoryLogger Parquet file containing HallOfFame "
@@ -86,8 +86,8 @@ def get_demo_config(
 
     namespace = parser.parse_args()
 
-    history_parquet_str: str = (  # pyright: ignore[reportAny]
-        namespace.history_parquet
+    history_path_str: str = (  # pyright: ignore[reportAny]
+        namespace.history_path
     )
     scenarios_path_str: str = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
@@ -102,7 +102,7 @@ def get_demo_config(
     generation: int | None = namespace.generation  # pyright: ignore[reportAny]
 
     return DemoArgs(
-        history_parquet=Path(history_parquet_str),
+        history_path=Path(history_path_str),
         scenarios_path=Path(scenarios_path_str),
         controller_name=controller_name,
         realtime_multiplier=realtime_multiplier,
