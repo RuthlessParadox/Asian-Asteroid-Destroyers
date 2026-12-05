@@ -2,7 +2,9 @@
 
 # Asian-Asteroid-Destroyers
 
-> This project uses evolutionary training to evolve fuzzy systems for a Kessler game controller in preparation for the Explainable Fuzzy Challenge. Built for CSP 200 at DigiPen Institute of Technology.
+> This project uses evolutionary training to evolve fuzzy systems for a Kessler
+> game controller in preparation for the Explainable Fuzzy Challenge. Built for
+> CSP 200 at DigiPen Institute of Technology.
 
 ## Installation
 
@@ -49,13 +51,6 @@ uv run scripts/evolve.py --generations 500 --population-size 160 --save-interval
 uv run scripts/evolve.py --resume "example_run"
 ```
 
-### Evaluating an Individual
-
-```bash
-# Evaluate an elite individual from a history and logbook using specified scenarios.
-uv run scripts/evaluate_elite.py --history-path "example_history.parquet" --logbook-path "example_logbook.parquet" --scenarios-path "example_scenarios.json"
-```
-
 ## Project Structure
 
 ```text
@@ -65,7 +60,6 @@ Asian-Asteroid-Destroyers/
 │   │   ├── evokit/                  # Core evolutionary algorithm logic
 │   │   ├── controllers/             # Kessler controllers
 │   │   ├── infrastructure/          # Infrastructure necessary to run training
-│   │   ├── analysis/                # Training data analysis
 │   │   ├── config/                  # Argument parsing
 │   │   ├── geometry/                # Geometric utilities
 │   │   ├── evaluation.py            # Evaluator for evolutionary training
