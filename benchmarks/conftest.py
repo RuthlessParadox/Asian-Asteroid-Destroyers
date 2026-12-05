@@ -5,43 +5,38 @@ from typing import TYPE_CHECKING
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
-    CrossoverOperator,
-    FitnessEvaluator,
-    IndividualGenerator,
-    MutationOperator,
-    Population,
-    SelectionOperator,
     build_toolbox,
     get_individual_class,
 )
 
 if TYPE_CHECKING:
+    from asian_asteroid_destroyers.evokit import (
+        CrossoverOperator,
+        FitnessEvaluator,
+        IndividualGenerator,
+        MutationOperator,
+        Population,
+        SelectionOperator,
+    )
     from asian_asteroid_destroyers.evokit.individual import Individual
     from asian_asteroid_destroyers.evokit.toolbox import Toolbox
-
-
-def evaluate(individual: Individual, seed: int) -> tuple[float, ...]:
-    _ = seed
-    return (sum(gene * gene for gene in individual),)
 
 
 @pytest.fixture
 def dummy_cx() -> CrossoverOperator:
     def dummy_closure(
-        ind_1: Individual,
-        ind_2: Individual,
+        individual_1: Individual,
+        individual_2: Individual,
     ) -> tuple[Individual, Individual]:
-        return ind_1, ind_2
+        return individual_1, individual_2
 
     return dummy_closure
 
 
 @pytest.fixture
 def dummy_mut() -> MutationOperator:
-    def dummy_closure(
-        ind_1: Individual,
-    ) -> tuple[Individual]:
-        return (ind_1,)
+    def dummy_closure(individual_1: Individual) -> tuple[Individual]:
+        return (individual_1,)
 
     return dummy_closure
 
@@ -67,7 +62,6 @@ def dummy_individual_generator() -> IndividualGenerator:
     individual_class = get_individual_class((1.0,))
 
     def dummy_closure() -> Individual:
-
         return individual_class([0.0])
 
     return dummy_closure
