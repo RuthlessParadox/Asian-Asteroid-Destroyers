@@ -4,6 +4,7 @@ from .base import (
     load_demo_config as load_demo_config,
     load_evolution_config as load_evolution_config,
 )
+from .demo import DemoArgs as DemoArgs, get_demo_config as get_demo_config
 from .parsers import (
     parse_non_negative_float as parse_non_negative_float,
     parse_non_negative_int as parse_non_negative_int,
