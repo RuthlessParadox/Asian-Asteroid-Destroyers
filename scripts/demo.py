@@ -124,7 +124,7 @@ def _select_best_genome_from_history(
     raw_snapshots: (  # pyright: ignore[reportAny]
         list[_CandidateSnapshot] | None
     ) = generation_rows["hall_of_fame"][0]
-    if not raw_snapshots:
+    if raw_snapshots is None:
         raise ValueError(
             f"Generation {resolved_generation} has an empty hall_of_fame list."
         )
