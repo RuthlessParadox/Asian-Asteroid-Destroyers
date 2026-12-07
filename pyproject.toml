@@ -39,9 +39,11 @@ package = true
 
 [tool.basedpyright]
 stubPath = "typings"
+ignore = ["typings"]
 
 [tool.ruff]
 line-length = 79
+extend-exclude = ["typings"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "TC", "FA", "PLC", "PLE", "PYI"]
