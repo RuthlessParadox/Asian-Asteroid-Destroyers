@@ -1,7 +1,11 @@
 import math
 from typing import get_args
 
-from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
+from asian_asteroid_destroyers.plotting import (
+    SeabornContext,
+    SeabornPalette,
+    SeabornStyle,
+)
 
 
 def require_non_empty_str(
@@ -128,6 +132,17 @@ def require_seaborn_style(
     parsed = require_non_empty_str(table, key, table_label).strip().lower()
     if parsed not in get_args(SeabornStyle):
         raise TypeError(f"{key} in [{table_label}] must be a seaborn style")
+    return parsed  # type: ignore[PyTypeChecker]
+
+
+def require_seaborn_context(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> SeabornContext:
+    parsed = require_non_empty_str(table, key, table_label).strip().lower()
+    if parsed not in get_args(SeabornContext):
+        raise TypeError(f"{key} in [{table_label}] must be a seaborn context")
     return parsed  # type: ignore[PyTypeChecker]
 
 

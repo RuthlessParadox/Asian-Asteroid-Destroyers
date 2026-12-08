@@ -22,6 +22,7 @@ from .parsers import (
     parse_non_negative_int as parse_non_negative_int,
     parse_positive_int as parse_positive_int,
     parse_probability as parse_probability,
+    parse_seaborn_context as parse_seaborn_context,
     parse_seaborn_palette as parse_seaborn_palette,
     parse_seaborn_style as parse_seaborn_style,
 )
@@ -46,6 +47,7 @@ from .toml_values import (
     require_positive_float as require_positive_float,
     require_positive_int as require_positive_int,
     require_probability as require_probability,
+    require_seaborn_context as require_seaborn_context,
     require_seaborn_palette as require_seaborn_palette,
     require_seaborn_style as require_seaborn_style,
 )

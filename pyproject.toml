@@ -85,6 +85,7 @@ frame_skip = 1
 
 [tool.plot]
 style = "whitegrid"
+context = "notebook"
 palette = "deep6"
 figure_width = 11.0
 figure_height = 6.0

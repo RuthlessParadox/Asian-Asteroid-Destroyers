@@ -2,7 +2,11 @@ import argparse
 import math
 from typing import get_args
 
-from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
+from asian_asteroid_destroyers.plotting import (
+    SeabornContext,
+    SeabornPalette,
+    SeabornStyle,
+)
 
 
 def parse_positive_int(value: str) -> int:
@@ -76,6 +80,15 @@ def parse_seaborn_style(value: str) -> SeabornStyle:
     if normalized not in get_args(SeabornStyle):
         raise argparse.ArgumentTypeError(
             f"Expected a seaborn style, got: '{value}'"
+        )
+    return normalized  # type: ignore[PyTypeChecker]
+
+
+def parse_seaborn_context(value: str) -> SeabornContext:
+    normalized = value.strip().lower()
+    if normalized not in get_args(SeabornContext):
+        raise argparse.ArgumentTypeError(
+            f"Expected a seaborn context, got: '{value}'"
         )
     return normalized  # type: ignore[PyTypeChecker]
 
