@@ -1,0 +1,102 @@
+import math
+
+
+def require_non_empty_str(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> str:
+    value = table.get(key)
+    if not isinstance(value, str) or not value:
+        raise TypeError(f"{key} in [{table_label}] must be a non-empty string")
+    return value
+
+
+def require_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int:
+    value = table.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{key} in [{table_label}] must be an integer")
+    return value
+
+
+def require_positive_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int:
+    parsed = require_int(table, key, table_label)
+    if parsed <= 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a positive integer, got: "
+            + f"{parsed}"
+        )
+    return parsed
+
+
+def require_non_negative_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int:
+    parsed = require_int(table, key, table_label)
+    if parsed < 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a non-negative integer, "
+            + f"got: {parsed}"
+        )
+    return parsed
+
+
+def require_float(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float:
+    value = table.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{key} in [{table_label}] must be a number")
+    return float(value)
+
+
+def require_probability(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float:
+    parsed = require_float(table, key, table_label)
+    if not math.isfinite(parsed) or not (0.0 <= parsed <= 1.0):
+        raise ValueError(
+            f"{key} in [{table_label}] must be between 0.0 and 1.0 inclusive, "
+            + f"got: {parsed}"
+        )
+    return parsed
+
+
+def optional_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{key} in [{table_label}] must be an integer or null")
+    return value
+
+
+def optional_float(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{key} in [{table_label}] must be a number or null")
+    return float(value)

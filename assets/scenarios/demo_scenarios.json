@@ -7,156 +7,364 @@
     500.0,
     400.0
   ],
-  "ship_heading": -135.0,
+  "ship_heading": 90.0,
   "scenarios": [
     {
-      "name": "XFC_Drill_Tracking_Accuracy",
-      "time_limit": 40.0,
+      "name": "Demo_01_Evasive_Volley",
+      "time_limit": 120.0,
       "stop_if_no_ammo": false,
-      "ammo_limit_multiplier": 1.2,
+      "ammo_limit_multiplier": 12.0,
       "asteroid_groups": [
         {
-          "count": 8,
+          "count": 2,
           "size": 4,
           "speed_range": [
-            15.0,
-            45.0
+            16.0,
+            18.0
           ],
           "angle_range": [
-            0.0,
-            360.0
+            204.0,
+            206.0
           ],
           "pos_zones": [
             {
               "x_range": [
-                100.0,
-                300.0
+                760.0,
+                800.0
               ],
               "y_range": [
-                100.0,
-                200.0
+                630.0,
+                670.0
               ]
             },
             {
               "x_range": [
-                700.0,
+                860.0,
                 900.0
               ],
               "y_range": [
-                600.0,
-                700.0
+                530.0,
+                570.0
               ]
             }
           ]
-        }
-      ]
-    },
-    {
-      "name": "XFC_Drill_Boundary_Squeeze",
-      "time_limit": 60.0,
-      "stop_if_no_ammo": false,
-      "ammo_limit_multiplier": 0.2,
-      "asteroid_groups": [
+        },
         {
-          "count": 8,
+          "count": 1,
           "size": 4,
           "speed_range": [
-            15.0,
-            40.0
+            57.0,
+            59.0
           ],
           "angle_range": [
-            180.0,
-            360.0
+            229.0,
+            231.0
           ],
           "pos_zones": [
             {
               "x_range": [
-                100.0,
-                900.0
+                810.0,
+                850.0
+              ],
+              "y_range": [
+                680.0,
+                720.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 3,
+          "speed_range": [
+            33.0,
+            35.0
+          ],
+          "angle_range": [
+            169.0,
+            171.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                870.0,
+                910.0
+              ],
+              "y_range": [
+                140.0,
+                180.0
+              ]
+            },
+            {
+              "x_range": [
+                880.0,
+                920.0
+              ],
+              "y_range": [
+                320.0,
+                360.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 3,
+          "speed_range": [
+            92.0,
+            94.0
+          ],
+          "angle_range": [
+            199.0,
+            201.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                750.0,
+                790.0
+              ],
+              "y_range": [
+                80.0,
+                120.0
+              ]
+            },
+            {
+              "x_range": [
+                780.0,
+                820.0
+              ],
+              "y_range": [
+                280.0,
+                320.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 3,
+          "speed_range": [
+            72.0,
+            74.0
+          ],
+          "angle_range": [
+            314.0,
+            316.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                640.0,
+                680.0
+              ],
+              "y_range": [
+                70.0,
+                110.0
+              ]
+            },
+            {
+              "x_range": [
+                540.0,
+                580.0
+              ],
+              "y_range": [
+                60.0,
+                100.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 2,
+          "speed_range": [
+            43.0,
+            45.0
+          ],
+          "angle_range": [
+            344.0,
+            346.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                80.0,
+                120.0
+              ],
+              "y_range": [
+                250.0,
+                290.0
+              ]
+            },
+            {
+              "x_range": [
+                80.0,
+                120.0
+              ],
+              "y_range": [
+                470.0,
+                510.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 2,
+          "speed_range": [
+            118.0,
+            120.0
+          ],
+          "angle_range": [
+            374.0,
+            376.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                150.0,
+                190.0
+              ],
+              "y_range": [
+                170.0,
+                210.0
+              ]
+            },
+            {
+              "x_range": [
+                160.0,
+                200.0
+              ],
+              "y_range": [
+                540.0,
+                580.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 1,
+          "size": 2,
+          "speed_range": [
+            80.0,
+            82.0
+          ],
+          "angle_range": [
+            139.0,
+            141.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                790.0,
+                830.0
+              ],
+              "y_range": [
+                90.0,
+                130.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "size": 1,
+          "speed_range": [
+            51.0,
+            53.0
+          ],
+          "angle_range": [
+            39.0,
+            41.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                130.0,
+                170.0
               ],
               "y_range": [
                 650.0,
-                750.0
+                690.0
+              ]
+            },
+            {
+              "x_range": [
+                230.0,
+                270.0
+              ],
+              "y_range": [
+                690.0,
+                730.0
               ]
             }
           ]
         },
         {
-          "count": 8,
-          "size": 4,
+          "count": 2,
+          "size": 1,
           "speed_range": [
-            15.0,
-            40.0
+            142.0,
+            144.0
           ],
           "angle_range": [
-            0.0,
-            180.0
+            69.0,
+            71.0
           ],
           "pos_zones": [
             {
               "x_range": [
-                100.0,
-                900.0
+                440.0,
+                480.0
               ],
               "y_range": [
-                50.0,
-                150.0
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "XFC_Drill_Crossfire_Density",
-      "time_limit": 50.0,
-      "stop_if_no_ammo": false,
-      "ammo_limit_multiplier": 1.5,
-      "asteroid_groups": [
-        {
-          "count": 16,
-          "size": 3,
-          "speed_range": [
-            40.0,
-            75.0
-          ],
-          "angle_range": [
-            300.0,
-            330.0
-          ],
-          "pos_zones": [
-            {
-              "x_range": [
-                50.0,
-                200.0
-              ],
-              "y_range": [
-                600.0,
+                710.0,
                 750.0
+              ]
+            },
+            {
+              "x_range": [
+                190.0,
+                230.0
+              ],
+              "y_range": [
+                580.0,
+                620.0
               ]
             }
           ]
         },
         {
-          "count": 16,
-          "size": 3,
+          "count": 2,
+          "size": 1,
           "speed_range": [
-            40.0,
-            75.0
+            104.0,
+            106.0
           ],
           "angle_range": [
-            120.0,
-            150.0
+            254.0,
+            256.0
           ],
           "pos_zones": [
             {
               "x_range": [
-                800.0,
-                950.0
+                610.0,
+                650.0
               ],
               "y_range": [
-                50.0,
-                200.0
+                690.0,
+                730.0
+              ]
+            },
+            {
+              "x_range": [
+                710.0,
+                750.0
+              ],
+              "y_range": [
+                660.0,
+                700.0
               ]
             }
           ]

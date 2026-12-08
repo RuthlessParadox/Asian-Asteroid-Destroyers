@@ -1,4 +1,5 @@
 import argparse
+import math
 
 
 def parse_positive_int(value: str) -> int:
@@ -37,4 +38,20 @@ def parse_non_negative_float(value: str) -> float:
         raise argparse.ArgumentTypeError(
             f"Value must be a non-negative float (got {parsed})."
         )
+    return parsed
+
+
+def parse_probability(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"Expected a probability in [0.0, 1.0], got: '{value}'"
+        )
+
+    if not math.isfinite(parsed) or not (0.0 <= parsed <= 1.0):
+        raise argparse.ArgumentTypeError(
+            f"Probability must be between 0.0 and 1.0 inclusive (got {value})."
+        )
+
     return parsed
