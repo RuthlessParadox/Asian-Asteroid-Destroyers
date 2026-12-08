@@ -3,9 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import numpy as np
-import polars as pl
-
 from asian_asteroid_destroyers.config import get_plot_training_times_args
 from asian_asteroid_destroyers.plotting import (
     configure_axes_labels_and_ticks,
@@ -16,15 +13,28 @@ from asian_asteroid_destroyers.plotting import (
     plot_line_series,
     save_and_close_figure,
 )
+from asian_asteroid_destroyers.telemetry import (
+    ParquetLazySeriesReader,
+    PolarsSummaryExtractor,
+    SeriesColumnSpec,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import numpy as np
     import numpy.typing as npt
 
     from asian_asteroid_destroyers.config import PlotTrainingTimesArgs
+    from asian_asteroid_destroyers.telemetry import (
+        LazySeriesReader,
+        LazySummaryExtractor,
+    )
 
-_REQUIRED_COLUMNS: tuple[str, str] = ("generation", "training_time")
+_TRAINING_TIME_COLUMNS = SeriesColumnSpec(
+    step_column="generation",
+    value_column="training_time",
+)
 
 
 @dataclass(frozen=True)
@@ -39,68 +49,46 @@ class _RunTrainingTimes:
 def _load_run_training_times(
     times_path: Path,
     label: str,
+    reader: LazySeriesReader,
+    extractor: LazySummaryExtractor,
 ) -> _RunTrainingTimes:
-    if not times_path.is_file():
-        raise FileNotFoundError(
-            f"Training times Parquet file not found: {times_path}"
-        )
-
-    times = pl.read_parquet(
-        times_path,  # type: ignore[bad-argument-type]
+    series = reader.load_series(
+        source=times_path,
+        spec=_TRAINING_TIME_COLUMNS,
     )
-    missing_columns = [
-        column for column in _REQUIRED_COLUMNS if column not in times.columns
-    ]
-    if missing_columns:
-        raise ValueError(
-            f"Parquet file '{times_path}' is missing required columns: "
-            + f"{missing_columns}. Found columns: {times.columns}"
-        )
-
-    if times.is_empty():
-        raise ValueError(
-            f"Parquet file '{times_path}' contains no rows to plot."
-        )
-
-    cleaned = (
-        times.select(
-            pl.col("generation").cast(pl.Int64),
-            pl.col("training_time").cast(pl.Float64),
-        )
-        .filter(
-            pl.col("generation").is_not_null()
-            & pl.col("training_time").is_not_null()
-            & pl.col("training_time").is_finite()
-        )
-        .sort("generation")
-    )
-
-    if cleaned.is_empty():
-        raise ValueError(
-            f"Parquet file '{times_path}' has no valid non-null, finite rows "
-            + "after filtering."
-        )
-
-    generations: npt.NDArray[np.int64] = cleaned["generation"].to_numpy()
-    training_times: npt.NDArray[np.float64] = cleaned[
-        "training_time"
-    ].to_numpy()
-    mean_training_time = float(np.mean(training_times))
+    summary = extractor.extract_from_series(series)
 
     return _RunTrainingTimes(
         label=label,
         source_path=times_path,
-        generations=generations,
-        training_times=training_times,
-        mean_training_time=mean_training_time,
+        generations=series.steps,
+        training_times=series.values,
+        mean_training_time=summary.mean,
     )
 
 
-def _plot_training_times(args: PlotTrainingTimesArgs) -> None:
+def _plot_training_times(
+    args: PlotTrainingTimesArgs,
+    reader: LazySeriesReader | None = None,
+    extractor: LazySummaryExtractor | None = None,
+) -> None:
+    resolved_reader = (
+        reader if reader is not None else ParquetLazySeriesReader()
+    )
+    resolved_extractor = (
+        extractor if extractor is not None else PolarsSummaryExtractor()
+    )
+
     runs = [
-        _load_run_training_times(times_path=path, label=label)
+        _load_run_training_times(
+            times_path=path,
+            label=label,
+            reader=resolved_reader,
+            extractor=resolved_extractor,
+        )
         for path, label in zip(args.input_paths, args.labels)
     ]
+
     figure, axes = create_styled_axes(
         figure_size=(args.figure_width, args.figure_height),
         style=args.style,
@@ -119,7 +107,7 @@ def _plot_training_times(args: PlotTrainingTimesArgs) -> None:
             marker="o",
             marker_size=5.0,
             line_width=1.75,
-            line_style="dashed",
+            line_style="solid",
         )
         if args.show_mean:
             plot_horizontal_reference(
