@@ -92,7 +92,7 @@ def _plot_training_times(
     figure, axes = create_styled_axes(
         figure_size=(args.figure_width, args.figure_height),
         style=args.style,
-        context="notebook",
+        context=args.context,
         despine=True,
     )
     palette_colors = get_palette_colors(args.palette, len(runs))

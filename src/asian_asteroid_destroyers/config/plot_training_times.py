@@ -9,6 +9,7 @@ from .parsers import (
     parse_bool,
     parse_non_negative_float,
     parse_positive_int,
+    parse_seaborn_context,
     parse_seaborn_palette,
     parse_seaborn_style,
 )
@@ -18,6 +19,7 @@ from .toml_values import (
     require_non_empty_str,
     require_positive_float,
     require_positive_int,
+    require_seaborn_context,
     require_seaborn_palette,
     require_seaborn_style,
 )
@@ -25,7 +27,11 @@ from .toml_values import (
 if TYPE_CHECKING:
     import os
 
-    from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
+    from asian_asteroid_destroyers.plotting import (
+        SeabornContext,
+        SeabornPalette,
+        SeabornStyle,
+    )
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,7 @@ class PlotTrainingTimesDefaults:
     figure_height: float
     dpi: int
     style: SeabornStyle
+    context: SeabornContext
     palette: SeabornPalette
     show_mean: bool
 
@@ -54,6 +61,7 @@ class PlotTrainingTimesArgs:
     figure_height: float
     dpi: int
     style: SeabornStyle
+    context: SeabornContext
     palette: SeabornPalette
     show_mean: bool
 
@@ -67,6 +75,7 @@ def load_plot_training_times_defaults(
     script_table = load_tool_table(config_path, ("plot", "training_times"))
 
     style = require_seaborn_style(shared_table, "style", shared_label)
+    context = require_seaborn_context(shared_table, "context", shared_label)
     palette = require_seaborn_palette(shared_table, "palette", shared_label)
 
     figure_width = require_positive_float(
@@ -101,6 +110,7 @@ def load_plot_training_times_defaults(
         figure_height=figure_height,
         dpi=dpi,
         style=style,
+        context=context,
         palette=palette,
         show_mean=show_mean,
     )
@@ -179,10 +189,16 @@ def _build_parser(
         help="Seaborn theme style (e.g., whitegrid, darkgrid, ticks)",
     )
     _ = parser.add_argument(
+        "--context",
+        type=parse_seaborn_context,
+        default=defaults.context,
+        help="Seaborn scale context (e.g., paper, notebook, talk)",
+    )
+    _ = parser.add_argument(
         "--palette",
         type=parse_seaborn_palette,
         default=defaults.palette,
-        help="Seaborn color palette (e.g., colorblind, tab10, viridis)",
+        help="Seaborn color palette (e.g., colorblind, deep6, bright)",
     )
     _ = parser.add_argument(
         "--show-mean",
@@ -226,6 +242,7 @@ def get_plot_training_times_args(
     )
     dpi: int = namespace.dpi  # pyright: ignore[reportAny]
     style: SeabornStyle = namespace.style  # pyright: ignore[reportAny]
+    context: SeabornContext = namespace.context  # pyright: ignore[reportAny]
     palette: SeabornPalette = namespace.palette  # pyright: ignore[reportAny]
     show_mean: bool = namespace.show_mean  # pyright: ignore[reportAny]
 
@@ -256,6 +273,7 @@ def get_plot_training_times_args(
         figure_height=figure_height,
         dpi=dpi,
         style=style,
+        context=context,
         palette=palette,
         show_mean=show_mean,
     )
