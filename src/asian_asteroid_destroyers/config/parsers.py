@@ -1,5 +1,8 @@
 import argparse
 import math
+from typing import get_args
+
+from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
 
 
 def parse_positive_int(value: str) -> int:
@@ -55,3 +58,32 @@ def parse_probability(value: str) -> float:
         )
 
     return parsed
+
+
+def parse_bool(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(
+        f"Expected a boolean value (true/false), got: '{value}'"
+    )
+
+
+def parse_seaborn_style(value: str) -> SeabornStyle:
+    normalized = value.strip().lower()
+    if normalized not in get_args(SeabornStyle):
+        raise argparse.ArgumentTypeError(
+            f"Expected a seaborn style, got: '{value}'"
+        )
+    return normalized  # type: ignore[PyTypeChecker]
+
+
+def parse_seaborn_palette(value: str) -> SeabornPalette:
+    normalized = value.strip().lower()
+    if normalized not in get_args(SeabornPalette):
+        raise argparse.ArgumentTypeError(
+            f"Expected a seaborn palette, got: '{value}'"
+        )
+    return normalized  # type: ignore[PyTypeChecker]

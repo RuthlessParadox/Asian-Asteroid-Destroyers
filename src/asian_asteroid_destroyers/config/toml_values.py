@@ -1,4 +1,7 @@
 import math
+from typing import get_args
+
+from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
 
 
 def require_non_empty_str(
@@ -10,6 +13,22 @@ def require_non_empty_str(
     if not isinstance(value, str) or not value:
         raise TypeError(f"{key} in [{table_label}] must be a non-empty string")
     return value
+
+
+def require_non_empty_str_list(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> list[str]:
+    value = table.get(key)
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip()
+        for item in value  # pyright: ignore[reportUnknownVariableType]
+    ):
+        raise TypeError(
+            f"{key} in [{table_label}] must be a list of non-empty strings"
+        )
+    return list(value)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def require_int(
@@ -62,6 +81,20 @@ def require_float(
     return float(value)
 
 
+def require_positive_float(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float:
+    parsed = require_float(table, key, table_label)
+    if parsed <= 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a positive float, got: "
+            + f"{parsed}"
+        )
+    return parsed
+
+
 def require_probability(
     table: dict[str, object],
     key: str,
@@ -74,6 +107,58 @@ def require_probability(
             + f"got: {parsed}"
         )
     return parsed
+
+
+def require_bool(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> bool:
+    value = table.get(key)
+    if not isinstance(value, bool):
+        raise TypeError(f"{key} in [{table_label}] must be a boolean")
+    return value
+
+
+def require_seaborn_style(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> SeabornStyle:
+    parsed = require_non_empty_str(table, key, table_label).strip().lower()
+    if parsed not in get_args(SeabornStyle):
+        raise TypeError(f"{key} in [{table_label}] must be a seaborn style")
+    return parsed  # type: ignore[PyTypeChecker]
+
+
+def require_seaborn_palette(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> SeabornPalette:
+    parsed = require_non_empty_str(table, key, table_label).strip().lower()
+    if parsed not in get_args(SeabornPalette):
+        raise TypeError(f"{key} in [{table_label}] must be a seaborn palette")
+    return parsed  # type: ignore[PyTypeChecker]
+
+
+def optional_non_empty_str_list(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> list[str] | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip()
+        for item in value  # pyright: ignore[reportUnknownVariableType]
+    ):
+        raise TypeError(
+            f"{key} in [{table_label}] must be a list of non-empty strings or "
+            + "null"
+        )
+    return list(value)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def optional_int(
@@ -100,3 +185,16 @@ def optional_float(
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{key} in [{table_label}] must be a number or null")
     return float(value)
+
+
+def optional_bool(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> bool | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise TypeError(f"{key} in [{table_label}] must be a boolean or null")
+    return value
