@@ -1,5 +1,6 @@
 import argparse
 import math
+from typing import Literal, get_args
 
 
 def parse_positive_int(value: str) -> int:
@@ -66,3 +67,16 @@ def parse_bool(value: str) -> bool:
     raise argparse.ArgumentTypeError(
         f"Expected a boolean value (true/false), got: '{value}'"
     )
+
+
+def parse_seaborn_style(
+    value: str,
+) -> Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]:
+    normalized = value.strip().lower()
+    if normalized not in get_args(
+        Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
+    ):
+        raise argparse.ArgumentTypeError(
+            f"Expected a seaborn style, got: '{value}'"
+        )
+    return normalized  # type: ignore[PyTypeChecker]

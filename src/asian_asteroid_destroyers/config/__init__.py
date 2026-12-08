@@ -22,11 +22,12 @@ from .parsers import (
     parse_non_negative_int as parse_non_negative_int,
     parse_positive_int as parse_positive_int,
     parse_probability as parse_probability,
+    parse_seaborn_style as parse_seaborn_style,
 )
 from .plot_training_times import (
     PlotTrainingTimesArgs as PlotTrainingTimesArgs,
     PlotTrainingTimesDefaults as PlotTrainingTimesDefaults,
-    get_plot_training_time_args as get_plot_training_time_args,
+    get_plot_training_times_args as get_plot_training_times_args,
     load_plot_training_times_defaults as load_plot_training_times_defaults,
 )
 from .toml_tables import load_tool_table as load_tool_table
@@ -44,4 +45,5 @@ from .toml_values import (
     require_positive_float as require_positive_float,
     require_positive_int as require_positive_int,
     require_probability as require_probability,
+    require_seaborn_style as require_seaborn_style,
 )

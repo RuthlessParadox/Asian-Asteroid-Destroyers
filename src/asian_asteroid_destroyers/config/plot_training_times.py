@@ -3,15 +3,21 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from .parsers import parse_bool, parse_non_negative_float, parse_positive_int
+from .parsers import (
+    parse_bool,
+    parse_non_negative_float,
+    parse_positive_int,
+    parse_seaborn_style,
+)
 from .toml_tables import load_tool_table
 from .toml_values import (
     require_bool,
     require_non_empty_str,
     require_positive_float,
     require_positive_int,
+    require_seaborn_style,
 )
 
 if TYPE_CHECKING:
@@ -27,7 +33,7 @@ class PlotTrainingTimesDefaults:
     figure_width: float
     figure_height: float
     dpi: int
-    style: str
+    style: Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
     palette: str
     show_mean: bool
 
@@ -43,7 +49,7 @@ class PlotTrainingTimesArgs:
     figure_width: float
     figure_height: float
     dpi: int
-    style: str
+    style: Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
     palette: str
     show_mean: bool
 
@@ -56,7 +62,7 @@ def load_plot_training_times_defaults(
     shared_table = load_tool_table(config_path, ("plot",))
     script_table = load_tool_table(config_path, ("plot", "training_times"))
 
-    style = require_non_empty_str(shared_table, "style", shared_label)
+    style = require_seaborn_style(shared_table, "style", shared_label)
     palette = require_non_empty_str(shared_table, "palette", shared_label)
 
     figure_width = require_positive_float(
@@ -164,7 +170,7 @@ def _build_parser(
     )
     _ = parser.add_argument(
         "--style",
-        type=str,
+        type=parse_seaborn_style,
         default=defaults.style,
         help="Seaborn theme style (e.g., whitegrid, darkgrid, ticks)",
     )
@@ -186,7 +192,7 @@ def _build_parser(
     return parser
 
 
-def get_plot_training_time_args(
+def get_plot_training_times_args(
     baseline: PlotTrainingTimesDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
 ) -> PlotTrainingTimesArgs:
@@ -215,7 +221,13 @@ def get_plot_training_time_args(
         namespace.figure_height
     )
     dpi: int = namespace.dpi  # pyright: ignore[reportAny]
-    style: str = namespace.style  # pyright: ignore[reportAny]
+    style: Literal[  # pyright: ignore[reportAny]
+        "white",
+        "dark",
+        "whitegrid",
+        "darkgrid",
+        "ticks",
+    ] = namespace.style
     palette: str = namespace.palette  # pyright: ignore[reportAny]
     show_mean: bool = namespace.show_mean  # pyright: ignore[reportAny]
 

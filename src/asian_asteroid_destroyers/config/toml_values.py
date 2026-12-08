@@ -1,4 +1,5 @@
 import math
+from typing import Literal, get_args
 
 
 def require_non_empty_str(
@@ -115,6 +116,19 @@ def require_bool(
     if not isinstance(value, bool):
         raise TypeError(f"{key} in [{table_label}] must be a boolean")
     return value
+
+
+def require_seaborn_style(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]:
+    parsed = require_non_empty_str(table, key, table_label).strip().lower()
+    if parsed not in get_args(
+        Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
+    ):
+        raise TypeError(f"{key} in [{table_label}] must be a seaborn style")
+    return parsed  # type: ignore[PyTypeChecker]
 
 
 def optional_non_empty_str_list(
