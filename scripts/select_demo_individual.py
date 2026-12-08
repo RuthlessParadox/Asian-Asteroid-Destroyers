@@ -106,16 +106,25 @@ def _extract_candidate_genomes(history_path: Path) -> list[FlatGenome]:
     history = pl.read_parquet(
         history_path,  # type: ignore[bad-argument-type]
     )
-    if "genome" not in history.columns:
+    if "hall_of_fame" not in history.columns:
         raise ValueError(
-            "History Parquet file missing required 'genome' column: "
+            "History Parquet file missing required 'hall_of_fame' column: "
             + f"{history_path}"
         )
 
     raw_genomes = cast(
         list[object],
-        history.get_column("genome").drop_nulls().to_list(),
+        history.select(
+            pl.col("hall_of_fame")
+            .list.eval(pl.element().struct.field("genome"))
+            .list.explode()
+            .alias("genome")
+        )
+        .get_column("genome")
+        .drop_nulls()
+        .to_list(),
     )
+
     candidates: list[FlatGenome] = []
     seen: set[tuple[float, ...]] = set()
 
