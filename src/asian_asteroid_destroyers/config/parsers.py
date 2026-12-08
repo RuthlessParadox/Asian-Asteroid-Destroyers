@@ -2,7 +2,7 @@ import argparse
 import math
 from typing import get_args
 
-from .types import SeabornPalette, SeabornStyle
+from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
 
 
 def parse_positive_int(value: str) -> int:

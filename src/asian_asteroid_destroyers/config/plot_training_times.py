@@ -25,7 +25,7 @@ from .toml_values import (
 if TYPE_CHECKING:
     import os
 
-    from .types import SeabornPalette, SeabornStyle
+    from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
 
 
 @dataclass(frozen=True)

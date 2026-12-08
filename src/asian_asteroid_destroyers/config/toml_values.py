@@ -1,7 +1,7 @@
 import math
 from typing import get_args
 
-from .types import SeabornPalette, SeabornStyle
+from asian_asteroid_destroyers.plotting import SeabornPalette, SeabornStyle
 
 
 def require_non_empty_str(

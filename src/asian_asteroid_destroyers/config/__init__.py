@@ -49,7 +49,3 @@ from .toml_values import (
     require_seaborn_palette as require_seaborn_palette,
     require_seaborn_style as require_seaborn_style,
 )
-from .types import (
-    SeabornPalette as SeabornPalette,
-    SeabornStyle as SeabornStyle,
-)
