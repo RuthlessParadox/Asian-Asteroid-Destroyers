@@ -87,8 +87,8 @@ frame_skip = 1
 style = "whitegrid"
 context = "notebook"
 palette = "deep6"
-figure_width = 11.0
-figure_height = 6.0
+figure_width = 10.5
+figure_height = 5.5
 dpi = 300
 
 [tool.plot.training_times]
