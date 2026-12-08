@@ -55,3 +55,14 @@ def parse_probability(value: str) -> float:
         )
 
     return parsed
+
+
+def parse_bool(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(
+        f"Expected a boolean value (true/false), got: '{value}'"
+    )
