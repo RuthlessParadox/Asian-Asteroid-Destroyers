@@ -1,3 +1,7 @@
+from .lines import (
+    plot_horizontal_reference as plot_horizontal_reference,
+    plot_line_series as plot_line_series,
+)
 from .style import (
     apply_sequence_colors as apply_sequence_colors,
     configure_axes_labels_and_ticks as configure_axes_labels_and_ticks,
