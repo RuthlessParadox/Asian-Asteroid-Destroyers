@@ -114,7 +114,7 @@ def _build_parser(defaults: DemoPlaybackDefaults) -> argparse.ArgumentParser:
     return parser
 
 
-def get_demo_args(
+def get_demo_playback_args(
     baseline: DemoPlaybackDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
 ) -> DemoPlaybackArgs:

@@ -1,7 +1,7 @@
 from .demo_playback import (
     DemoPlaybackArgs as DemoPlaybackArgs,
     DemoPlaybackDefaults as DemoPlaybackDefaults,
-    get_demo_args as get_demo_args,
+    get_demo_playback_args as get_demo_playback_args,
     load_demo_playback_defaults as load_demo_playback_defaults,
 )
 from .demo_selection import (
