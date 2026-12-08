@@ -85,7 +85,7 @@ frame_skip = 1
 
 [tool.plot]
 style = "whitegrid"
-palette = "colorblind"
+palette = "deep6"
 figure_width = 11.0
 figure_height = 6.0
 dpi = 300
