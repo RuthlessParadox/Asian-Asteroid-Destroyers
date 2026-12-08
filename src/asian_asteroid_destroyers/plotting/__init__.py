@@ -8,6 +8,8 @@ from .style import (
 )
 from .types import (
     ColorSpec as ColorSpec,
+    LineStyle as LineStyle,
+    Marker as Marker,
     SeabornContext as SeabornContext,
     SeabornPalette as SeabornPalette,
     SeabornStyle as SeabornStyle,
