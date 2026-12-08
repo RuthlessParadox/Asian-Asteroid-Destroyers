@@ -81,3 +81,17 @@ workers = 8
 controller_name = "Asian Asteroid Destroyer"
 realtime_multiplier = 1.0
 frame_skip = 1
+
+[tool.plot]
+style = "whitegrid"
+palette = "colorblind"
+figure_width = 11.0
+figure_height = 6.0
+dpi = 300
+
+[tool.plot.training_times]
+output_path = "data/plots/training_times.png"
+title = "Per-Generation Evolutionary Training Time"
+x_label = "Generation"
+y_label = "Training Time (s)"
+show_mean = true
