@@ -17,4 +17,9 @@ from .types import (
     SeabornContext as SeabornContext,
     SeabornPalette as SeabornPalette,
     SeabornStyle as SeabornStyle,
+    is_line_style as is_line_style,
+    is_marker as is_marker,
+    is_seaborn_context as is_seaborn_context,
+    is_seaborn_palette as is_seaborn_palette,
+    is_seaborn_style as is_seaborn_style,
 )

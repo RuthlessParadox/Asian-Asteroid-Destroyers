@@ -1,11 +1,20 @@
+from __future__ import annotations
+
 import math
-from typing import get_args
+from typing import TYPE_CHECKING
 
 from asian_asteroid_destroyers.plotting import (
-    SeabornContext,
-    SeabornPalette,
-    SeabornStyle,
+    is_seaborn_context,
+    is_seaborn_palette,
+    is_seaborn_style,
 )
+
+if TYPE_CHECKING:
+    from asian_asteroid_destroyers.plotting import (
+        SeabornContext,
+        SeabornPalette,
+        SeabornStyle,
+    )
 
 
 def require_non_empty_str(
@@ -130,9 +139,9 @@ def require_seaborn_style(
     table_label: str,
 ) -> SeabornStyle:
     parsed = require_non_empty_str(table, key, table_label).strip().lower()
-    if parsed not in get_args(SeabornStyle):
+    if not is_seaborn_style(parsed):
         raise TypeError(f"{key} in [{table_label}] must be a seaborn style")
-    return parsed  # type: ignore[PyTypeChecker]
+    return parsed
 
 
 def require_seaborn_context(
@@ -141,9 +150,9 @@ def require_seaborn_context(
     table_label: str,
 ) -> SeabornContext:
     parsed = require_non_empty_str(table, key, table_label).strip().lower()
-    if parsed not in get_args(SeabornContext):
+    if not is_seaborn_context(parsed):
         raise TypeError(f"{key} in [{table_label}] must be a seaborn context")
-    return parsed  # type: ignore[PyTypeChecker]
+    return parsed
 
 
 def require_seaborn_palette(
@@ -152,9 +161,9 @@ def require_seaborn_palette(
     table_label: str,
 ) -> SeabornPalette:
     parsed = require_non_empty_str(table, key, table_label).strip().lower()
-    if parsed not in get_args(SeabornPalette):
+    if not is_seaborn_palette(parsed):
         raise TypeError(f"{key} in [{table_label}] must be a seaborn palette")
-    return parsed  # type: ignore[PyTypeChecker]
+    return parsed
 
 
 def optional_non_empty_str_list(
