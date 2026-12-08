@@ -13,7 +13,7 @@ from asian_asteroid_destroyers.chromosomes import (
     flatten_chromosome,
     get_default_controller_template,
 )
-from asian_asteroid_destroyers.config import get_trainer_config
+from asian_asteroid_destroyers.config import get_evolution_args
 from asian_asteroid_destroyers.evaluation import FuzzyFitnessEvaluator
 from asian_asteroid_destroyers.evokit import (
     HallOfFame,
@@ -40,6 +40,7 @@ from asian_asteroid_destroyers.infrastructure import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from asian_asteroid_destroyers.config import EvolutionArgs
     from asian_asteroid_destroyers.evokit import Individual, TrainingResult
 
 
@@ -58,17 +59,16 @@ class _MultiprocessingEvaluationWorker:
         return self.evaluator.evaluate_individual(individual, evaluation_seed)
 
 
-def main() -> None:
+def _run_evolution(args: EvolutionArgs) -> None:
     dill.settings["recurse"] = True
-    args = get_trainer_config()
 
     template = get_default_controller_template()
     baseline_genes = np.asarray(flatten_chromosome(template), dtype=np.float64)
     flat_genes_length = baseline_genes.size
     weights = (1.0, 1.0, 1.0, -1.0)
 
-    if args.resume is not None:
-        data_directory = args.resume
+    if args.resume_from is not None:
+        data_directory = args.resume_from
         print(f"Resuming evolution context from: {data_directory.name}")
 
         workspace = load_resumption_workspace(data_directory)
@@ -98,8 +98,8 @@ def main() -> None:
         algorithm = run_nsga_evolution
         start_generation = 1
         master_seed = (
-            args.seed
-            if args.seed is not None
+            args.master_seed
+            if args.master_seed is not None
             else int(np.random.default_rng().integers(1, 2**31 - 1))
         )
         rng = np.random.default_rng(master_seed)
@@ -230,6 +230,11 @@ def main() -> None:
             data_directory / "final_times.parquet",
         )
     print("Final run assets secured to disk.")
+
+
+def main() -> None:
+    args = get_evolution_args()
+    _run_evolution(args)
 
 
 if __name__ == "__main__":

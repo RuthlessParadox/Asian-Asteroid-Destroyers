@@ -33,7 +33,6 @@ class EvolutionDefaults:
     scenarios_path: Path
     workers: int | None = None
     master_seed: int | None = None
-    checkpoint_interval: int | None = None
 
 
 @dataclass(frozen=True)
@@ -47,7 +46,6 @@ class EvolutionArgs:
     scenarios_path: Path
     workers: int | None = None
     master_seed: int | None = None
-    checkpoint_interval: int | None = None
     resume_from: Path | None = None
 
 
@@ -87,11 +85,6 @@ def load_evolution_defaults(
 
     workers = optional_int(evolution_table, "workers", table_label)
     master_seed = optional_int(evolution_table, "master_seed", table_label)
-    checkpoint_interval = optional_int(
-        evolution_table,
-        "checkpoint_interval",
-        table_label,
-    )
 
     return EvolutionDefaults(
         generations=generations,
@@ -103,7 +96,6 @@ def load_evolution_defaults(
         scenarios_path=Path(scenarios_path),
         workers=workers,
         master_seed=master_seed,
-        checkpoint_interval=checkpoint_interval,
     )
 
 
@@ -131,7 +123,7 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
         "--save-interval",
         type=parse_positive_int,
         default=defaults.save_interval,
-        help="Generation interval for logging history snapshots",
+        help="Generation interval for saving checkpoints",
     )
     _ = parser.add_argument(
         "--re-evaluate-interval",
@@ -175,12 +167,6 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
         default=None,
         help="Optional path to a checkpoint file to resume training from",
     )
-    _ = parser.add_argument(
-        "--checkpoint-interval",
-        type=parse_positive_int,
-        default=defaults.checkpoint_interval,
-        help="Generation interval for saving checkpoints",
-    )
     return parser
 
 
@@ -213,9 +199,6 @@ def get_evolution_args(
     master_seed: int | None = (  # pyright: ignore[reportAny]
         namespace.master_seed
     )
-    checkpoint_interval: int | None = (  # pyright: ignore[reportAny]
-        namespace.checkpoint_interval
-    )
     resume_from_str: str | None = (  # pyright: ignore[reportAny]
         namespace.resume_from
     )
@@ -230,6 +213,5 @@ def get_evolution_args(
         scenarios_path=Path(scenarios_path_str),
         workers=workers,
         master_seed=master_seed,
-        checkpoint_interval=checkpoint_interval,
         resume_from=Path(resume_from_str) if resume_from_str else None,
     )
