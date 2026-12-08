@@ -1,5 +1,7 @@
 import math
-from typing import Literal, get_args
+from typing import get_args
+
+from .types import SeabornPalette, SeabornStyle
 
 
 def require_non_empty_str(
@@ -122,12 +124,21 @@ def require_seaborn_style(
     table: dict[str, object],
     key: str,
     table_label: str,
-) -> Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]:
+) -> SeabornStyle:
     parsed = require_non_empty_str(table, key, table_label).strip().lower()
-    if parsed not in get_args(
-        Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
-    ):
+    if parsed not in get_args(SeabornStyle):
         raise TypeError(f"{key} in [{table_label}] must be a seaborn style")
+    return parsed  # type: ignore[PyTypeChecker]
+
+
+def require_seaborn_palette(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> SeabornPalette:
+    parsed = require_non_empty_str(table, key, table_label).strip().lower()
+    if parsed not in get_args(SeabornPalette):
+        raise TypeError(f"{key} in [{table_label}] must be a seaborn palette")
     return parsed  # type: ignore[PyTypeChecker]
 
 

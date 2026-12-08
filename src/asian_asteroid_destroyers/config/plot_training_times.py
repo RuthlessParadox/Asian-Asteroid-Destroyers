@@ -3,12 +3,13 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from .parsers import (
     parse_bool,
     parse_non_negative_float,
     parse_positive_int,
+    parse_seaborn_palette,
     parse_seaborn_style,
 )
 from .toml_tables import load_tool_table
@@ -17,11 +18,14 @@ from .toml_values import (
     require_non_empty_str,
     require_positive_float,
     require_positive_int,
+    require_seaborn_palette,
     require_seaborn_style,
 )
 
 if TYPE_CHECKING:
     import os
+
+    from .types import SeabornPalette, SeabornStyle
 
 
 @dataclass(frozen=True)
@@ -33,8 +37,8 @@ class PlotTrainingTimesDefaults:
     figure_width: float
     figure_height: float
     dpi: int
-    style: Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
-    palette: str
+    style: SeabornStyle
+    palette: SeabornPalette
     show_mean: bool
 
 
@@ -49,8 +53,8 @@ class PlotTrainingTimesArgs:
     figure_width: float
     figure_height: float
     dpi: int
-    style: Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
-    palette: str
+    style: SeabornStyle
+    palette: SeabornPalette
     show_mean: bool
 
 
@@ -63,7 +67,7 @@ def load_plot_training_times_defaults(
     script_table = load_tool_table(config_path, ("plot", "training_times"))
 
     style = require_seaborn_style(shared_table, "style", shared_label)
-    palette = require_non_empty_str(shared_table, "palette", shared_label)
+    palette = require_seaborn_palette(shared_table, "palette", shared_label)
 
     figure_width = require_positive_float(
         shared_table,
@@ -176,7 +180,7 @@ def _build_parser(
     )
     _ = parser.add_argument(
         "--palette",
-        type=str,
+        type=parse_seaborn_palette,
         default=defaults.palette,
         help="Seaborn color palette (e.g., colorblind, tab10, viridis)",
     )
@@ -221,14 +225,8 @@ def get_plot_training_times_args(
         namespace.figure_height
     )
     dpi: int = namespace.dpi  # pyright: ignore[reportAny]
-    style: Literal[  # pyright: ignore[reportAny]
-        "white",
-        "dark",
-        "whitegrid",
-        "darkgrid",
-        "ticks",
-    ] = namespace.style
-    palette: str = namespace.palette  # pyright: ignore[reportAny]
+    style: SeabornStyle = namespace.style  # pyright: ignore[reportAny]
+    palette: SeabornPalette = namespace.palette  # pyright: ignore[reportAny]
     show_mean: bool = namespace.show_mean  # pyright: ignore[reportAny]
 
     input_paths = tuple(Path(path) for path in raw_input_paths)

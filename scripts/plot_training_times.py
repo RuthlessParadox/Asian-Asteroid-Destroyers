@@ -104,7 +104,7 @@ def _create_training_time_figure(
     )
 
     palette_colors = sns.color_palette(
-        args.palette,
+        palette=args.palette,
         n_colors=len(runs),
     )
 

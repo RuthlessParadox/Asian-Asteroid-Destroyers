@@ -1,6 +1,8 @@
 import argparse
 import math
-from typing import Literal, get_args
+from typing import get_args
+
+from .types import SeabornPalette, SeabornStyle
 
 
 def parse_positive_int(value: str) -> int:
@@ -69,14 +71,19 @@ def parse_bool(value: str) -> bool:
     )
 
 
-def parse_seaborn_style(
-    value: str,
-) -> Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]:
+def parse_seaborn_style(value: str) -> SeabornStyle:
     normalized = value.strip().lower()
-    if normalized not in get_args(
-        Literal["white", "dark", "whitegrid", "darkgrid", "ticks"]
-    ):
+    if normalized not in get_args(SeabornStyle):
         raise argparse.ArgumentTypeError(
             f"Expected a seaborn style, got: '{value}'"
+        )
+    return normalized  # type: ignore[PyTypeChecker]
+
+
+def parse_seaborn_palette(value: str) -> SeabornPalette:
+    normalized = value.strip().lower()
+    if normalized not in get_args(SeabornPalette):
+        raise argparse.ArgumentTypeError(
+            f"Expected a seaborn palette, got: '{value}'"
         )
     return normalized  # type: ignore[PyTypeChecker]
