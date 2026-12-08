@@ -134,7 +134,13 @@ def _create_training_time_figure(
     _ = axes.set_xlabel(args.x_label)
     _ = axes.set_ylabel(args.y_label)
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
-    _ = axes.legend(title="Series", frameon=True)
+    _ = axes.legend(
+        title="Series",
+        loc="upper left",
+        bbox_to_anchor=(1.02, 1.0),
+        borderaxespad=0.0,
+        frameon=True,
+    )
     sns.despine(ax=axes)
 
     return figure, axes
