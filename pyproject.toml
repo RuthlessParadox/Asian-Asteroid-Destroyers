@@ -71,5 +71,13 @@ scenarios_path = "assets/scenarios/training_scenarios.json"
 workers = 8
 
 [tool.demo]
+individual_path = "assets/demo_individual.json"
 scenarios_path = "assets/scenarios/demo_scenarios.json"
+
+[tool.demo.selector]
+workers = 8
+
+[tool.demo.playback]
 controller_name = "Asian Asteroid Destroyer"
+realtime_multiplier = 1.0
+frame_skip = 1
