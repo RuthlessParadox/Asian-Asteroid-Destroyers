@@ -9,8 +9,7 @@ if TYPE_CHECKING:
     import numpy.typing as npt
     from matplotlib.axes import Axes
 
-    from .style import ColorSpec
-    from .types import LineStyle, Marker
+    from .types import ColorSpec, LineStyle, Marker
 
 
 def plot_line_series(
