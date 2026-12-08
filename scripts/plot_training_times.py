@@ -3,20 +3,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
-import seaborn as sns
-from matplotlib.ticker import MaxNLocator
 
 from asian_asteroid_destroyers.config import get_plot_training_times_args
+from asian_asteroid_destroyers.plotting import (
+    configure_axes_labels_and_ticks,
+    create_styled_axes,
+    get_palette_colors,
+    place_outside_right_legend,
+    plot_horizontal_reference,
+    plot_line_series,
+    save_and_close_figure,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import numpy.typing as npt
-    from matplotlib.axes import Axes
-    from matplotlib.figure import Figure
 
     from asian_asteroid_destroyers.config import PlotTrainingTimesArgs
 
@@ -92,91 +96,56 @@ def _load_run_training_times(
     )
 
 
-def _create_training_time_figure(
-    runs: list[_RunTrainingTimes],
-    args: PlotTrainingTimesArgs,
-) -> tuple[Figure, Axes]:
-    sns.set_theme(style=args.style, context="notebook")
-
-    figure, axes = plt.subplots(
-        figsize=(args.figure_width, args.figure_height),
-        constrained_layout=False,
-    )
-
-    palette_colors = sns.color_palette(
-        palette=args.palette,
-        n_colors=len(runs),
-    )
-
-    for run, color in zip(runs, palette_colors):
-        _ = sns.lineplot(
-            x=run.generations,
-            y=run.training_times,
-            marker="o",
-            markersize=5,
-            linewidth=1.75,
-            color=color,
-            label=run.label,
-            ax=axes,
-        )
-
-        if args.show_mean:
-            _ = axes.axhline(
-                y=run.mean_training_time,
-                color=color,
-                linestyle="--",
-                linewidth=1.25,
-                alpha=0.85,
-                label=f"{run.label} mean ({run.mean_training_time:.2f}s)",
-            )
-
-    _ = axes.set_title(args.title)
-    _ = axes.set_xlabel(args.x_label)
-    _ = axes.set_ylabel(args.y_label)
-    axes.xaxis.set_major_locator(MaxNLocator(integer=True))
-    _ = axes.legend(
-        title="Series",
-        loc="upper left",
-        bbox_to_anchor=(1.02, 1.0),
-        borderaxespad=0.0,
-        frameon=True,
-    )
-    sns.despine(ax=axes)
-
-    return figure, axes
-
-
-def _save_figure(
-    figure: Figure,
-    output_path: Path,
-    dpi: int,
-) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(
-        output_path,
-        dpi=dpi,
-        bbox_inches="tight",
-    )
-    plt.close(figure)
-
-
-def _run_plot(args: PlotTrainingTimesArgs) -> None:
+def _plot_training_times(args: PlotTrainingTimesArgs) -> None:
     runs = [
         _load_run_training_times(times_path=path, label=label)
         for path, label in zip(args.input_paths, args.labels)
     ]
-    figure, _axes = _create_training_time_figure(runs=runs, args=args)
-    _save_figure(
-        figure=figure,
-        output_path=args.output_path,
-        dpi=args.dpi,
+    figure, axes = create_styled_axes(
+        figure_size=(args.figure_width, args.figure_height),
+        style=args.style,
+        context="notebook",
+        despine=True,
     )
-    print(f"Saved training times plot to: {args.output_path}")
+    palette_colors = get_palette_colors(args.palette, len(runs))
+
+    for run, color in zip(runs, palette_colors):
+        plot_line_series(
+            axes,
+            run.generations,
+            run.training_times,
+            label=run.label,
+            color=color,
+            marker="o",
+            marker_size=5.0,
+            line_width=1.75,
+            line_style="dashed",
+        )
+        if args.show_mean:
+            plot_horizontal_reference(
+                axes,
+                run.mean_training_time,
+                label=f"{run.label} mean ({run.mean_training_time:.2f}s)",
+                color=color,
+                line_style="dashed",
+                line_width=1.25,
+                alpha=0.85,
+            )
+
+    configure_axes_labels_and_ticks(
+        axes,
+        title=args.title,
+        x_label=args.x_label,
+        y_label=args.y_label,
+        integer_x_ticks=True,
+    )
+    place_outside_right_legend(axes, title="Series")
+    save_and_close_figure(figure, args.output_path, dpi=args.dpi)
 
 
 def main() -> None:
     args = get_plot_training_times_args()
-    _run_plot(args)
+    _plot_training_times(args)
 
 
 if __name__ == "__main__":
