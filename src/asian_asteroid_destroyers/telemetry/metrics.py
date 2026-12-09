@@ -72,26 +72,32 @@ class PolarsSummaryExtractor:
                 "Lazy series produced no rows for summary extraction."
             )
 
-        count = int(collected["count"][0])
+        count = int(collected["count"][0])  # pyright: ignore[reportAny]
         if count <= 0:
             raise ValueError(
                 "Cannot compute summary for an empty lazy series."
             )
 
-        mean_raw = collected["mean"][0]
-        min_raw = collected["min_value"][0]
-        max_raw = collected["max_value"][0]
-        std_raw = collected["std_value"][0]
+        mean_raw = collected["mean"][0]  # pyright: ignore[reportAny]
+        min_raw = collected["min_value"][0]  # pyright: ignore[reportAny]
+        max_raw = collected["max_value"][0]  # pyright: ignore[reportAny]
+        std_raw = collected["std_value"][0]  # pyright: ignore[reportAny]
 
         if mean_raw is None or min_raw is None or max_raw is None:
             raise ValueError("Lazy series summary contained null values.")
 
-        std_value = 0.0 if std_raw is None else float(std_raw)
+        std_value = (
+            0.0
+            if std_raw is None
+            else float(
+                std_raw,  # pyright: ignore[reportAny]
+            )
+        )
 
         return SeriesSummary(
             count=count,
-            mean=float(mean_raw),
-            min_value=float(min_raw),
-            max_value=float(max_raw),
+            mean=float(mean_raw),  # pyright: ignore[reportAny]
+            min_value=float(min_raw),  # pyright: ignore[reportAny]
+            max_value=float(max_raw),  # pyright: ignore[reportAny]
             std_value=std_value,
         )

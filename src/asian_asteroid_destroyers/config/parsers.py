@@ -1,12 +1,21 @@
+from __future__ import annotations
+
 import argparse
 import math
-from typing import get_args
+from typing import TYPE_CHECKING
 
 from asian_asteroid_destroyers.plotting import (
-    SeabornContext,
-    SeabornPalette,
-    SeabornStyle,
+    is_seaborn_context,
+    is_seaborn_palette,
+    is_seaborn_style,
 )
+
+if TYPE_CHECKING:
+    from asian_asteroid_destroyers.plotting import (
+        SeabornContext,
+        SeabornPalette,
+        SeabornStyle,
+    )
 
 
 def parse_positive_int(value: str) -> int:
@@ -77,26 +86,26 @@ def parse_bool(value: str) -> bool:
 
 def parse_seaborn_style(value: str) -> SeabornStyle:
     normalized = value.strip().lower()
-    if normalized not in get_args(SeabornStyle):
+    if not is_seaborn_style(normalized):
         raise argparse.ArgumentTypeError(
             f"Expected a seaborn style, got: '{value}'"
         )
-    return normalized  # type: ignore[PyTypeChecker]
+    return normalized
 
 
 def parse_seaborn_context(value: str) -> SeabornContext:
     normalized = value.strip().lower()
-    if normalized not in get_args(SeabornContext):
+    if not is_seaborn_context(normalized):
         raise argparse.ArgumentTypeError(
             f"Expected a seaborn context, got: '{value}'"
         )
-    return normalized  # type: ignore[PyTypeChecker]
+    return normalized
 
 
 def parse_seaborn_palette(value: str) -> SeabornPalette:
     normalized = value.strip().lower()
-    if normalized not in get_args(SeabornPalette):
+    if not is_seaborn_palette(normalized):
         raise argparse.ArgumentTypeError(
             f"Expected a seaborn palette, got: '{value}'"
         )
-    return normalized  # type: ignore[PyTypeChecker]
+    return normalized
