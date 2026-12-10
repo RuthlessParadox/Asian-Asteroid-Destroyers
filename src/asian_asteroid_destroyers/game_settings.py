@@ -3,7 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-__all__ = ["KesslerGameSettings", "DEFAULT_GAME_SETTINGS"]
+__all__ = [
+    "MIN_ASTEROID_SIZE",
+    "MAX_ASTEROID_SIZE",
+    "KesslerGameSettings",
+    "DEFAULT_GAME_SETTINGS",
+]
+
+MIN_ASTEROID_SIZE: Final[int] = 1
+MAX_ASTEROID_SIZE: Final[int] = 4
 
 
 @dataclass(frozen=True)
@@ -25,8 +33,8 @@ class KesslerGameSettings:
     max_tti_seconds: float = 10.0
     max_asteroid_count: float = 100.0
     max_ammo_ratio: float = 2.0
-    min_asteroid_size: int = 1
-    max_asteroid_size: int = 4
+    min_asteroid_size: int = MIN_ASTEROID_SIZE
+    max_asteroid_size: int = MAX_ASTEROID_SIZE
 
     def __post_init__(self) -> None:
         if self.max_thrust <= 0.0:
