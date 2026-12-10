@@ -17,7 +17,7 @@ from asian_asteroid_destroyers.chromosomes import (
 from asian_asteroid_destroyers.config import get_demo_selection_args
 from asian_asteroid_destroyers.controllers import FuzzyController
 from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
-from asian_asteroid_destroyers.scenarios import load_scenario_suite
+from asian_asteroid_destroyers.scenarios import load_scenario_suite_from_path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -30,10 +30,6 @@ if TYPE_CHECKING:
     )
     from asian_asteroid_destroyers.config import DemoSelectionArgs
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
-    from asian_asteroid_destroyers.scenarios import (
-        RootJsonSchema,
-        ScenarioConfig,
-    )
 
 _worker_scenarios: list[Scenario] | None = None
 _worker_template: ControllerChromosome | None = None
@@ -71,30 +67,6 @@ def _parse_finite_gene_list(raw_item: object) -> FlatGenome | None:
         genes.append(value)
 
     return genes
-
-
-def _load_scenario_suite_from_path(scenarios_path: Path) -> list[Scenario]:
-    if not scenarios_path.is_file():
-        raise FileNotFoundError(f"Scenarios file not found: {scenarios_path}")
-
-    with open(scenarios_path, encoding="utf-8") as file:
-        raw_object = cast(object, json.load(file))
-
-    if not isinstance(raw_object, dict):
-        raise ValueError(
-            f"Expected JSON object in scenarios file: {scenarios_path}"
-        )
-    json_data: (  # pyright: ignore[reportUnknownVariableType]
-        RootJsonSchema
-    ) = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
-        raw_object
-    )
-
-    scenario_config: ScenarioConfig = {
-        "json_data": json_data,
-        "is_deterministic": True,
-    }
-    return load_scenario_suite(scenario_config)
 
 
 def _extract_candidate_genomes(history_path: Path) -> list[FlatGenome]:
@@ -147,7 +119,10 @@ def _extract_candidate_genomes(history_path: Path) -> list[FlatGenome]:
 
 def _init_worker(scenarios_path: Path) -> None:
     global _worker_scenarios, _worker_template
-    _worker_scenarios = _load_scenario_suite_from_path(scenarios_path)
+    _worker_scenarios = load_scenario_suite_from_path(
+        scenarios_path,
+        is_deterministic=True,
+    )
     _worker_template = get_default_controller_template()
 
 
@@ -205,7 +180,10 @@ def _select_best_genome(
     scenarios_path: Path,
     workers: int | None,
 ) -> tuple[FlatGenome, int, int]:
-    scenarios = _load_scenario_suite_from_path(scenarios_path)
+    scenarios = load_scenario_suite_from_path(
+        scenarios_path,
+        is_deterministic=True,
+    )
     scenario_count = len(scenarios)
 
     if workers is not None and workers <= 0:
