@@ -106,7 +106,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         logbook = Logbook()
         history_logger = HistoryLogger()
         time_saver = TimeSaver()
-        hall_of_fame = ParetoFront()
+        hall_of_fame = ParetoFront(seed=rng)
         population = None
 
     runtime_evaluator = FuzzyFitnessEvaluator(
