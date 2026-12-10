@@ -8,15 +8,11 @@ version = "0.1.0"
 requires-python = "==3.10.*"
 dependencies = [
     "dill>=0.4.1",
-    "joblib>=1.6.0",
     "kesslergame>=2.4.0",
     "matplotlib>=3.10.9",
-    "networkx>=3.4.2",
     "numpy>=2.2.6",
-    "openpyxl>=3.1.5",
     "pathos>=0.3.5",
     "polars>=2.0.0",
-    "scipy>=1.15.3",
     "seaborn>=0.13.2",
     "tomli>=2.5.0",
     "typing-extensions>=4.16.0",
