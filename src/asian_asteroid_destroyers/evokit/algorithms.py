@@ -153,7 +153,7 @@ def run_nsga_evolution(
             if should_re_evaluate_survivors:
                 for individual in population:
                     if individual.fitness.valid:
-                        del individual.fitness.values
+                        individual.fitness.invalidate()
 
             _evaluate_seeded_individuals(
                 pool=executor,
@@ -309,8 +309,8 @@ def _apply_crossover(
                 offspring[i - 1],
                 offspring[i],
             )
-            del offspring[i - 1].fitness.values
-            del offspring[i].fitness.values
+            offspring[i - 1].fitness.invalidate()
+            offspring[i].fitness.invalidate()
 
 
 def _apply_mutation(
@@ -322,7 +322,7 @@ def _apply_mutation(
     for i in range(len(offspring)):
         if rng.random() < mut_pb:
             (offspring[i],) = toolbox.mutate(offspring[i])
-            del offspring[i].fitness.values
+            offspring[i].fitness.invalidate()
 
 
 def _record_generation_metrics(
