@@ -127,7 +127,8 @@ class ParetoFront:
     ) -> None:
         if max_size is not None and max_size <= 0:
             raise ValueError(
-                f"'max_size' must be a positive integer or None. Got: {max_size}"
+                "'max_size' must be a positive integer or None. "
+                + f"Got: {max_size}"
             )
         self._items = []
         self._max_size = max_size
