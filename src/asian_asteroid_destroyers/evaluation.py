@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Final
 
 from kesslergame import TrainerEnvironment
@@ -8,11 +7,14 @@ from kesslergame import TrainerEnvironment
 from asian_asteroid_destroyers.chromosomes import hydrate_chromosome_blueprint
 from asian_asteroid_destroyers.controllers import FuzzyController
 from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
-from asian_asteroid_destroyers.scenarios import load_scenario_suite
+from asian_asteroid_destroyers.scenarios import (
+    load_root_json_schema,
+    load_scenario_suite,
+)
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Sequence
-    from pathlib import Path
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.evokit import Individual
@@ -37,20 +39,13 @@ class FuzzyFitnessEvaluator:
     def __init__(
         self,
         template: ControllerChromosome,
-        profile_path: Path,
+        profile_path: str | os.PathLike[str],
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._template = template
         self._environment = TrainerEnvironment()
         self._settings = settings
-
-        if not profile_path.is_file():
-            raise FileNotFoundError(
-                f"Scenario profile sheet missing: {profile_path}"
-            )
-
-        with open(profile_path, "r", encoding="utf-8") as file:
-            self._cached_json_data = json.load(file)
+        self._cached_json_data = load_root_json_schema(profile_path)
 
     def evaluate_individual(
         self,

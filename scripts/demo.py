@@ -14,7 +14,7 @@ from asian_asteroid_destroyers.chromosomes import (
 from asian_asteroid_destroyers.config import get_demo_playback_args
 from asian_asteroid_destroyers.controllers import FuzzyController
 from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
-from asian_asteroid_destroyers.scenarios import load_scenario_suite
+from asian_asteroid_destroyers.scenarios import load_scenario_suite_from_path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -27,10 +27,6 @@ if TYPE_CHECKING:
     )
     from asian_asteroid_destroyers.config import DemoPlaybackArgs
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
-    from asian_asteroid_destroyers.scenarios import (
-        RootJsonSchema,
-        ScenarioConfig,
-    )
 
 
 def _load_genome(individual_path: Path) -> FlatGenome:
@@ -75,30 +71,6 @@ def _load_genome(individual_path: Path) -> FlatGenome:
     return genome
 
 
-def _load_scenario_suite_from_path(scenarios_path: Path):
-    if not scenarios_path.is_file():
-        raise FileNotFoundError(f"Scenarios file not found: {scenarios_path}")
-
-    with open(scenarios_path, encoding="utf-8") as file:
-        raw_obj = cast(object, json.load(file))
-
-    if not isinstance(raw_obj, dict):
-        raise ValueError(
-            f"Expected JSON object in scenarios file: {scenarios_path}"
-        )
-    json_data: (  # pyright: ignore[reportUnknownVariableType]
-        RootJsonSchema
-    ) = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
-        raw_obj
-    )
-
-    scenario_config: ScenarioConfig = {
-        "json_data": json_data,
-        "is_deterministic": True,
-    }
-    return load_scenario_suite(scenario_config)
-
-
 def _build_controller(
     genome: FlatGenome,
     template: ControllerChromosome,
@@ -130,7 +102,10 @@ def _build_game_settings(args: DemoPlaybackArgs) -> SettingsDict:
 
 def _run_demo(args: DemoPlaybackArgs) -> None:
     genome = _load_genome(args.individual_path)
-    scenarios = _load_scenario_suite_from_path(args.scenarios_path)
+    scenarios = load_scenario_suite_from_path(
+        args.scenarios_path,
+        is_deterministic=True,
+    )
     template = get_default_controller_template()
     game_settings = _build_game_settings(args)
     game = KesslerGame(settings=game_settings)
