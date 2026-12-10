@@ -91,7 +91,8 @@ def get_fitness_class(weights: tuple[float, ...]) -> type[Fitness]:
 
 def clear_fitness_cache() -> None:
     generic_cache = cast(
-        dict[tuple[float, ...], type[object]], _FITNESS_CLASS_CACHE
+        dict[tuple[float, ...], type[object]],
+        _FITNESS_CLASS_CACHE,
     )
     clear_dynamic_namespace_cache(generic_cache, DYNAMIC_FITNESS_PREFIX)
 
