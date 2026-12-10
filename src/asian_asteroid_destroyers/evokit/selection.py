@@ -196,6 +196,7 @@ def _extract_minimization_objectives(
                 "All individuals in population must have valid fitness values."
             )
         values = fitness.values
+        assert values is not None
         weights = fitness.weights
         if (
             len(values) != expected_objectives

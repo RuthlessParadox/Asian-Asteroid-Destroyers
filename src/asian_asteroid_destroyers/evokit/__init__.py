@@ -8,6 +8,7 @@ from .cache_teardown import (
 )
 from .crossover import cx_fuzzy_blend as cx_fuzzy_blend
 from .fitness import (
+    DYNAMIC_FITNESS_PREFIX as DYNAMIC_FITNESS_PREFIX,
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
     get_fitness_class as get_fitness_class,
@@ -20,6 +21,7 @@ from .hall_of_fame import (
 )
 from .history_logger import HistoryLogger as HistoryLogger
 from .individual import (
+    DYNAMIC_INDIVIDUAL_PREFIX as DYNAMIC_INDIVIDUAL_PREFIX,
     clear_individual_cache as clear_individual_cache,
     get_individual_class as get_individual_class,
     is_dynamic_individual_name as is_dynamic_individual_name,
@@ -27,7 +29,6 @@ from .individual import (
 )
 from .logbook import Logbook as Logbook, LogRow as LogRow, LogValue as LogValue
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
-from .population import reweight_population as reweight_population
 from .seeding import derive_generation_seed as derive_generation_seed
 from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random
 from .statistics import Statistics as Statistics

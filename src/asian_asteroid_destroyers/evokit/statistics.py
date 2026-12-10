@@ -11,6 +11,16 @@ if TYPE_CHECKING:
     from .types import GenerationStats, Population
 
 
+def _default_fitness_key(individual: Individual) -> tuple[float, ...]:
+    values = individual.fitness.values
+    if values is None:
+        raise ValueError(
+            "Cannot compile statistics from an individual without fitness "
+            + "values."
+        )
+    return values
+
+
 class Statistics:
     __slots__: tuple[str, ...] = ("key", "index")
     key: Callable[[Individual], tuple[float, ...]]
@@ -18,9 +28,7 @@ class Statistics:
 
     def __init__(
         self,
-        key: Callable[[Individual], tuple[float, ...]] = lambda individual: (
-            individual.fitness.values
-        ),
+        key: Callable[[Individual], tuple[float, ...]] = _default_fitness_key,
         index: int = 0,
     ) -> None:
         self.key = key
