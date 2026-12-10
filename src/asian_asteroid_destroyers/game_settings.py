@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Final
 
@@ -12,6 +13,11 @@ __all__ = [
 
 MIN_ASTEROID_SIZE: Final[int] = 1
 MAX_ASTEROID_SIZE: Final[int] = 4
+
+
+def _require_finite_float(name: str, value: float) -> None:
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be finite, got {value}.")
 
 
 @dataclass(frozen=True)
@@ -37,56 +43,32 @@ class KesslerGameSettings:
     max_asteroid_size: int = MAX_ASTEROID_SIZE
 
     def __post_init__(self) -> None:
-        if self.max_thrust <= 0.0:
-            raise ValueError(
-                f"max_thrust must be > 0.0, got {self.max_thrust}."
-            )
-        if self.max_turn_rate <= 0.0:
-            raise ValueError(
-                f"max_turn_rate must be > 0.0, got {self.max_turn_rate}."
-            )
-        if self.max_ship_speed <= 0.0:
-            raise ValueError(
-                f"max_ship_speed must be > 0.0, got {self.max_ship_speed}."
-            )
-        if self.bullet_speed <= 0.0:
-            raise ValueError(
-                f"bullet_speed must be > 0.0, got {self.bullet_speed}."
-            )
-        if self.bullet_cooldown < 0.0:
-            raise ValueError(
-                f"bullet_cooldown must be >= 0.0, got {self.bullet_cooldown}."
-            )
-        if self.mine_cooldown < 0.0:
-            raise ValueError(
-                f"mine_cooldown must be >= 0.0, got {self.mine_cooldown}."
-            )
-        if self.mine_blast_radius < 0.0:
-            raise ValueError(
-                f"mine_blast_radius must be >= 0.0, got {self.mine_blast_radius}."
-            )
-        if self.mine_fuse_time < 0.0:
-            raise ValueError(
-                f"mine_fuse_time must be >= 0.0, got {self.mine_fuse_time}."
-            )
-        if self.max_asteroid_speed <= 0.0:
-            raise ValueError(
-                "max_asteroid_speed must be > 0.0, "
-                + f"got {self.max_asteroid_speed}."
-            )
-        if self.max_tti_seconds <= 0.0:
-            raise ValueError(
-                f"max_tti_seconds must be > 0.0, got {self.max_tti_seconds}."
-            )
-        if self.max_asteroid_count <= 0.0:
-            raise ValueError(
-                "max_asteroid_count must be > 0.0, "
-                + f"got {self.max_asteroid_count}."
-            )
-        if self.max_ammo_ratio <= 0.0:
-            raise ValueError(
-                f"max_ammo_ratio must be > 0.0, got {self.max_ammo_ratio}."
-            )
+        positive_fields: tuple[tuple[str, float], ...] = (
+            ("max_thrust", self.max_thrust),
+            ("max_turn_rate", self.max_turn_rate),
+            ("max_ship_speed", self.max_ship_speed),
+            ("bullet_speed", self.bullet_speed),
+            ("max_asteroid_speed", self.max_asteroid_speed),
+            ("max_tti_seconds", self.max_tti_seconds),
+            ("max_asteroid_count", self.max_asteroid_count),
+            ("max_ammo_ratio", self.max_ammo_ratio),
+        )
+        for name, value in positive_fields:
+            _require_finite_float(name, value)
+            if value <= 0.0:
+                raise ValueError(f"{name} must be > 0.0, got {value}.")
+
+        non_negative_fields: tuple[tuple[str, float], ...] = (
+            ("bullet_cooldown", self.bullet_cooldown),
+            ("mine_cooldown", self.mine_cooldown),
+            ("mine_blast_radius", self.mine_blast_radius),
+            ("mine_fuse_time", self.mine_fuse_time),
+        )
+        for name, value in non_negative_fields:
+            _require_finite_float(name, value)
+            if value < 0.0:
+                raise ValueError(f"{name} must be >= 0.0, got {value}.")
+
         if self.min_asteroid_size >= self.max_asteroid_size:
             raise ValueError(
                 "min_asteroid_size must be < max_asteroid_size, "
