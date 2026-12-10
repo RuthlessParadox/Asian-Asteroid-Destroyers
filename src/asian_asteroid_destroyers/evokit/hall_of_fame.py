@@ -67,43 +67,81 @@ def _validate_individual_fitness(individual: Individual) -> tuple[float, ...]:
     return values
 
 
-def _extract_minimization_matrix(
+def _build_min_signs(weights: tuple[float, ...]) -> npt.NDArray[np.float64]:
+    return np.asarray(
+        [-1.0 if weight > 0.0 else 1.0 for weight in weights],
+        dtype=np.float64,
+    )
+
+
+def _extract_minimization_rows(
     individuals: Iterable[Individual],
-) -> tuple[npt.NDArray[np.float64], tuple[float, ...]]:
-    rows: list[tuple[float, ...]] = []
-    expected_weights: tuple[float, ...] | None = None
-    min_signs: list[float] = []
+    expected_weights: tuple[float, ...] | None = None,
+    min_signs: npt.NDArray[np.float64] | None = None,
+) -> tuple[
+    npt.NDArray[np.float64],
+    tuple[float, ...],
+    npt.NDArray[np.float64],
+]:
+    raw_rows: list[tuple[float, ...]] = []
+    resolved_weights = expected_weights
 
     for individual in individuals:
         values = _validate_individual_fitness(individual)
         weights = individual.fitness.weights
 
-        if expected_weights is None:
-            expected_weights = weights
-            min_signs = [-1.0 if weight > 0.0 else 1.0 for weight in weights]
-        elif weights != expected_weights:
+        if resolved_weights is None:
+            resolved_weights = weights
+        elif weights != resolved_weights:
             raise ValueError(
                 "All individuals in HallOfFame must share identical "
                 + "fitness weights."
             )
 
-        minimized_row = tuple(
-            value * sign for value, sign in zip(values, min_signs)
+        raw_rows.append(values)
+
+    if resolved_weights is None or not raw_rows:
+        empty = np.empty((0, 0), dtype=np.float64)
+        signs = (
+            min_signs
+            if min_signs is not None
+            else np.empty((0,), dtype=np.float64)
         )
-        rows.append(minimized_row)
+        return (
+            empty,
+            resolved_weights if resolved_weights is not None else (),
+            signs,
+        )
 
-    if expected_weights is None or not rows:
-        return np.empty((0, 0), dtype=np.float64), ()
+    resolved_signs = (
+        min_signs
+        if min_signs is not None
+        and min_signs.shape[0] == len(resolved_weights)
+        else _build_min_signs(resolved_weights)
+    )
+    raw_matrix = np.asarray(raw_rows, dtype=np.float64)
+    minimized = raw_matrix * resolved_signs
+    return minimized, resolved_weights, resolved_signs
 
-    return np.asarray(rows, dtype=np.float64), expected_weights
+
+def _rows_dominating_point(
+    front_matrix: npt.NDArray[np.float64],
+    candidate_min: npt.NDArray[np.float64],
+) -> npt.NDArray[np.bool]:
+    differences = front_matrix - candidate_min
+    return (  # pyright: ignore[reportAny]
+        np.all(differences <= 0.0, axis=1) & np.any(differences < 0.0, axis=1)
+    )
 
 
-def _dominates(
-    candidate: npt.NDArray[np.float64],
-    other: npt.NDArray[np.float64],
-) -> bool:
-    differences = candidate - other
-    return bool(np.all(differences <= 0.0) and np.any(differences < 0.0))
+def _rows_dominated_by_point(
+    front_matrix: npt.NDArray[np.float64],
+    candidate_min: npt.NDArray[np.float64],
+) -> npt.NDArray[np.bool]:
+    differences = candidate_min - front_matrix
+    return (  # pyright: ignore[reportAny]
+        np.all(differences <= 0.0, axis=1) & np.any(differences < 0.0, axis=1)
+    )
 
 
 class ParetoFront:
@@ -112,12 +150,18 @@ class ParetoFront:
         "_max_size",
         "_similar",
         "_rng",
+        "_min_matrix",
+        "_weights",
+        "_min_signs",
     )
 
     _items: list[Individual]
     _max_size: int | None
     _similar: IndividualSimilarityChecker | None
     _rng: np.random.Generator
+    _min_matrix: npt.NDArray[np.float64]
+    _weights: tuple[float, ...] | None
+    _min_signs: npt.NDArray[np.float64]
 
     def __init__(
         self,
@@ -138,6 +182,9 @@ class ParetoFront:
             if isinstance(seed, np.random.Generator)
             else np.random.default_rng(seed)
         )
+        self._min_matrix = np.empty((0, 0), dtype=np.float64)
+        self._weights = None
+        self._min_signs = np.empty((0,), dtype=np.float64)
 
     @property
     def max_size(self) -> int | None:
@@ -147,110 +194,166 @@ class ParetoFront:
     def items(self) -> Population:
         return tuple(self._items)
 
-    def update(self, population: Population) -> None:
-        for individual in population:
-            self.insert(individual)
-
-    def insert(self, individual: Individual) -> None:
-        candidate_values = _validate_individual_fitness(individual)
-        candidate_weights = individual.fitness.weights
-        candidate_min = np.asarray(
-            [
-                value * (-1.0 if weight > 0.0 else 1.0)
-                for value, weight in zip(candidate_values, candidate_weights)
-            ],
-            dtype=np.float64,
-        )
-
-        if self._items:
-            current_matrix, current_weights = _extract_minimization_matrix(
-                self._items,
+    def _ensure_weight_state(self, weights: tuple[float, ...]) -> None:
+        if self._weights is None:
+            self._weights = weights
+            self._min_signs = _build_min_signs(weights)
+        elif weights != self._weights:
+            raise ValueError(
+                "All individuals in HallOfFame must share identical "
+                + "fitness weights."
             )
-            if current_weights != candidate_weights:
-                raise ValueError(
-                    "All individuals in HallOfFame must share identical "
-                    + "fitness weights."
-                )
 
-            for row_index in range(current_matrix.shape[0]):
-                if _dominates(
-                    current_matrix[row_index],  # pyright: ignore[reportAny]
-                    candidate_min,
-                ):
-                    return
+    def _to_min_vector(
+        self,
+        values: tuple[float, ...],
+        weights: tuple[float, ...],
+    ) -> npt.NDArray[np.float64]:
+        self._ensure_weight_state(weights)
+        return np.asarray(values, dtype=np.float64) * self._min_signs
+
+    def _apply_candidate_to_front(
+        self,
+        individual: Individual,
+        candidate_min: npt.NDArray[np.float64],
+    ) -> bool:
+        if self._items:
+            dominating = _rows_dominating_point(
+                self._min_matrix, candidate_min
+            )
+            if np.any(dominating):
+                return False
 
             if self._similar is not None:
                 for existing in self._items:
                     if self._similar(existing, individual):
-                        return
+                        return False
 
-            surviving_items: list[Individual] = [
-                existing
-                for row_index, existing in enumerate(self._items)
-                if not _dominates(
-                    candidate_min,
-                    current_matrix[row_index],  # pyright: ignore[reportAny]
-                )
-            ]
-            self._items = surviving_items
+            dominated = _rows_dominated_by_point(
+                self._min_matrix, candidate_min
+            )
+            if np.any(dominated):
+                keep_mask = ~dominated
+                keep_indices = np.flatnonzero(keep_mask)
+                self._items = [
+                    self._items[index]
+                    for index in keep_indices.tolist()  # pyright: ignore[reportAny]
+                ]
+                self._min_matrix = self._min_matrix[keep_mask]
 
         self._items.append(copy.deepcopy(individual))
+        candidate_row = candidate_min.reshape(1, -1)
+        if self._min_matrix.size == 0:
+            self._min_matrix = candidate_row
+        else:
+            self._min_matrix = np.vstack([self._min_matrix, candidate_row])
+        return True
 
-        if self._max_size is not None and len(self._items) > self._max_size:
+    def update(self, population: Population) -> None:
+        if not population:
+            return
+
+        candidate_rows, batch_weights, _ = _extract_minimization_rows(
+            population,
+            expected_weights=self._weights,
+            min_signs=self._min_signs if self._weights is not None else None,
+        )
+        self._ensure_weight_state(batch_weights)
+
+        any_added = False
+        for index, individual in enumerate(population):
+            candidate_row: npt.NDArray[  # pyright: ignore[reportAny]
+                np.float64
+            ] = candidate_rows[index]
+            if self._apply_candidate_to_front(individual, candidate_row):
+                any_added = True
+
+        if any_added and self._max_size is not None:
+            self._prune_to_max_size()
+
+    def insert(self, individual: Individual) -> None:
+        candidate_values = _validate_individual_fitness(individual)
+        candidate_min = self._to_min_vector(
+            candidate_values,
+            individual.fitness.weights,
+        )
+        added = self._apply_candidate_to_front(individual, candidate_min)
+        if added and self._max_size is not None:
             self._prune_to_max_size()
 
     def _prune_to_max_size(self) -> None:
         assert self._max_size is not None
-        while len(self._items) > self._max_size:
-            drop_index = self._select_most_crowded_index()
-            _ = self._items.pop(drop_index)
+        total = len(self._items)
+        if total <= self._max_size:
+            return
 
-    def _select_most_crowded_index(self) -> int:
-        matrix, _ = _extract_minimization_matrix(self._items)
-        count = matrix.shape[0]
-        if count <= 2:
-            return int(self._rng.integers(0, count))
+        drop_count = total - self._max_size
+        active_indices = list(range(total))
+        matrix = self._min_matrix.copy()
 
-        mins: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-            np.min(matrix, axis=0)
-        )
-        maxs: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-            np.max(matrix, axis=0)
-        )
-        spans = np.where(
-            (maxs - mins) > _CROWDING_EPSILON,
-            maxs - mins,
-            1.0,
-        )
-        normalized = (matrix - mins) / spans
+        for _ in range(drop_count):
+            count = len(active_indices)
+            if count <= 2:
+                drop_position = int(self._rng.integers(0, count))
+            else:
+                mins: npt.NDArray[  # pyright: ignore[reportAny]
+                    np.float64
+                ] = np.min(matrix, axis=0)
+                maxs: npt.NDArray[  # pyright: ignore[reportAny]
+                    np.float64
+                ] = np.max(matrix, axis=0)
+                spans = np.where(
+                    (maxs - mins) > _CROWDING_EPSILON,
+                    maxs - mins,
+                    1.0,
+                )
+                normalized = (matrix - mins) / spans
 
-        differences = normalized[:, None, :] - normalized[None, :, :]
-        distances_squared: npt.NDArray[  # pyright: ignore[reportAny]
-            np.float64
-        ] = np.sum(differences * differences, axis=2)
-        np.fill_diagonal(distances_squared, np.inf)
+                differences = normalized[:, None, :] - normalized[None, :, :]
+                distances_squared: npt.NDArray[  # pyright: ignore[reportAny]
+                    np.float64
+                ] = np.sum(differences * differences, axis=2)
+                np.fill_diagonal(distances_squared, np.inf)
 
-        nearest_distances_squared: npt.NDArray[  # pyright: ignore[reportAny]
-            np.float64
-        ] = np.min(distances_squared, axis=1)
-        min_distance = float(np.min(nearest_distances_squared))
+                nearest_distances_squared: (  # pyright: ignore[reportAny]
+                    npt.NDArray[np.float64]
+                ) = np.min(distances_squared, axis=1)
+                min_distance = float(np.min(nearest_distances_squared))
 
-        tied_indices = [
-            index
-            for index in range(count)
-            if abs(nearest_distances_squared.item(index) - min_distance)
-            <= _TIE_EPSILON
-        ]
-        if len(tied_indices) == 1:
-            return tied_indices[0]
+                tied_positions = [
+                    position
+                    for position in range(count)
+                    if abs(
+                        nearest_distances_squared.item(position) - min_distance
+                    )
+                    <= _TIE_EPSILON
+                ]
+                if len(tied_positions) == 1:
+                    drop_position = tied_positions[0]
+                else:
+                    choice = int(self._rng.integers(0, len(tied_positions)))
+                    drop_position = tied_positions[choice]
 
-        return tied_indices[int(self._rng.integers(0, len(tied_indices)))]
+            _ = active_indices.pop(drop_position)
+            matrix = np.delete(matrix, drop_position, axis=0)
+
+        self._items = [self._items[index] for index in active_indices]
+        self._min_matrix = self._min_matrix[active_indices]
 
     def remove(self, index: int) -> None:
         _ = self._items.pop(index)
+        if self._min_matrix.size > 0:
+            self._min_matrix = np.delete(self._min_matrix, index, axis=0)
+        if not self._items:
+            self._weights = None
+            self._min_matrix = np.empty((0, 0), dtype=np.float64)
+            self._min_signs = np.empty((0,), dtype=np.float64)
 
     def clear(self) -> None:
         self._items.clear()
+        self._weights = None
+        self._min_matrix = np.empty((0, 0), dtype=np.float64)
+        self._min_signs = np.empty((0,), dtype=np.float64)
 
     def __len__(self) -> int:
         return len(self._items)
