@@ -28,7 +28,7 @@ from .individual import (
     is_dynamic_individual_name as is_dynamic_individual_name,
     reconstruct_individual_weights as reconstruct_individual_weights,
 )
-from .logbook import Logbook as Logbook, LogRow as LogRow, LogValue as LogValue
+from .logbook import Logbook as Logbook
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
 from .seeding import derive_generation_seed as derive_generation_seed
 from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random

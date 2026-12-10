@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 import polars as pl
 from typing_extensions import override
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Sequence
-    from pathlib import Path
 
     from .hall_of_fame import HallOfFame
     from .types import Gene
@@ -31,6 +32,11 @@ class HistoryLogger:
     _flush_interval: int
 
     def __init__(self, flush_interval: int = 100) -> None:
+        if flush_interval <= 0:
+            raise ValueError(
+                "'flush_interval' must be a positive integer. "
+                + f"Got: {flush_interval}"
+            )
         self._buffer = []
         self._dataframes = []
         self._flush_interval = flush_interval
@@ -48,8 +54,11 @@ class HistoryLogger:
         hall_of_fame_records: list[_IndividualSnapshot] = []
 
         for rank, individual in enumerate(hall_of_fame, start=1):
-            fitness_values = (
-                individual.fitness.values if individual.fitness.valid else ()
+            values = individual.fitness.values
+            fitness_values: Sequence[float] = (
+                values
+                if individual.fitness.valid and values is not None
+                else ()
             )
             hall_of_fame_records.append(
                 {
@@ -59,18 +68,19 @@ class HistoryLogger:
                 }
             )
 
-        record: _HistoryRow = {
-            "generation": generation,
-            "hall_of_fame": hall_of_fame_records,
-        }
-        self._buffer.append(record)
+        self._buffer.append(
+            {
+                "generation": generation,
+                "hall_of_fame": hall_of_fame_records,
+            }
+        )
 
         if len(self._buffer) >= self._flush_interval:
             self._compile()
 
-    def save_parquet(self, file_path: str | Path) -> None:
-        self.dataframe.write_parquet(  # type: ignore[arg-type]
-            file_path,
+    def save_parquet(self, file_path: str | os.PathLike[str]) -> None:
+        self.dataframe.write_parquet(  # type: ignore[PyTypeChecker]
+            Path(file_path),
             compression="zstd",
             compression_level=3,
         )

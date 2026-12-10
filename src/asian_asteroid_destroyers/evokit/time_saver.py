@@ -1,25 +1,31 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
 from typing_extensions import override
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    import os
 
-LogValue = int | float
-LogRow = Mapping[str, LogValue]
+_LogValue = int | float
+_LogRow = Mapping[str, _LogValue]
 
 
 class TimeSaver:
     __slots__: tuple[str, ...] = ("_buffer", "_dataframes", "_flush_interval")
-    _buffer: list[LogRow]
+    _buffer: list[_LogRow]
     _dataframes: list[pl.DataFrame]
     _flush_interval: int
 
     def __init__(self, flush_interval: int = 100) -> None:
+        if flush_interval <= 0:
+            raise ValueError(
+                "'flush_interval' must be a positive integer. "
+                + f"Got: {flush_interval}"
+            )
         self._buffer = []
         self._dataframes = []
         self._flush_interval = flush_interval
@@ -41,9 +47,9 @@ class TimeSaver:
         if len(self._buffer) >= self._flush_interval:
             self._compile()
 
-    def save_parquet(self, file_path: str | Path) -> None:
-        self.dataframe.write_parquet(  # type: ignore[arg-type]
-            file_path,
+    def save_parquet(self, file_path: str | os.PathLike[str]) -> None:
+        self.dataframe.write_parquet(  # type: ignore[PyTypeChecker]
+            Path(file_path),
             compression="zstd",
             compression_level=3,
         )
