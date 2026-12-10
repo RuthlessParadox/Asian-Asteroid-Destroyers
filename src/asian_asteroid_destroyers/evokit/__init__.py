@@ -18,6 +18,7 @@ from .fitness import (
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
     IndividualSimilarityChecker as IndividualSimilarityChecker,
+    ParetoFront as ParetoFront,
 )
 from .history_logger import HistoryLogger as HistoryLogger
 from .individual import (

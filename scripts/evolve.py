@@ -16,9 +16,9 @@ from asian_asteroid_destroyers.chromosomes import (
 from asian_asteroid_destroyers.config import get_evolution_args
 from asian_asteroid_destroyers.evaluation import FuzzyFitnessEvaluator
 from asian_asteroid_destroyers.evokit import (
-    HallOfFame,
     HistoryLogger,
     Logbook,
+    ParetoFront,
     Statistics,
     Timer,
     TimeSaver,
@@ -106,7 +106,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         logbook = Logbook()
         history_logger = HistoryLogger()
         time_saver = TimeSaver()
-        hall_of_fame = HallOfFame()
+        hall_of_fame = ParetoFront()
         population = None
 
     runtime_evaluator = FuzzyFitnessEvaluator(
