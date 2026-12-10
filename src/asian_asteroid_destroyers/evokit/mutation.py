@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Callable, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
-from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
     clamp_and_repair_genome,
@@ -13,12 +11,10 @@ from asian_asteroid_destroyers.chromosomes import (
     flatten_chromosome,
 )
 
-from .individual import Individual
-
 if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
-    from .types import MutationOperator
+    from .types import Individual, MutationOperator
 
 
 def mut_fuzzy_gaussian(
@@ -68,32 +64,3 @@ def mut_fuzzy_gaussian(
         return (individual,)
 
     return mut_fuzzy_gaussian_wrapper
-
-
-def mut_gaussian(
-    mu: float | Sequence[float],
-    sigma: float | Sequence[float],
-    independent_probability: float,
-) -> MutationOperator:
-    typed_mut_gaussian = cast(
-        Callable[
-            [
-                Individual,
-                float | Sequence[float],
-                float | Sequence[float],
-                float,
-            ],
-            tuple[Individual],
-        ],
-        tools.mutGaussian,
-    )
-
-    def mut_gaussian_wrapper(individual: Individual) -> tuple[Individual]:
-        return typed_mut_gaussian(
-            individual,
-            mu,
-            sigma,
-            independent_probability,
-        )
-
-    return mut_gaussian_wrapper

@@ -6,10 +6,7 @@ from .algorithms import (
 from .cache_teardown import (
     clear_dynamic_namespace_cache as clear_dynamic_namespace_cache,
 )
-from .crossover import (
-    cx_fuzzy_blend as cx_fuzzy_blend,
-    cx_two_point as cx_two_point,
-)
+from .crossover import cx_fuzzy_blend as cx_fuzzy_blend
 from .fitness import (
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
@@ -23,34 +20,31 @@ from .hall_of_fame import (
 )
 from .history_logger import HistoryLogger as HistoryLogger
 from .individual import (
-    Individual as Individual,
     clear_individual_cache as clear_individual_cache,
     get_individual_class as get_individual_class,
     is_dynamic_individual_name as is_dynamic_individual_name,
     reconstruct_individual_weights as reconstruct_individual_weights,
 )
 from .logbook import Logbook as Logbook, LogRow as LogRow, LogValue as LogValue
-from .mutation import (
-    mut_fuzzy_gaussian as mut_fuzzy_gaussian,
-    mut_gaussian as mut_gaussian,
-)
+from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
 from .population import reweight_population as reweight_population
 from .seeding import derive_generation_seed as derive_generation_seed
-from .selection import (
-    sel_nsga_3 as sel_nsga_3,
-    sel_random as sel_random,
-    sel_tournament as sel_tournament,
-)
+from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random
 from .statistics import Statistics as Statistics
 from .time_saver import TimeSaver as TimeSaver
 from .timer import Timer as Timer
-from .toolbox import Toolbox as Toolbox, build_toolbox as build_toolbox
+from .toolbox import (
+    SlotName as SlotName,
+    Toolbox as Toolbox,
+    build_toolbox as build_toolbox,
+)
 from .types import (
     CloneMethod as CloneMethod,
     CrossoverOperator as CrossoverOperator,
     FitnessEvaluator as FitnessEvaluator,
     Gene as Gene,
     GenerationStats as GenerationStats,
+    Individual as Individual,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
     MutationOperator as MutationOperator,

@@ -1,41 +1,14 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
-from deap import tools
-
-from .types import Population
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
-    from .types import SelectionOperator
-
-
-def sel_tournament(
-    tournament_size: int,
-    fitness_attribute: str = "fitness",
-) -> SelectionOperator:
-    typed_sel_tournament = cast(
-        Callable[[Population, int, int, str], Population],
-        tools.selTournament,
-    )
-
-    def sel_tournament_wrapper(
-        population: Population,
-        k: int,
-    ) -> Population:
-        return typed_sel_tournament(
-            population,
-            k,
-            tournament_size,
-            fitness_attribute,
-        )
-
-    return sel_tournament_wrapper
+    from .types import Population, SelectionOperator
 
 
 _DOMINANCE_CHUNK_SIZE = 64
