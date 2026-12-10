@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
-from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
     clamp_and_repair_genome,
@@ -11,14 +10,12 @@ from asian_asteroid_destroyers.chromosomes import (
     create_geometry_repair_maps,
 )
 
-from .individual import Individual
-
 if TYPE_CHECKING:
     import numpy.typing as npt
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
-    from .types import CrossoverOperator
+    from .types import CrossoverOperator, Individual
 
 
 def cx_fuzzy_blend(
@@ -160,18 +157,3 @@ def cx_fuzzy_blend(
         return individual_1, individual_2
 
     return cx_fuzzy_blend_wrapper
-
-
-def cx_two_point() -> CrossoverOperator:
-    typed_cx_two_point = cast(
-        Callable[[Individual, Individual], tuple[Individual, Individual]],
-        tools.cxTwoPoint,
-    )
-
-    def cx_two_point_wrapper(
-        individual_1: Individual,
-        individual_2: Individual,
-    ) -> tuple[Individual, Individual]:
-        return typed_cx_two_point(individual_1, individual_2)
-
-    return cx_two_point_wrapper
