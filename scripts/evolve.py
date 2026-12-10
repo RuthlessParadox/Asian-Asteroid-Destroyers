@@ -7,7 +7,7 @@ import dill
 import numpy as np
 
 from asian_asteroid_destroyers.chromosomes import (
-    clamp_genome_values_in_place,
+    clamp_and_repair_genome,
     create_gate_indices,
     create_geometry_repair_maps,
     flatten_chromosome,
@@ -129,7 +129,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         else:
             genes = rng.uniform(-1.0, 1.0, size=flat_genes_length)
 
-        clamp_genome_values_in_place(
+        clamp_and_repair_genome(
             genes,
             gate_indices,
             triangular_array,

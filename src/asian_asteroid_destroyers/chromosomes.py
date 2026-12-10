@@ -28,11 +28,9 @@ __all__ = [
     "hydrate_chromosome_blueprint",
     "create_geometry_repair_maps",
     "create_gate_indices",
-    "clamp_gate_array_in_place",
     "clamp_gate_genes",
-    "repair_geometry_array_in_place",
-    "repair_geometry_invariants",
-    "clamp_genome_values_in_place",
+    "repair_geometric_invariants",
+    "clamp_and_repair_genome",
     "get_default_controller_template",
 ]
 
@@ -445,7 +443,7 @@ def create_gate_indices(
     return np.array(gate_indices, dtype=np.intp)
 
 
-def clamp_gate_array_in_place(
+def clamp_gate_genes(
     genes: npt.NDArray[np.float64],
     gate_indices: npt.NDArray[np.intp],
 ) -> None:
@@ -454,17 +452,7 @@ def clamp_gate_array_in_place(
         genes[gate_indices] = np.clip(genes[gate_indices], 0.0, 1.0)
 
 
-def clamp_gate_genes(
-    flat_genes: Sequence[float],
-    gate_indices: npt.NDArray[np.intp],
-) -> FlatGenome:
-    """Clamps `activation_gate` genes in a flat genome sequence to `[0.0, 1.0]`."""
-    genes = np.array(flat_genes, dtype=np.float64)
-    clamp_gate_array_in_place(genes, gate_indices)
-    return genes.tolist()  # pyright: ignore[reportAny]
-
-
-def repair_geometry_array_in_place(
+def repair_geometric_invariants(
     genes: npt.NDArray[np.float64],
     triangular_array: npt.NDArray[np.intp],
     trapezoidal_array: npt.NDArray[np.intp],
@@ -482,24 +470,7 @@ def repair_geometry_array_in_place(
                 )
 
 
-def repair_geometry_invariants(
-    flat_genes: Sequence[float],
-    triangular_array: npt.NDArray[np.intp],
-    trapezoidal_array: npt.NDArray[np.intp],
-    min_width: float = 0.05,
-) -> FlatGenome:
-    """Enforces non-decreasing ordering with a minimum spacing across MF vertices."""
-    genes = np.array(flat_genes, dtype=np.float64)
-    repair_geometry_array_in_place(
-        genes,
-        triangular_array,
-        trapezoidal_array,
-        min_width=min_width,
-    )
-    return genes.tolist()  # pyright: ignore[reportAny]
-
-
-def clamp_genome_values_in_place(
+def clamp_and_repair_genome(
     genes: npt.NDArray[np.float64],
     gate_indices: npt.NDArray[np.intp],
     triangular_array: npt.NDArray[np.intp],
@@ -512,13 +483,13 @@ def clamp_genome_values_in_place(
     """Clamps gene magnitudes, repairs MF vertex order, and clamps gates."""
     if genes.size > 0:
         _ = np.clip(genes, param_min, param_max, out=genes)
-    repair_geometry_array_in_place(
+    repair_geometric_invariants(
         genes,
         triangular_array,
         trapezoidal_array,
         min_width=min_width,
     )
-    clamp_gate_array_in_place(genes, gate_indices)
+    clamp_gate_genes(genes, gate_indices)
 
 
 def get_default_controller_template() -> ControllerChromosome:

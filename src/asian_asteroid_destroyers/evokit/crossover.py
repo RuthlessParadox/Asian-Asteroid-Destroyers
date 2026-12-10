@@ -6,7 +6,7 @@ import numpy as np
 from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
-    clamp_genome_values_in_place,
+    clamp_and_repair_genome,
     create_gate_indices,
     create_geometry_repair_maps,
 )
@@ -147,7 +147,7 @@ def cx_fuzzy_blend(
                 output_2[rule_swap_indices] = array_1[rule_swap_indices]
 
         for output_array in (output_1, output_2):
-            clamp_genome_values_in_place(
+            clamp_and_repair_genome(
                 output_array,
                 gate_indices,
                 triangular_array,

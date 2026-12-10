@@ -7,7 +7,7 @@ import numpy as np
 from deap import tools
 
 from asian_asteroid_destroyers.chromosomes import (
-    clamp_genome_values_in_place,
+    clamp_and_repair_genome,
     create_gate_indices,
     create_geometry_repair_maps,
     flatten_chromosome,
@@ -56,7 +56,7 @@ def mut_fuzzy_gaussian(
                 flipped_indices = gate_indices[flip_mask]
                 genes[flipped_indices] = 1.0 - genes[flipped_indices]
 
-        clamp_genome_values_in_place(
+        clamp_and_repair_genome(
             genes,
             gate_indices,
             triangular_array,
