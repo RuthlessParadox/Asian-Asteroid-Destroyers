@@ -8,8 +8,9 @@ from asian_asteroid_destroyers.chromosomes import hydrate_chromosome_blueprint
 from asian_asteroid_destroyers.controllers import FuzzyController
 from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
 from asian_asteroid_destroyers.scenarios import (
-    load_root_json_schema,
-    load_scenario_suite,
+    ScenarioConfig,
+    build_scenario_suite,
+    load_scenario_suite_schema,
 )
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.evokit import Individual
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
-    from asian_asteroid_destroyers.scenarios import RootJsonSchema
+    from asian_asteroid_destroyers.scenarios import ScenarioSuiteSchema
 
 __all__ = ["FuzzyFitnessEvaluator"]
 
@@ -27,12 +28,12 @@ __all__ = ["FuzzyFitnessEvaluator"]
 class FuzzyFitnessEvaluator:
     __slots__: tuple[str, ...] = (
         "_template",
-        "_cached_json_data",
+        "_scenario_suite_schema",
         "_environment",
         "_settings",
     )
     _template: Final[ControllerChromosome]
-    _cached_json_data: Final[RootJsonSchema]
+    _scenario_suite_schema: Final[ScenarioSuiteSchema]
     _environment: Final[TrainerEnvironment]
     _settings: Final[KesslerGameSettings]
 
@@ -43,9 +44,11 @@ class FuzzyFitnessEvaluator:
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._template = template
+        self._scenario_suite_schema = load_scenario_suite_schema(
+            profile_path,
+        )
         self._environment = TrainerEnvironment()
         self._settings = settings
-        self._cached_json_data = load_root_json_schema(profile_path)
 
     def evaluate_individual(
         self,
@@ -74,12 +77,12 @@ class FuzzyFitnessEvaluator:
         run_simulation = self._environment.run
 
         for seed_value in seeds:
-            scenarios_pool = load_scenario_suite(
-                {
-                    "json_data": self._cached_json_data,
-                    "seed": seed_value,
-                    "is_deterministic": False,
-                }
+            scenarios_pool = build_scenario_suite(
+                ScenarioConfig(
+                    schema=self._scenario_suite_schema,
+                    seed=seed_value,
+                    is_deterministic=False,
+                ),
             )
             scenario_count = len(scenarios_pool)
             if scenario_count == 0:
