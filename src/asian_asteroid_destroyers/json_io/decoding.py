@@ -20,7 +20,7 @@ def expect_object(value: object, context: str) -> JsonObject:
 def expect_list(value: object, context: str) -> list[object]:
     if not isinstance(value, list):
         raise ValueError(f"Expected JSON list for {context}.")
-    return value  # pyright: ignore[reportUnknownVariableType]
+    return list(value)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def expect_str(value: object, context: str) -> str:
