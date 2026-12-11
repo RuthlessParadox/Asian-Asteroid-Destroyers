@@ -12,9 +12,9 @@ def load_json_file(
     path: str | os.PathLike[str],
     context: str = "JSON file",
 ) -> object:
-    file_path = Path(path)
-    if not file_path.is_file():
-        raise FileNotFoundError(f"{context} not found: {file_path}")
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"{context} not found: {path}")
 
-    with file_path.open(encoding="utf-8") as file:
+    with path.open(encoding="utf-8") as file:
         return json.load(file)  # pyright: ignore[reportAny]
