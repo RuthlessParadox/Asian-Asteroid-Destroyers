@@ -477,7 +477,22 @@ class FuzzyDagExecutor:
 
         max_inputs = self._max_per_asteroid_inputs
         if max_inputs <= 0:
-            return threat_scores, target_scores, None
+            current_batch = self._batch_buffer
+            if (
+                current_batch is None
+                or current_batch.shape[0] < asteroid_count
+            ):
+                previous_rows = (
+                    current_batch.shape[0] if current_batch is not None else 0
+                )
+                new_rows = max(previous_rows * 2, asteroid_count)
+                current_batch = np.empty((new_rows, 0), dtype=np.float64)
+                self._batch_buffer = current_batch
+            return (
+                threat_scores,
+                target_scores,
+                current_batch[:asteroid_count, :0],
+            )
 
         current_batch = self._batch_buffer
         if (
