@@ -903,6 +903,26 @@ _angle_strategy = st.floats(
     allow_nan=False,
     allow_infinity=False,
 )
+_meaningful_offset_strategy = st.one_of(
+    st.floats(
+        min_value=-400.0,
+        max_value=-1e-5,
+        allow_nan=False,
+        allow_infinity=False,
+    ),
+    st.floats(
+        min_value=1e-5,
+        max_value=400.0,
+        allow_nan=False,
+        allow_infinity=False,
+    ),
+)
+_shift_strategy = st.floats(
+    min_value=-500.0,
+    max_value=500.0,
+    allow_nan=False,
+    allow_infinity=False,
+)
 
 
 @given(
@@ -974,30 +994,10 @@ def test_property_angles_wrapped_distance_and_feature_bounds(
 
 
 @given(
-    relative_dx=st.floats(
-        min_value=-400.0,
-        max_value=400.0,
-        allow_nan=False,
-        allow_infinity=False,
-    ),
-    relative_dy=st.floats(
-        min_value=-400.0,
-        max_value=400.0,
-        allow_nan=False,
-        allow_infinity=False,
-    ),
-    shift_x=st.floats(
-        min_value=-500.0,
-        max_value=500.0,
-        allow_nan=False,
-        allow_infinity=False,
-    ),
-    shift_y=st.floats(
-        min_value=-500.0,
-        max_value=500.0,
-        allow_nan=False,
-        allow_infinity=False,
-    ),
+    relative_dx=_meaningful_offset_strategy,
+    relative_dy=_meaningful_offset_strategy,
+    shift_x=_shift_strategy,
+    shift_y=_shift_strategy,
 )
 @settings(max_examples=50, deadline=None)
 def test_property_non_wrapping_translation_invariance(
@@ -1051,3 +1051,41 @@ def test_property_non_wrapping_translation_invariance(
         closing_a,
         abs=1e-6,
     )
+
+
+@pytest.mark.parametrize(
+    ("relative_dx", "relative_dy", "shift_x", "shift_y"),
+    [
+        (1e-12, 1e-12, 0.0, 24.0),
+        (0.0, 1e-12, 0.0, 24.0),
+        (1e-12, 0.0, -350.0, 420.0),
+    ],
+)
+def test_near_coincident_translation_remains_finite_and_bounded(
+    relative_dx: float,
+    relative_dy: float,
+    shift_x: float,
+    shift_y: float,
+) -> None:
+    engine = TargetingEngine()
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(1000.0 + shift_x, 1000.0 + shift_y),
+        heading=30.0,
+    )
+    asteroid = _make_asteroid_entry(
+        position=(
+            1000.0 + shift_x + relative_dx,
+            1000.0 + shift_y + relative_dy,
+        ),
+        velocity=(-25.0, 40.0),
+        size=3,
+        radius=15.0,
+    )
+    _ = _update_sa(sa, ship, asteroids=[asteroid], map_size=(4000, 4000))
+    kinematics = engine.compute_kinematics(sa)
+
+    assert math.isfinite(kinematics.wrapped_distances.item(0))
+    assert kinematics.wrapped_distances.item(0) >= 0.0
+    assert -180.0 <= kinematics.wrapped_bearings_degrees.item(0) <= 180.0
+    assert math.isfinite(kinematics.closing_speeds.item(0))
