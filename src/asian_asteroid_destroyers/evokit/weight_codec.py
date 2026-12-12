@@ -26,6 +26,9 @@ def _encode_hex_weight(weight: float) -> str:
 
 
 def _decode_hex_weight(encoded: str) -> float:
+    if not encoded:
+        raise ValueError("Encoded weight token cannot be empty")
+
     current = encoded
     sign = "-" if current.startswith("n") else ""
     if sign:
@@ -66,6 +69,7 @@ def reconstruct_weights(name: str, prefix: str = "") -> tuple[float, ...]:
     raw = name.removeprefix(prefix) if prefix else name
     if raw == "":
         return ()
-    return tuple(
-        _decode_hex_weight(token) for token in raw.split(_WEIGHT_SEPARATOR)
-    )
+    tokens = raw.split(_WEIGHT_SEPARATOR)
+    if any(token == "" for token in tokens):
+        raise ValueError(f"Malformed weight sequence in name: {name!r}")
+    return tuple(_decode_hex_weight(token) for token in tokens)
