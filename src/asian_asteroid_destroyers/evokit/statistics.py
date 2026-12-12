@@ -158,10 +158,10 @@ class Statistics:
             signs: tuple[float, ...] | None = None
             if self._weight_aligned:
                 weights = individual.fitness.weights
-                if not weights or len(weights) != len(values):
+                if not weights:
                     raise ValueError(
                         "Weight-aligned statistics require non-empty fitness "
-                        + "weights matching fitness values length."
+                        + "weights."
                     )
                 if any(weight == 0.0 for weight in weights):
                     raise ValueError(
