@@ -13,6 +13,9 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
     depend on external/aggregated context keys or on outputs produced by
     *earlier* nodes in `chromosome.nodes`.
     """
+    all_node_names: set[str] = {
+        node.name for node in chromosome.nodes if node.name
+    }
     seen_nodes: set[str] = set()
     seen_roles: set[NodeRole] = set()
 
@@ -33,6 +36,18 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
                 raise ValueError(
                     f"Node '{node.name}' with role '{role}' must have "
                     + f"scope='per_asteroid', got scope='{node.scope}'."
+                )
+
+        if node.name in node.input_keys:
+            raise ValueError(
+                f"Node '{node.name}' cannot reference itself in input_keys."
+            )
+        for input_key in node.input_keys:
+            if input_key in all_node_names and input_key not in seen_nodes:
+                raise ValueError(
+                    f"Node '{node.name}' references later or unvisited node "
+                    + f"'{input_key}' in input_keys; nodes must be "
+                    + "topologically ordered."
                 )
 
         subsystem = node.subsystem
