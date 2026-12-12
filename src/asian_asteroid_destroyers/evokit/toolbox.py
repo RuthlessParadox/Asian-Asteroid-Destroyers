@@ -188,6 +188,9 @@ def _get_default_individual_factory(
     individual_class: type[Individual],
     gene_size: int,
 ) -> IndividualGenerator:
+    if gene_size < 0:
+        raise ValueError(f"'gene_size' must be non-negative, got {gene_size}.")
+
     def default_individual_factory() -> Individual:
         return individual_class(random.random() for _ in range(gene_size))
 
@@ -198,6 +201,10 @@ def _get_default_population_factory(
     toolbox: Toolbox,
 ) -> PopulationGenerator:
     def default_population_factory(n: int) -> Population:
+        if n < 0:
+            raise ValueError(
+                f"Population size 'n' must be non-negative, got {n}."
+            )
         return [toolbox.individual() for _ in range(n)]
 
     return default_population_factory
@@ -223,6 +230,10 @@ def build_toolbox(
         if gene_size is None:
             raise ValueError(
                 "Either 'individual_factory' or 'gene_size' must be provided."
+            )
+        if gene_size < 0:
+            raise ValueError(
+                f"'gene_size' must be non-negative, got {gene_size}."
             )
         individual_class = get_individual_class(weights)
         resolved_individual_factory = _get_default_individual_factory(
