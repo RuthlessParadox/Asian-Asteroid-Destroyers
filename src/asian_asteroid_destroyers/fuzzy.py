@@ -156,7 +156,7 @@ class TSKInferenceEngine:
             for (
                 input_index,
                 left,
-                center,
+                _center,
                 right,
                 inverse_left,
                 inverse_right,
@@ -165,10 +165,14 @@ class TSKInferenceEngine:
                 if x <= left or x >= right:
                     firing = 0.0
                     break
-                if x < center:
-                    firing *= (x - left) * inverse_left
-                else:
-                    firing *= (right - x) * inverse_right
+                rise = (x - left) * inverse_left
+                fall = (right - x) * inverse_right
+                membership = min(rise, fall)
+                if membership <= 0.0:
+                    firing = 0.0
+                    break
+                if membership < 1.0:
+                    firing *= membership
 
             if firing == 0.0:
                 continue
@@ -176,8 +180,8 @@ class TSKInferenceEngine:
             for (
                 input_index,
                 left_base,
-                left_peak,
-                right_peak,
+                _left_peak,
+                _right_peak,
                 right_base,
                 inverse_left,
                 inverse_right,
@@ -186,10 +190,14 @@ class TSKInferenceEngine:
                 if x <= left_base or x >= right_base:
                     firing = 0.0
                     break
-                if x < left_peak:
-                    firing *= (x - left_base) * inverse_left
-                elif x > right_peak:
-                    firing *= (right_base - x) * inverse_right
+                rise = (x - left_base) * inverse_left
+                fall = (right_base - x) * inverse_right
+                membership = min(rise, 1.0, fall)
+                if membership <= 0.0:
+                    firing = 0.0
+                    break
+                if membership < 1.0:
+                    firing *= membership
 
             if firing == 0.0:
                 continue
