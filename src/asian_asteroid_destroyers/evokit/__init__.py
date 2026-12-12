@@ -12,8 +12,6 @@ from .fitness import (
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
     get_fitness_class as get_fitness_class,
-    is_dynamic_fitness_name as is_dynamic_fitness_name,
-    reconstruct_fitness_weights as reconstruct_fitness_weights,
 )
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
@@ -25,8 +23,6 @@ from .individual import (
     DYNAMIC_INDIVIDUAL_PREFIX as DYNAMIC_INDIVIDUAL_PREFIX,
     clear_individual_cache as clear_individual_cache,
     get_individual_class as get_individual_class,
-    is_dynamic_individual_name as is_dynamic_individual_name,
-    reconstruct_individual_weights as reconstruct_individual_weights,
 )
 from .logbook import Logbook as Logbook
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
@@ -54,4 +50,7 @@ from .types import (
     PopulationGenerator as PopulationGenerator,
     SelectionOperator as SelectionOperator,
 )
-from .weight_naming import get_clean_weight_string as get_clean_weight_string
+from .weight_codec import (
+    get_clean_weight_string as get_clean_weight_string,
+    reconstruct_weights as reconstruct_weights,
+)
