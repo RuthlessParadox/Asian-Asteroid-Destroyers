@@ -29,7 +29,13 @@ from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
 from .recorder import InputT as InputT, Recorder as Recorder, RowT as RowT
 from .seeding import derive_generation_seed as derive_generation_seed
 from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random
-from .statistics import Statistics as Statistics
+from .statistics import (
+    PopulationMetric as PopulationMetric,
+    Statistics as Statistics,
+    StatReducerName as StatReducerName,
+    StatRow as StatRow,
+    StatScalar as StatScalar,
+)
 from .time_saver import TimeSaver as TimeSaver
 from .timer import Timer as Timer
 from .toolbox import (
@@ -42,7 +48,6 @@ from .types import (
     CrossoverOperator as CrossoverOperator,
     FitnessEvaluator as FitnessEvaluator,
     Gene as Gene,
-    GenerationStats as GenerationStats,
     Individual as Individual,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,

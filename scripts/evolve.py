@@ -42,7 +42,19 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from asian_asteroid_destroyers.config import EvolutionArgs
-    from asian_asteroid_destroyers.evokit import Individual, TrainingResult
+    from asian_asteroid_destroyers.evokit import (
+        Individual,
+        Population,
+        TrainingResult,
+    )
+
+_OBJECTIVE_NAMES: tuple[str, str, str, str] = (
+    "hit_fraction",
+    "accuracy",
+    "survival_fraction",
+    "deaths",
+)
+_DEATHS_OBJECTIVE_INDEX = 3
 
 
 class _MultiprocessingEvaluationWorker:
@@ -60,6 +72,33 @@ class _MultiprocessingEvaluationWorker:
         return self.evaluator.evaluate_individual(individual, evaluation_seed)
 
 
+def _zero_death_fraction(population: Population) -> float:
+    if not population:
+        raise ValueError(
+            "Cannot compute zero_death_fraction for an empty population."
+        )
+
+    zero_death_count = 0
+    for individual in population:
+        values = individual.fitness.values
+        if not individual.fitness.valid or values is None:
+            raise ValueError(
+                "Cannot compute zero_death_fraction from an individual "
+                + "without valid fitness values."
+            )
+        try:
+            deaths = values[_DEATHS_OBJECTIVE_INDEX]
+        except IndexError as error:
+            raise IndexError(
+                f"Objective index {_DEATHS_OBJECTIVE_INDEX} is out of bounds "
+                + f"for fitness with {len(values)} values."
+            ) from error
+        if deaths == 0.0:
+            zero_death_count += 1
+
+    return zero_death_count / len(population)
+
+
 def _run_evolution(args: EvolutionArgs) -> None:
     dill.settings["recurse"] = True
 
@@ -67,6 +106,12 @@ def _run_evolution(args: EvolutionArgs) -> None:
     baseline_genes = np.asarray(flatten_chromosome(template), dtype=np.float64)
     flat_genes_length = baseline_genes.size
     weights = (1.0, 1.0, 1.0, -1.0)
+
+    statistics = Statistics(
+        objective_names=_OBJECTIVE_NAMES,
+        extra_metrics={"zero_death_fraction": _zero_death_fraction},
+    )
+    logbook_schema = statistics.polars_schema()
 
     if args.resume_from is not None:
         data_directory = args.resume_from
@@ -104,7 +149,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
             else int(np.random.default_rng().integers(1, 2**31 - 1))
         )
         rng = np.random.default_rng(master_seed)
-        logbook = Logbook()
+        logbook = Logbook(schema=logbook_schema)
         history_logger = HistoryLogger()
         time_saver = TimeSaver()
         hall_of_fame = ParetoFront(seed=rng)
@@ -156,7 +201,6 @@ def _run_evolution(args: EvolutionArgs) -> None:
         seed=rng,
     )
 
-    statistics = Statistics()
     training_timer = Timer()
     evaluation_worker = _MultiprocessingEvaluationWorker(runtime_evaluator)
 

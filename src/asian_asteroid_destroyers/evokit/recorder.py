@@ -32,12 +32,15 @@ class Recorder(ABC, Generic[InputT, RowT]):
         self._dataframes = []
         self._flush_interval = flush_interval
 
+    def _active_schema(self) -> dict[str, pl.DataType]:
+        return self._expected_schema()
+
     @property
     def dataframe(self) -> pl.DataFrame:
         self._compile()
 
         if not self._dataframes:
-            return pl.DataFrame(schema=self._expected_schema())
+            return pl.DataFrame(schema=self._active_schema())
 
         return pl.concat(self._dataframes, how="vertical")
 
@@ -71,7 +74,7 @@ class Recorder(ABC, Generic[InputT, RowT]):
 
         new_chunk = pl.DataFrame(
             self._buffer,
-            schema=self._expected_schema(),
+            schema=self._active_schema(),
         )
 
         self._dataframes.append(new_chunk)
