@@ -13,7 +13,7 @@ def _encode_hex_weight(weight: float) -> str:
     mantissa, exponent = hex_str.split("p", maxsplit=1)
     if mantissa.startswith("0x"):
         mantissa = mantissa[2:]
-    mantissa_clean = mantissa.replace(".", "d")
+    mantissa_clean = mantissa.replace(".", "z")
 
     exponent_sign = "p"
     exponent_digits = exponent
@@ -37,7 +37,7 @@ def _decode_hex_weight(encoded: str) -> float:
         current = current[1:]
 
     mantissa_clean, exponent_encoded = current.split("x", maxsplit=1)
-    mantissa = f"0x{mantissa_clean.replace('d', '.')}"
+    mantissa = f"0x{mantissa_clean.replace('z', '.')}"
 
     if exponent_encoded.startswith("m"):
         exponent_sign = "-"
