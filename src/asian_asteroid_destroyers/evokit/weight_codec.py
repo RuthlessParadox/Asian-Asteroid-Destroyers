@@ -1,10 +1,27 @@
 _WEIGHT_SEPARATOR = "__"
 
+_SPECIAL_ENCODE_MAP = {
+    "inf": "inf",
+    "-inf": "ninf",
+    "nan": "nan",
+    "-nan": "nnan",
+}
+
+_SPECIAL_DECODE_MAP = {
+    "inf": "inf",
+    "ninf": "-inf",
+    "nan": "nan",
+    "nnan": "-nan",
+}
+
 
 def _encode_hex_weight(weight: float) -> str:
     if type(weight) is not float:
         raise TypeError(f"Expected native float, got {type(weight).__name__}")
     hex_str = weight.hex()
+    if hex_str in _SPECIAL_ENCODE_MAP:
+        return _SPECIAL_ENCODE_MAP[hex_str]
+
     sign_prefix = ""
     if hex_str.startswith("-"):
         sign_prefix = "n"
@@ -30,6 +47,9 @@ def _encode_hex_weight(weight: float) -> str:
 def _decode_hex_weight(encoded: str) -> float:
     if not encoded:
         raise ValueError("Encoded weight token cannot be empty")
+
+    if encoded in _SPECIAL_DECODE_MAP:
+        return float.fromhex(_SPECIAL_DECODE_MAP[encoded])
 
     current = encoded
     sign = "-" if current.startswith("n") else ""
