@@ -26,6 +26,7 @@ from .individual import (
 )
 from .logbook import Logbook as Logbook
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
+from .recorder import InputT as InputT, Recorder as Recorder, RowT as RowT
 from .seeding import derive_generation_seed as derive_generation_seed
 from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random
 from .statistics import Statistics as Statistics

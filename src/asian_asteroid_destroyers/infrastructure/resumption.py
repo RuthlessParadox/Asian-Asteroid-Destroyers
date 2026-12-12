@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import gzip
 import importlib
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
 import polars as pl
@@ -14,20 +14,13 @@ from asian_asteroid_destroyers.evokit import (
     TrainingResult,
 )
 
-from .checkpointing import (
-    EMERGENCY_HISTORY_FILENAME,
-    EMERGENCY_LOGBOOK_FILENAME,
-    EMERGENCY_TIMES_FILENAME,
-    get_periodic_history_filename,
-    get_periodic_logbook_filename,
-    get_periodic_times_filename,
-)
 from .parsing import extract_generation_number
 from .unpickling import MainHydratingUnpickler
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
     PERIODIC_RUNTIME_PATTERN,
     POINTER_FILENAME,
+    RECORDER_ARTIFACTS,
 )
 
 if TYPE_CHECKING:
@@ -36,6 +29,7 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import EvolutionAlgorithm
 
     from .checkpointing import CheckpointPayload
+    from .workspace import ArtifactMode, PersistableRecorder, RecorderSlot
 
 
 class ResumptionWorkspace(NamedTuple):
@@ -44,6 +38,13 @@ class ResumptionWorkspace(NamedTuple):
     saved_state: TrainingResult
     rng: np.random.Generator
     master_seed: int
+
+
+_RECORDER_FACTORIES: dict[RecorderSlot, Callable[[], PersistableRecorder]] = {
+    "logbook": Logbook,
+    "history_logger": HistoryLogger,
+    "time_saver": TimeSaver,
+}
 
 
 def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
@@ -56,6 +57,23 @@ def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
             "Failed to dynamically import the target evolution module "
             + f"from checkpoint: {path_str}"
         ) from error
+
+
+def _hydrate_recorder(
+    artifact_path: Path,
+    factory: Callable[[], PersistableRecorder],
+) -> PersistableRecorder | None:
+    if not artifact_path.exists():
+        return None
+
+    recorder = factory()
+    dataframe = pl.read_parquet(
+        artifact_path,  # type: ignore[arg-type]
+        memory_map=True,  # type: ignore[arg-type]
+        low_memory=True,  # type: ignore[arg-type]
+    )
+    recorder.hydrate(dataframe)
+    return recorder
 
 
 def load_resumption_workspace(
@@ -90,53 +108,38 @@ def load_resumption_workspace(
     algorithm = _load_algorithm(payload["algorithm_path"])
     last_generation = payload["generation"]
 
-    if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME:
-        logbook_path = experiment_directory / EMERGENCY_LOGBOOK_FILENAME
-        history_path = experiment_directory / EMERGENCY_HISTORY_FILENAME
-        times_path = experiment_directory / EMERGENCY_TIMES_FILENAME
-    else:
-        logbook_path = experiment_directory / get_periodic_logbook_filename(
-            last_generation,
+    mode: ArtifactMode = (
+        "emergency"
+        if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME
+        else "periodic"
+    )
+    generation_arg = last_generation if mode == "periodic" else None
+
+    hydrated_recorders: dict[RecorderSlot, PersistableRecorder | None] = {
+        "logbook": None,
+        "history_logger": None,
+        "time_saver": None,
+    }
+    for spec in RECORDER_ARTIFACTS:
+        artifact_path = spec.path(
+            experiment_directory,
+            mode,
+            generation=generation_arg,
         )
-        history_path = experiment_directory / get_periodic_history_filename(
-            last_generation,
-        )
-        times_path = experiment_directory / get_periodic_times_filename(
-            last_generation,
+        hydrated_recorders[spec.slot] = _hydrate_recorder(
+            artifact_path,
+            _RECORDER_FACTORIES[spec.slot],
         )
 
-    rebuilt_logbook = None
-    if logbook_path.exists():
-        rebuilt_logbook = Logbook()
-        rebuilt_logbook.hydrate(
-            pl.read_parquet(
-                logbook_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
+    rebuilt_logbook = hydrated_recorders["logbook"]
+    rebuilt_history = hydrated_recorders["history_logger"]
+    rebuilt_times = hydrated_recorders["time_saver"]
 
-    rebuilt_history = None
-    if history_path.exists():
-        rebuilt_history = HistoryLogger()
-        rebuilt_history.hydrate(
-            pl.read_parquet(
-                history_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
-
-    rebuilt_times = None
-    if times_path.exists():
-        rebuilt_times = TimeSaver()
-        rebuilt_times.hydrate(
-            pl.read_parquet(
-                times_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
+    assert isinstance(rebuilt_logbook, Logbook) or rebuilt_logbook is None
+    assert (
+        isinstance(rebuilt_history, HistoryLogger) or rebuilt_history is None
+    )
+    assert isinstance(rebuilt_times, TimeSaver) or rebuilt_times is None
 
     hydrated_state = TrainingResult(
         final_population=payload["final_population"],

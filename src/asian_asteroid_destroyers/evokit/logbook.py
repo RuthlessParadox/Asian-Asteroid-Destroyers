@@ -1,19 +1,20 @@
-from __future__ import annotations
-
-from collections.abc import Mapping
-from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TypedDict, get_type_hints
 
 import polars as pl
 from typing_extensions import override
 
+from .recorder import Recorder
 from .types import GenerationStats
 
-if TYPE_CHECKING:
-    import os
 
-_LogValue = int | float
-_LogRow = Mapping[str, _LogValue]
+class _LogRow(TypedDict):
+    generation: int
+    max_fitness: float
+    min_fitness: float
+    mean_fitness: float
+    median_fitness: float
+    std_fitness: float
+
 
 _TYPE_MAPPING: dict[type, pl.DataType] = {
     int: pl.Int64(),
@@ -23,84 +24,43 @@ _TYPE_MAPPING: dict[type, pl.DataType] = {
 }
 
 
-class Logbook:
-    __slots__: tuple[str, ...] = ("_buffer", "_dataframes", "_flush_interval")
-    _buffer: list[_LogRow]
-    _dataframes: list[pl.DataFrame]
-    _flush_interval: int
+class Logbook(Recorder[GenerationStats, _LogRow]):
+    __slots__: tuple[str, ...] = ()
 
-    def __init__(self, flush_interval: int = 100) -> None:
-        if flush_interval <= 0:
-            raise ValueError(
-                "'flush_interval' must be a positive integer. "
-                + f"Got: {flush_interval}"
-            )
-        self._buffer = []
-        self._dataframes = []
-        self._flush_interval = flush_interval
-
-    @property
-    def dataframe(self) -> pl.DataFrame:
-        self._compile()
-
-        if not self._dataframes:
-            return pl.DataFrame(schema=self._get_expected_schema())
-
-        return pl.concat(self._dataframes, how="vertical")
-
-    def record(self, generation: int, stats: GenerationStats) -> None:
-        stats_map = cast(Mapping[str, _LogValue], stats)
-        self._buffer.append(
+    @override
+    def record(self, generation: int, source: GenerationStats) -> None:
+        self._append_row(
             {
                 "generation": generation,
-                **stats_map,
+                "max_fitness": source["max_fitness"],
+                "min_fitness": source["min_fitness"],
+                "mean_fitness": source["mean_fitness"],
+                "median_fitness": source["median_fitness"],
+                "std_fitness": source["std_fitness"],
             }
         )
 
-        if len(self._buffer) >= self._flush_interval:
-            self._compile()
-
-    def save_parquet(self, file_path: str | os.PathLike[str]) -> None:
-        self.dataframe.write_parquet(  # type: ignore[PyTypeChecker]
-            Path(file_path),
-            compression="zstd",
-            compression_level=3,
-        )
-
-    def hydrate(self, dataframe: pl.DataFrame) -> None:
-        self._compile()
-        self._dataframes = [dataframe]
-
-    @staticmethod
-    def _get_expected_schema() -> dict[str, pl.DataType]:
+    @classmethod
+    @override
+    def _expected_schema(cls) -> dict[str, pl.DataType]:
         schema: dict[str, pl.DataType] = {"generation": pl.Int64()}
 
-        generation_stats_annotations: dict[str, type] = (
-            GenerationStats.__annotations__
-        )
-        for field_name, python_type in generation_stats_annotations.items():
-            polars_type = _TYPE_MAPPING.get(python_type)
+        type_hints = get_type_hints(GenerationStats)
+        for (
+            field_name,
+            resolved_type,  # pyright: ignore[reportAny]
+        ) in type_hints.items():
+            if not isinstance(resolved_type, type):
+                raise TypeError(
+                    f"Unsupported annotation '{resolved_type!r}' detected on "
+                    + f"GenerationStats field '{field_name}'."
+                )
+            polars_type = _TYPE_MAPPING.get(resolved_type)
             if polars_type is None:
                 raise TypeError(
-                    f"Unsupported type '{python_type.__name__}' detected on "
+                    f"Unsupported type '{resolved_type.__name__}' detected on "
                     + f"GenerationStats field '{field_name}'."
                 )
             schema[field_name] = polars_type
 
         return schema
-
-    def _compile(self) -> None:
-        if not self._buffer:
-            return
-
-        new_chunk = pl.DataFrame(
-            self._buffer,
-            schema=self._get_expected_schema(),
-        )
-
-        self._dataframes.append(new_chunk)
-        self._buffer.clear()
-
-    @override
-    def __str__(self) -> str:
-        return str(self.dataframe)

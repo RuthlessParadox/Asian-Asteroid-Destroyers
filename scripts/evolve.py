@@ -33,6 +33,7 @@ from asian_asteroid_destroyers.evokit import (
 from asian_asteroid_destroyers.infrastructure import (
     EmergencySaver,
     create_experiment_directory,
+    iter_active_recorders,
     load_resumption_workspace,
     make_checkpoint_saver,
 )
@@ -214,21 +215,9 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
     print("\nEvolutionary horizon run successfully finished.")
 
-    final_logbook = final_result.logbook
-    if final_logbook is not None:
-        final_logbook.save_parquet(
-            data_directory / "final_logbook.parquet",
-        )
-    final_history_logger = final_result.history_logger
-    if final_history_logger is not None:
-        final_history_logger.save_parquet(
-            data_directory / "final_history.parquet",
-        )
-    final_time_saver = final_result.time_saver
-    if final_time_saver is not None:
-        final_time_saver.save_parquet(
-            data_directory / "final_times.parquet",
-        )
+    for spec, recorder in iter_active_recorders(final_result):
+        recorder.save_parquet(spec.path(data_directory, "final"))
+
     print("Final run assets secured to disk.")
 
 

@@ -1,9 +1,93 @@
+from __future__ import annotations
+
 import datetime
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from asian_asteroid_destroyers.evokit import HistoryLogger, Logbook, TimeSaver
+
+if TYPE_CHECKING:
+    from asian_asteroid_destroyers.evokit import TrainingResult
 
 POINTER_FILENAME = "active_checkpoint.txt"
 EMERGENCY_RUNTIME_FILENAME = "emergency_runtime.pkl.gz"
 PERIODIC_RUNTIME_PATTERN = "runtime_gen_*.pkl.gz"
+
+ArtifactMode = Literal["periodic", "emergency", "final"]
+RecorderSlot = Literal["logbook", "history_logger", "time_saver"]
+PersistableRecorder = Logbook | HistoryLogger | TimeSaver
+
+
+@dataclass(frozen=True)
+class RecorderArtifactSpec:
+    slot: RecorderSlot
+    stem: str
+    label: str
+
+    def filename(
+        self,
+        mode: ArtifactMode,
+        generation: int | None = None,
+    ) -> str:
+        if mode == "periodic":
+            if generation is None:
+                raise ValueError(
+                    "Periodic artifact filename requires 'generation'."
+                )
+            return f"{self.stem}_gen_{generation}.parquet"
+        if mode == "emergency":
+            return f"emergency_{self.stem}.parquet"
+        return f"final_{self.stem}.parquet"
+
+    def path(
+        self,
+        directory: Path,
+        mode: ArtifactMode,
+        generation: int | None = None,
+    ) -> Path:
+        return directory / self.filename(mode, generation=generation)
+
+
+RECORDER_ARTIFACTS: tuple[RecorderArtifactSpec, ...] = (
+    RecorderArtifactSpec(
+        slot="logbook",
+        stem="logbook",
+        label="Metrics logbook",
+    ),
+    RecorderArtifactSpec(
+        slot="history_logger",
+        stem="history",
+        label="Hall of fame history",
+    ),
+    RecorderArtifactSpec(
+        slot="time_saver",
+        stem="times",
+        label="Training times",
+    ),
+)
+
+
+def _get_recorder_from_result(
+    result: TrainingResult,
+    slot: RecorderSlot,
+) -> PersistableRecorder | None:
+    if slot == "logbook":
+        return result.logbook
+    if slot == "history_logger":
+        return result.history_logger
+    return result.time_saver
+
+
+def iter_active_recorders(
+    result: TrainingResult,
+) -> list[tuple[RecorderArtifactSpec, PersistableRecorder]]:
+    active: list[tuple[RecorderArtifactSpec, PersistableRecorder]] = []
+    for spec in RECORDER_ARTIFACTS:
+        recorder = _get_recorder_from_result(result, spec.slot)
+        if recorder is not None:
+            active.append((spec, recorder))
+    return active
 
 
 def create_experiment_directory(base_directory: str | Path = "./data") -> Path:

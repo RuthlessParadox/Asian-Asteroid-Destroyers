@@ -10,7 +10,9 @@ from .parsing import extract_generation_number
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
     PERIODIC_RUNTIME_PATTERN,
+    RECORDER_ARTIFACTS,
     get_periodic_runtime_filename,
+    iter_active_recorders,
     update_active_pointer,
 )
 
@@ -28,21 +30,7 @@ if TYPE_CHECKING:
         TrainingResult,
     )
 
-EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
-EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
-EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
-
-
-def get_periodic_logbook_filename(generation: int) -> str:
-    return f"logbook_gen_{generation}.parquet"
-
-
-def get_periodic_history_filename(generation: int) -> str:
-    return f"history_gen_{generation}.parquet"
-
-
-def get_periodic_times_filename(generation: int) -> str:
-    return f"times_gen_{generation}.parquet"
+    from .workspace import ArtifactMode
 
 
 class CheckpointPayload(TypedDict):
@@ -52,6 +40,21 @@ class CheckpointPayload(TypedDict):
     hall_of_fame: HallOfFame | None
     rng_state: Mapping[str, object]
     master_seed: int
+
+
+def _save_recorders_to_directory(
+    directory: Path,
+    state: TrainingResult,
+    mode: ArtifactMode,
+    generation: int | None = None,
+    *,
+    verbose: bool = False,
+) -> None:
+    for spec, recorder in iter_active_recorders(state):
+        target_path = spec.path(directory, mode, generation=generation)
+        recorder.save_parquet(target_path)
+        if verbose:
+            print(f"   -> {spec.label} saved to: {target_path}")
 
 
 class EmergencySaver:
@@ -104,23 +107,12 @@ class EmergencySaver:
             f"Securing data from generation {self._last_known_generation}..."
         )
 
-        last_known_logbook = self._last_known_state.logbook
-        if last_known_logbook is not None:
-            log_path = self.output_directory / EMERGENCY_LOGBOOK_FILENAME
-            last_known_logbook.save_parquet(log_path)
-            print(f"   -> Metrics logbook saved to: {log_path}")
-
-        last_known_history_logger = self._last_known_state.history_logger
-        if last_known_history_logger is not None:
-            history_path = self.output_directory / EMERGENCY_HISTORY_FILENAME
-            last_known_history_logger.save_parquet(history_path)
-            print(f"   -> Hall of fame history saved to: {history_path}")
-
-        last_known_time_saver = self._last_known_state.time_saver
-        if last_known_time_saver is not None:
-            times_path = self.output_directory / EMERGENCY_TIMES_FILENAME
-            last_known_time_saver.save_parquet(times_path)
-            print(f"   -> Training times saved to: {times_path}")
+        _save_recorders_to_directory(
+            directory=self.output_directory,
+            state=self._last_known_state,
+            mode="emergency",
+            verbose=True,
+        )
 
         runtime_path = self.output_directory / EMERGENCY_RUNTIME_FILENAME
         payload_data: CheckpointPayload = {
@@ -163,23 +155,13 @@ def make_checkpoint_saver(
         if generation % save_interval == 0:
             print(f"Saving periodic checkpoint for generation {generation}...")
 
-            current_logbook = current_state.logbook
-            if current_logbook is not None:
-                current_logbook.save_parquet(
-                    path / get_periodic_logbook_filename(generation)
-                )
-
-            current_history_logger = current_state.history_logger
-            if current_history_logger is not None:
-                current_history_logger.save_parquet(
-                    path / get_periodic_history_filename(generation)
-                )
-
-            current_time_saver = current_state.time_saver
-            if current_time_saver is not None:
-                current_time_saver.save_parquet(
-                    path / get_periodic_times_filename(generation)
-                )
+            _save_recorders_to_directory(
+                directory=path,
+                state=current_state,
+                mode="periodic",
+                generation=generation,
+                verbose=False,
+            )
 
             runtime_name = get_periodic_runtime_filename(generation)
             runtime_path = path / runtime_name
@@ -218,9 +200,10 @@ def make_checkpoint_saver(
 def _safely_delete_generation_files(directory: Path, generation: int) -> None:
     targets = [
         directory / get_periodic_runtime_filename(generation),
-        directory / get_periodic_logbook_filename(generation),
-        directory / get_periodic_history_filename(generation),
-        directory / get_periodic_times_filename(generation),
+        *(
+            spec.path(directory, "periodic", generation=generation)
+            for spec in RECORDER_ARTIFACTS
+        ),
     ]
     for target in targets:
         try:
