@@ -639,6 +639,7 @@ def test_time_saver_gated_on_training_timer() -> None:
     assert time_saver.dataframe.height == 0
 
 
+@pytest.mark.slow
 def test_multi_worker_pool_execution() -> None:
     toolbox = _make_toolbox()
     result = run_nsga_evolution(
