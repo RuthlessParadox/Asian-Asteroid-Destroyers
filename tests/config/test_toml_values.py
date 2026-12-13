@@ -10,6 +10,9 @@ from asian_asteroid_destroyers.config import (
     optional_float,
     optional_int,
     optional_non_empty_str_list,
+    optional_non_negative_float,
+    optional_non_negative_int,
+    optional_positive_int,
     require_bool,
     require_float,
     require_int,
@@ -462,6 +465,62 @@ class TestOptionalGetters:
             _ = optional_int({_KEY: invalid}, _KEY, _TABLE)
         _assert_error_contains_context(exception_info)
 
+    def test_optional_positive_int_none_and_missing(self) -> None:
+        assert optional_positive_int({}, _KEY, _TABLE) is None
+        assert optional_positive_int({_KEY: None}, _KEY, _TABLE) is None
+
+    @pytest.mark.parametrize("value", [1, 2, 100])
+    def test_optional_positive_int_valid(self, value: int) -> None:
+        result = optional_positive_int({_KEY: value}, _KEY, _TABLE)
+        assert result == value
+        assert type(result) is int
+
+    @pytest.mark.parametrize("value", [0, -1, -50])
+    def test_optional_positive_int_rejects_non_positive(
+        self,
+        value: int,
+    ) -> None:
+        with pytest.raises(ValueError) as exception_info:
+            _ = optional_positive_int({_KEY: value}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
+    @pytest.mark.parametrize("invalid", [True, False, 1.0, 1.5, "1", [], {}])
+    def test_optional_positive_int_rejects_bad_types(
+        self,
+        invalid: object,
+    ) -> None:
+        with pytest.raises(TypeError) as exception_info:
+            _ = optional_positive_int({_KEY: invalid}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
+    def test_optional_non_negative_int_none_and_missing(self) -> None:
+        assert optional_non_negative_int({}, _KEY, _TABLE) is None
+        assert optional_non_negative_int({_KEY: None}, _KEY, _TABLE) is None
+
+    @pytest.mark.parametrize("value", [0, 1, 100])
+    def test_optional_non_negative_int_valid(self, value: int) -> None:
+        result = optional_non_negative_int({_KEY: value}, _KEY, _TABLE)
+        assert result == value
+        assert type(result) is int
+
+    @pytest.mark.parametrize("value", [-1, -50])
+    def test_optional_non_negative_int_rejects_negative(
+        self,
+        value: int,
+    ) -> None:
+        with pytest.raises(ValueError) as exception_info:
+            _ = optional_non_negative_int({_KEY: value}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
+    @pytest.mark.parametrize("invalid", [True, False, 0.0, 1.0, "0", [], {}])
+    def test_optional_non_negative_int_rejects_bad_types(
+        self,
+        invalid: object,
+    ) -> None:
+        with pytest.raises(TypeError) as exception_info:
+            _ = optional_non_negative_int({_KEY: invalid}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
     def test_optional_float_none_missing_and_valid(self) -> None:
         assert optional_float({}, _KEY, _TABLE) is None
         assert optional_float({_KEY: None}, _KEY, _TABLE) is None
@@ -472,6 +531,57 @@ class TestOptionalGetters:
     def test_optional_float_rejects_invalid(self, invalid: object) -> None:
         with pytest.raises(TypeError) as exception_info:
             _ = optional_float({_KEY: invalid}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
+    def test_optional_non_negative_float_none_and_missing(self) -> None:
+        assert optional_non_negative_float({}, _KEY, _TABLE) is None
+        assert optional_non_negative_float({_KEY: None}, _KEY, _TABLE) is None
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            (0, 0.0),
+            (0.0, 0.0),
+            (-0.0, 0.0),
+            (1, 1.0),
+            (0.001, 0.001),
+            (2.5, 2.5),
+            (math.inf, math.inf),
+        ],
+    )
+    def test_optional_non_negative_float_valid(
+        self,
+        raw: float,
+        expected: float,
+    ) -> None:
+        result = optional_non_negative_float({_KEY: raw}, _KEY, _TABLE)
+        assert isinstance(result, float)
+        assert result == expected
+
+    def test_optional_non_negative_float_nan_returns_nan(self) -> None:
+        result = optional_non_negative_float({_KEY: math.nan}, _KEY, _TABLE)
+        assert isinstance(result, float)
+        assert math.isnan(result)
+
+    @pytest.mark.parametrize(
+        "raw",
+        [-0.001, -1, -1.0, -math.inf],
+    )
+    def test_optional_non_negative_float_rejects_negative(
+        self,
+        raw: float,
+    ) -> None:
+        with pytest.raises(ValueError) as exception_info:
+            _ = optional_non_negative_float({_KEY: raw}, _KEY, _TABLE)
+        _assert_error_contains_context(exception_info)
+
+    @pytest.mark.parametrize("invalid", [True, False, "1.0", [], {}])
+    def test_optional_non_negative_float_rejects_bad_types(
+        self,
+        invalid: object,
+    ) -> None:
+        with pytest.raises(TypeError) as exception_info:
+            _ = optional_non_negative_float({_KEY: invalid}, _KEY, _TABLE)
         _assert_error_contains_context(exception_info)
 
     def test_optional_bool_none_missing_and_valid(self) -> None:
