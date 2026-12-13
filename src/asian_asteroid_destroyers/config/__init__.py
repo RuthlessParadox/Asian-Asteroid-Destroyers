@@ -40,6 +40,7 @@ from .toml_values import (
     optional_non_empty_str_list as optional_non_empty_str_list,
     optional_non_negative_float as optional_non_negative_float,
     optional_non_negative_int as optional_non_negative_int,
+    optional_positive_int as optional_positive_int,
     require_bool as require_bool,
     require_float as require_float,
     require_int as require_int,

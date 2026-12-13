@@ -9,7 +9,7 @@ from .parsers import parse_non_negative_float, parse_positive_int
 from .toml_tables import load_tool_table
 from .toml_values import (
     optional_non_negative_float,
-    optional_non_negative_int,
+    optional_positive_int,
     require_non_empty_str,
 )
 
@@ -61,7 +61,7 @@ def load_demo_playback_defaults(
         "realtime_multiplier",
         "tool.demo.playback",
     )
-    frame_skip = optional_non_negative_int(
+    frame_skip = optional_positive_int(
         playback_table,
         "frame_skip",
         "tool.demo.playback",
