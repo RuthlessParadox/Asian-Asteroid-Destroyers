@@ -31,7 +31,7 @@ def load_tool_table(
     for part in section_path:
         traversed.append(part)
         next_object = current.get(part)
-        if not isinstance(next_object, dict) or not next_object:
+        if not isinstance(next_object, dict):
             table_label = ".".join(traversed)
             raise KeyError(
                 f"Missing required [{table_label}] table in {resolved_path}"
