@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .parsers import parse_positive_int
+from .parsers import parse_path, parse_positive_int
 from .toml_tables import load_tool_table
 from .toml_values import optional_positive_int, require_non_empty_str
 
@@ -69,7 +69,7 @@ def _build_parser(defaults: DemoSelectionDefaults) -> argparse.ArgumentParser:
 
     _ = parser.add_argument(
         "--history-path",
-        type=str,
+        type=parse_path,
         required=True,
         help=(
             "Path to HistoryLogger Parquet file containing HallOfFame "
@@ -78,14 +78,14 @@ def _build_parser(defaults: DemoSelectionDefaults) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument(
         "--scenarios-path",
-        type=str,
-        default=str(defaults.scenarios_path),
+        type=parse_path,
+        default=defaults.scenarios_path,
         help="Path to JSON file containing deterministic demo scenarios",
     )
     _ = parser.add_argument(
         "--output-path",
-        type=str,
-        default=str(defaults.output_path),
+        type=parse_path,
+        default=defaults.output_path,
         help="Path where the selected individual JSON artifact will be saved",
     )
     _ = parser.add_argument(
@@ -110,18 +110,16 @@ def get_demo_selection_args(
     parser = _build_parser(resolved_defaults)
     namespace = parser.parse_args(args=argv)
 
-    history_path_str: str = (  # pyright: ignore[reportAny]
-        namespace.history_path
-    )
-    scenarios_path_str: str = (  # pyright: ignore[reportAny]
+    history_path: Path = namespace.history_path  # pyright: ignore[reportAny]
+    scenarios_path: Path = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
     )
-    output_path_str: str = namespace.output_path  # pyright: ignore[reportAny]
+    output_path: Path = namespace.output_path  # pyright: ignore[reportAny]
     workers: int | None = namespace.workers  # pyright: ignore[reportAny]
 
     return DemoSelectionArgs(
-        history_path=Path(history_path_str),
-        scenarios_path=Path(scenarios_path_str),
-        output_path=Path(output_path_str),
+        history_path=history_path,
+        scenarios_path=scenarios_path,
+        output_path=output_path,
         workers=workers,
     )

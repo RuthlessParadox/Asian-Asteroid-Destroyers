@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from asian_asteroid_destroyers.plotting import (
@@ -95,6 +96,14 @@ def parse_bool(value: str) -> bool:
     raise argparse.ArgumentTypeError(
         f"Expected a boolean value (true/false), got: '{value}'"
     )
+
+
+def parse_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError(
+            "Expected a non-empty path, got empty value."
+        )
+    return Path(value)
 
 
 def parse_seaborn_style(value: str) -> SeabornStyle:

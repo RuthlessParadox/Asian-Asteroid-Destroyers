@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .parsers import parse_non_negative_float, parse_positive_int
+from .parsers import parse_non_negative_float, parse_path, parse_positive_int
 from .toml_tables import load_tool_table
 from .toml_values import (
     optional_non_negative_float,
@@ -88,14 +88,14 @@ def _build_parser(defaults: DemoPlaybackDefaults) -> argparse.ArgumentParser:
 
     _ = parser.add_argument(
         "--individual-path",
-        type=str,
-        default=str(defaults.individual_path),
+        type=parse_path,
+        default=defaults.individual_path,
         help="Path to JSON file containing a saved demo individual",
     )
     _ = parser.add_argument(
         "--scenarios-path",
-        type=str,
-        default=str(defaults.scenarios_path),
+        type=parse_path,
+        default=defaults.scenarios_path,
         help="Path to JSON file containing deterministic demo scenarios",
     )
     _ = parser.add_argument(
@@ -132,10 +132,10 @@ def get_demo_playback_args(
     parser = _build_parser(resolved_defaults)
     namespace = parser.parse_args(args=argv)
 
-    individual_path_str: str = (  # pyright: ignore[reportAny]
+    individual_path: Path = (  # pyright: ignore[reportAny]
         namespace.individual_path
     )
-    scenarios_path_str: str = (  # pyright: ignore[reportAny]
+    scenarios_path: Path = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
     )
     controller_name: str = (  # pyright: ignore[reportAny]
@@ -147,8 +147,8 @@ def get_demo_playback_args(
     frame_skip: int | None = namespace.frame_skip  # pyright: ignore[reportAny]
 
     return DemoPlaybackArgs(
-        individual_path=Path(individual_path_str),
-        scenarios_path=Path(scenarios_path_str),
+        individual_path=individual_path,
+        scenarios_path=scenarios_path,
         controller_name=controller_name,
         realtime_multiplier=realtime_multiplier,
         frame_skip=frame_skip,

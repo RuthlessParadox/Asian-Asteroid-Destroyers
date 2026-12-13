@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .parsers import (
     parse_non_negative_int,
+    parse_path,
     parse_positive_int,
     parse_probability,
 )
@@ -151,8 +152,8 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument(
         "--scenarios-path",
-        type=str,
-        default=str(defaults.scenarios_path),
+        type=parse_path,
+        default=defaults.scenarios_path,
         help="Path to scenario suite JSON file",
     )
     _ = parser.add_argument(
@@ -169,7 +170,7 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument(
         "--resume-from",
-        type=str,
+        type=parse_path,
         default=None,
         help="Optional path to a checkpoint file to resume training from",
     )
@@ -199,14 +200,14 @@ def get_evolution_args(
     )
     cx_pb: float = namespace.cx_pb  # pyright: ignore[reportAny]
     mut_pb: float = namespace.mut_pb  # pyright: ignore[reportAny]
-    scenarios_path_str: str = (  # pyright: ignore[reportAny]
+    scenarios_path: Path = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
     )
     workers: int | None = namespace.workers  # pyright: ignore[reportAny]
     master_seed: int | None = (  # pyright: ignore[reportAny]
         namespace.master_seed
     )
-    resume_from_str: str | None = (  # pyright: ignore[reportAny]
+    resume_from: Path | None = (  # pyright: ignore[reportAny]
         namespace.resume_from
     )
 
@@ -217,8 +218,8 @@ def get_evolution_args(
         re_evaluate_interval=re_evaluate_interval,
         cx_pb=cx_pb,
         mut_pb=mut_pb,
-        scenarios_path=Path(scenarios_path_str),
+        scenarios_path=scenarios_path,
         workers=workers,
         master_seed=master_seed,
-        resume_from=Path(resume_from_str) if resume_from_str else None,
+        resume_from=resume_from,
     )
