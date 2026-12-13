@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import tomli
 
@@ -25,7 +25,15 @@ def load_tool_table(
     with open(resolved_path, "rb") as file:
         toml_data = tomli.load(file)
 
-    current = cast(dict[str, object], toml_data.get("tool", {}))
+    raw_tool = toml_data.get("tool", {})  # pyright: ignore[reportAny]
+    if not isinstance(raw_tool, dict):
+        table_label = ".".join(["tool", section_path[0]])
+        raise KeyError(
+            f"Missing required [{table_label}] table in {resolved_path}"
+        )
+    current: dict[  # pyright: ignore[reportUnknownVariableType]
+        str, object
+    ] = raw_tool
     traversed: list[str] = ["tool"]
 
     for part in section_path:
@@ -36,8 +44,6 @@ def load_tool_table(
             raise KeyError(
                 f"Missing required [{table_label}] table in {resolved_path}"
             )
-        current: dict[  # pyright: ignore[reportUnknownVariableType]
-            str, object
-        ] = next_object
+        current = next_object  # pyright: ignore[reportUnknownVariableType]
 
     return current
