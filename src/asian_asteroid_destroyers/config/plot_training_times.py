@@ -26,6 +26,7 @@ from .toml_values import (
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
     from asian_asteroid_destroyers.plotting import (
         SeabornContext,
@@ -215,6 +216,7 @@ def _build_parser(
 def get_plot_training_times_args(
     baseline: PlotTrainingTimesDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> PlotTrainingTimesArgs:
     resolved_defaults = (
         baseline
@@ -222,7 +224,7 @@ def get_plot_training_times_args(
         else load_plot_training_times_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
     raw_input_paths: list[str] = (  # pyright: ignore[reportAny]
         namespace.input_paths

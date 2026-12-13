@@ -11,6 +11,7 @@ from .toml_values import optional_int, require_non_empty_str
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,7 @@ def _build_parser(defaults: DemoSelectionDefaults) -> argparse.ArgumentParser:
 def get_demo_selection_args(
     baseline: DemoSelectionDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> DemoSelectionArgs:
     resolved_defaults = (
         baseline
@@ -102,7 +104,7 @@ def get_demo_selection_args(
         else load_demo_selection_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
     history_path_str: str = (  # pyright: ignore[reportAny]
         namespace.history_path

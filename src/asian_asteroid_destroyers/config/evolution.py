@@ -20,6 +20,7 @@ from .toml_values import (
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,7 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
 def get_evolution_args(
     baseline: EvolutionDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> EvolutionArgs:
     resolved_defaults = (
         baseline
@@ -180,7 +182,7 @@ def get_evolution_args(
         else load_evolution_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
     generations: int = namespace.generations  # pyright: ignore[reportAny]
     population_size: int = (  # pyright: ignore[reportAny]

@@ -15,6 +15,7 @@ from .toml_values import (
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ def _build_parser(defaults: DemoPlaybackDefaults) -> argparse.ArgumentParser:
 def get_demo_playback_args(
     baseline: DemoPlaybackDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> DemoPlaybackArgs:
     resolved_defaults = (
         baseline
@@ -128,7 +130,7 @@ def get_demo_playback_args(
         else load_demo_playback_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
     individual_path_str: str = (  # pyright: ignore[reportAny]
         namespace.individual_path
