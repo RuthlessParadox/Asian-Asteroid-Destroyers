@@ -44,6 +44,19 @@ def parse_non_negative_int(value: str) -> int:
     return parsed
 
 
+def parse_positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: '{value}'")
+
+    if parsed <= 0.0:
+        raise argparse.ArgumentTypeError(
+            f"Value must be a positive float (got {parsed})."
+        )
+    return parsed
+
+
 def parse_non_negative_float(value: str) -> float:
     try:
         parsed = float(value)

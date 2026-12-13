@@ -20,6 +20,7 @@ from .parsers import (
     parse_bool as parse_bool,
     parse_non_negative_float as parse_non_negative_float,
     parse_non_negative_int as parse_non_negative_int,
+    parse_positive_float as parse_positive_float,
     parse_positive_int as parse_positive_int,
     parse_probability as parse_probability,
     parse_seaborn_context as parse_seaborn_context,

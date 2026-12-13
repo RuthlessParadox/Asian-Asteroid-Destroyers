@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from .parsers import parse_positive_int
 from .toml_tables import load_tool_table
-from .toml_values import optional_int, require_non_empty_str
+from .toml_values import optional_positive_int, require_non_empty_str
 
 if TYPE_CHECKING:
     import os
@@ -45,7 +45,11 @@ def load_demo_selection_defaults(
         "individual_path",
         "tool.demo",
     )
-    workers = optional_int(selector_table, "workers", "tool.demo.selector")
+    workers = optional_positive_int(
+        selector_table,
+        "workers",
+        "tool.demo.selector",
+    )
 
     return DemoSelectionDefaults(
         scenarios_path=Path(scenarios_path),

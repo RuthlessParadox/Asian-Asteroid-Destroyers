@@ -12,7 +12,8 @@ from .parsers import (
 )
 from .toml_tables import load_tool_table
 from .toml_values import (
-    optional_int,
+    optional_non_negative_int,
+    optional_positive_int,
     require_non_empty_str,
     require_positive_int,
     require_probability,
@@ -84,8 +85,12 @@ def load_evolution_defaults(
         table_label,
     )
 
-    workers = optional_int(evolution_table, "workers", table_label)
-    master_seed = optional_int(evolution_table, "master_seed", table_label)
+    workers = optional_positive_int(evolution_table, "workers", table_label)
+    master_seed = optional_non_negative_int(
+        evolution_table,
+        "master_seed",
+        table_label,
+    )
 
     return EvolutionDefaults(
         generations=generations,

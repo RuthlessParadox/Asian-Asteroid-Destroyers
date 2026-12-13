@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from .parsers import (
     parse_bool,
-    parse_non_negative_float,
+    parse_positive_float,
     parse_positive_int,
     parse_seaborn_context,
     parse_seaborn_palette,
@@ -167,13 +167,13 @@ def _build_parser(
     )
     _ = parser.add_argument(
         "--figure-width",
-        type=parse_non_negative_float,
+        type=parse_positive_float,
         default=defaults.figure_width,
         help="Figure width in inches",
     )
     _ = parser.add_argument(
         "--figure-height",
-        type=parse_non_negative_float,
+        type=parse_positive_float,
         default=defaults.figure_height,
         help="Figure height in inches",
     )
