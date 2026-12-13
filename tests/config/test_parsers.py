@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,7 @@ from asian_asteroid_destroyers.config import (
     parse_bool,
     parse_non_negative_float,
     parse_non_negative_int,
+    parse_path,
     parse_positive_float,
     parse_positive_int,
     parse_probability,
@@ -259,6 +261,43 @@ def test_parse_bool_invalid(raw: str) -> None:
         match=r"Expected a boolean value",
     ):
         _ = parse_bool(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "output.parquet",
+        "artifacts/checkpoints/gen_10.json",
+        ".env",
+        " leading/space",
+        " ./dir/file.txt ",
+    ],
+)
+def test_parse_path_valid(raw: str) -> None:
+    result = parse_path(raw)
+    assert result == Path(raw)
+    assert isinstance(result, Path)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        " ",
+        "   ",
+        "\t",
+        "\n",
+        "\r\n",
+        "\u00a0",
+        "\u2003",
+    ],
+)
+def test_parse_path_invalid(raw: str) -> None:
+    with pytest.raises(
+        argparse.ArgumentTypeError,
+        match=r"non-empty path",
+    ):
+        _ = parse_path(raw)
 
 
 @pytest.mark.parametrize(
