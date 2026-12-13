@@ -9,12 +9,64 @@ from asian_asteroid_destroyers.config import (
     parse_bool,
     parse_non_negative_float,
     parse_non_negative_int,
+    parse_positive_float,
     parse_positive_int,
     parse_probability,
     parse_seaborn_context,
     parse_seaborn_palette,
     parse_seaborn_style,
 )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("1.5", 1.5),
+        ("0.001", 0.001),
+        (" 3.25\n", 3.25),
+        ("1e-5", 1e-5),
+        ("2.5e2", 250.0),
+        ("1_000.5", 1000.5),
+        ("5e-324", 5e-324),
+    ],
+)
+def test_parse_positive_float_valid(raw: str, expected: float) -> None:
+    result = parse_positive_float(raw)
+    assert result == pytest.approx(expected)
+    assert type(result) is float
+
+
+def test_parse_positive_float_allows_inf_and_nan() -> None:
+    inf_result = parse_positive_float("inf")
+    assert math.isinf(inf_result) and inf_result > 0
+    assert type(inf_result) is float
+
+    nan_result = parse_positive_float("nan")
+    assert math.isnan(nan_result)
+    assert type(nan_result) is float
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        ("0", r"positive float"),
+        ("0.0", r"positive float"),
+        ("+0.0", r"positive float"),
+        ("-0.0", r"positive float"),
+        ("-0.0001", r"positive float"),
+        ("-1.0", r"positive float"),
+        ("-1e-5", r"positive float"),
+        ("-inf", r"positive float"),
+        ("1e-324", r"positive float"),
+        ("abc", r"invalid float value"),
+        ("", r"invalid float value"),
+        ("   ", r"invalid float value"),
+        ("1,234.5", r"invalid float value"),
+    ],
+)
+def test_parse_positive_float_invalid(raw: str, match: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match=match):
+        _ = parse_positive_float(raw)
 
 
 @pytest.mark.parametrize(
