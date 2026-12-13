@@ -5,9 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import matplotlib
-
-matplotlib.use("Agg", force=True)
-
 import matplotlib.pyplot as plt
 import pytest
 from matplotlib.ticker import MaxNLocator
