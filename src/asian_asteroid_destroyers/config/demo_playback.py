@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING
 
 from .parsers import parse_non_negative_float, parse_positive_int
 from .toml_tables import load_tool_table
-from .toml_values import optional_float, optional_int, require_non_empty_str
+from .toml_values import (
+    optional_non_negative_float,
+    optional_non_negative_int,
+    require_non_empty_str,
+)
 
 if TYPE_CHECKING:
     import os
@@ -52,12 +56,12 @@ def load_demo_playback_defaults(
         "controller_name",
         "tool.demo.playback",
     )
-    realtime_multiplier = optional_float(
+    realtime_multiplier = optional_non_negative_float(
         playback_table,
         "realtime_multiplier",
         "tool.demo.playback",
     )
-    frame_skip = optional_int(
+    frame_skip = optional_non_negative_int(
         playback_table,
         "frame_skip",
         "tool.demo.playback",

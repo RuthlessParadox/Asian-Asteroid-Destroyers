@@ -206,6 +206,22 @@ def optional_int(
     return value
 
 
+def optional_non_negative_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int | None:
+    parsed = optional_int(table, key, table_label)
+    if parsed is None:
+        return None
+    if parsed < 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a non-negative integer or "
+            + f"null, got: {parsed}"
+        )
+    return parsed
+
+
 def optional_float(
     table: dict[str, object],
     key: str,
@@ -217,6 +233,22 @@ def optional_float(
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{key} in [{table_label}] must be a number or null")
     return float(value)
+
+
+def optional_non_negative_float(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float | None:
+    parsed = optional_float(table, key, table_label)
+    if parsed is None:
+        return None
+    if parsed < 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a non-negative float or null, "
+            + f"got: {parsed}"
+        )
+    return parsed
 
 
 def optional_bool(
