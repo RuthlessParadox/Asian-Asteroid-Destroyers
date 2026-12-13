@@ -34,9 +34,13 @@ def require_non_empty_str_list(
     table_label: str,
 ) -> list[str]:
     value = table.get(key)
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) and item.strip()
-        for item in value  # pyright: ignore[reportUnknownVariableType]
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(item, str) and item.strip()
+            for item in value  # pyright: ignore[reportUnknownVariableType]
+        )
     ):
         raise TypeError(
             f"{key} in [{table_label}] must be a list of non-empty strings"
@@ -174,9 +178,13 @@ def optional_non_empty_str_list(
     value = table.get(key)
     if value is None:
         return None
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) and item.strip()
-        for item in value  # pyright: ignore[reportUnknownVariableType]
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(item, str) and item.strip()
+            for item in value  # pyright: ignore[reportUnknownVariableType]
+        )
     ):
         raise TypeError(
             f"{key} in [{table_label}] must be a list of non-empty strings or "
