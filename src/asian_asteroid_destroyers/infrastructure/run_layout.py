@@ -23,8 +23,7 @@ def update_active_pointer(
     directory: str | os.PathLike[str],
     current_checkpoint_name: str,
 ) -> None:
-    directory = Path(directory)
-    pointer_path = directory / POINTER_FILENAME
+    pointer_path = Path(directory) / POINTER_FILENAME
     temp_pointer = pointer_path.with_suffix(".tmp")
     _ = temp_pointer.write_text(current_checkpoint_name, encoding="utf-8")
     _ = temp_pointer.replace(pointer_path)
