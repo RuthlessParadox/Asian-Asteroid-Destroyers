@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING, Callable, TypedDict
 
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
-    PERIODIC_RUNTIME_PATTERN,
     RECORDER_ARTIFACTS,
     get_periodic_runtime_filename,
     iter_active_recorders,
+    iter_periodic_runtime_files,
     parse_periodic_runtime_generation,
     update_active_pointer,
 )
@@ -178,7 +178,7 @@ def make_checkpoint_saver(
 
             update_active_pointer(path, runtime_name)
 
-            current_runtime_files = list(path.glob(PERIODIC_RUNTIME_PATTERN))
+            current_runtime_files = iter_periodic_runtime_files(path)
             for file_path in current_runtime_files:
                 try:
                     past_generation = parse_periodic_runtime_generation(

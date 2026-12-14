@@ -114,6 +114,17 @@ def iter_active_recorders(
     return active
 
 
+def iter_periodic_runtime_files(
+    directory: str | os.PathLike[str],
+) -> list[Path]:
+    directory = Path(directory)
+    return [
+        candidate
+        for candidate in directory.glob(PERIODIC_RUNTIME_PATTERN)
+        if candidate.is_file()
+    ]
+
+
 def create_experiment_directory(base_directory: str | Path = "./data") -> Path:
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     run_directory = Path(base_directory) / f"run_{timestamp}"

@@ -29,6 +29,7 @@ from .workspace import (
     create_experiment_directory as create_experiment_directory,
     get_periodic_runtime_filename as get_periodic_runtime_filename,
     iter_active_recorders as iter_active_recorders,
+    iter_periodic_runtime_files as iter_periodic_runtime_files,
     parse_periodic_runtime_generation as parse_periodic_runtime_generation,
     update_active_pointer as update_active_pointer,
 )

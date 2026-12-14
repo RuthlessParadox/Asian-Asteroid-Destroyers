@@ -17,9 +17,9 @@ from asian_asteroid_destroyers.evokit import (
 from .unpickling import MainHydratingUnpickler
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
-    PERIODIC_RUNTIME_PATTERN,
     POINTER_FILENAME,
     RECORDER_ARTIFACTS,
+    iter_periodic_runtime_files,
     parse_periodic_runtime_generation,
 )
 
@@ -85,7 +85,7 @@ def load_resumption_workspace(
         checkpoint_name = pointer_path.read_text(encoding="utf-8").strip()
         target_checkpoint = experiment_directory / checkpoint_name
     else:
-        pkl_files = list(experiment_directory.glob(PERIODIC_RUNTIME_PATTERN))
+        pkl_files = iter_periodic_runtime_files(experiment_directory)
         emergency_file = experiment_directory / EMERGENCY_RUNTIME_FILENAME
 
         if not pkl_files and not emergency_file.exists():
