@@ -6,14 +6,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, TypedDict
 
-from .workspace import (
+from .recorder_artifacts import RECORDER_ARTIFACTS, iter_active_recorders
+from .run_layout import update_active_pointer
+from .runtime_checkpoints import (
     EMERGENCY_RUNTIME_FILENAME,
-    RECORDER_ARTIFACTS,
     get_periodic_runtime_filename,
-    iter_active_recorders,
     iter_periodic_runtime_files,
     parse_periodic_runtime_generation,
-    update_active_pointer,
 )
 
 if TYPE_CHECKING:
@@ -30,7 +29,7 @@ if TYPE_CHECKING:
         TrainingResult,
     )
 
-    from .workspace import ArtifactMode
+    from .recorder_artifacts import ArtifactMode
 
 
 class CheckpointPayload(TypedDict):
@@ -130,10 +129,17 @@ class EmergencySaver:
             + f"{runtime_path}"
         )
 
-        update_active_pointer(
-            self.output_directory,
-            EMERGENCY_RUNTIME_FILENAME,
-        )
+        try:
+            update_active_pointer(
+                self.output_directory,
+                EMERGENCY_RUNTIME_FILENAME,
+            )
+        except OSError as error:
+            print(
+                "Error: Could not rotate active checkpoint pointer: "
+                + f"{error}"
+            )
+            sys.exit(1)
 
         print("Emergency checkpoint sequence completed. Exiting.")
         sys.exit(0)
