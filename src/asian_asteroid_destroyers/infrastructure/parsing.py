@@ -34,7 +34,14 @@ def extract_generation_number(
             + f"'{path.name}'.{hint}"
         )
 
-    raw_generation = match.group("generation")
+    try:
+        raw_generation = match.group("generation")
+    except IndexError as error:
+        raise ValueError(
+            f"Custom pattern for filename '{path.name}' is missing "
+            + "required group 'generation'."
+        ) from error
+
     try:
         return int(raw_generation)
     except ValueError as error:
