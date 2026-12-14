@@ -14,13 +14,13 @@ from asian_asteroid_destroyers.evokit import (
     TrainingResult,
 )
 
-from .parsing import extract_generation_number
 from .unpickling import MainHydratingUnpickler
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
     PERIODIC_RUNTIME_PATTERN,
     POINTER_FILENAME,
     RECORDER_ARTIFACTS,
+    parse_periodic_runtime_generation,
 )
 
 if TYPE_CHECKING:
@@ -96,7 +96,7 @@ def load_resumption_workspace(
         target_checkpoint = (
             emergency_file
             if emergency_file.exists()
-            else max(pkl_files, key=extract_generation_number)
+            else max(pkl_files, key=parse_periodic_runtime_generation)
         )
 
     print(f"Reading simulation workspace metadata: {target_checkpoint.name}")

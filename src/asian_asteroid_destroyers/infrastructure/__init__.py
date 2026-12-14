@@ -3,7 +3,11 @@ from .checkpointing import (
     EmergencySaver as EmergencySaver,
     make_checkpoint_saver as make_checkpoint_saver,
 )
-from .parsing import extract_generation_number as extract_generation_number
+from .parsing import (
+    CANONICAL_NON_NEGATIVE_INT_PATTERN as CANONICAL_NON_NEGATIVE_INT_PATTERN,
+    DEFAULT_GENERATION_PATTERN as DEFAULT_GENERATION_PATTERN,
+    extract_generation_number as extract_generation_number,
+)
 from .resumption import (
     ResumptionWorkspace as ResumptionWorkspace,
     load_resumption_workspace as load_resumption_workspace,
@@ -11,7 +15,11 @@ from .resumption import (
 from .unpickling import MainHydratingUnpickler as MainHydratingUnpickler
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME as EMERGENCY_RUNTIME_FILENAME,
+    PERIODIC_RUNTIME_FILENAME_TEMPLATE as PERIODIC_RUNTIME_FILENAME_TEMPLATE,
     PERIODIC_RUNTIME_PATTERN as PERIODIC_RUNTIME_PATTERN,
+    PERIODIC_RUNTIME_PREFIX as PERIODIC_RUNTIME_PREFIX,
+    PERIODIC_RUNTIME_REGEX as PERIODIC_RUNTIME_REGEX,
+    PERIODIC_RUNTIME_SUFFIX as PERIODIC_RUNTIME_SUFFIX,
     POINTER_FILENAME as POINTER_FILENAME,
     RECORDER_ARTIFACTS as RECORDER_ARTIFACTS,
     ArtifactMode as ArtifactMode,
@@ -21,5 +29,6 @@ from .workspace import (
     create_experiment_directory as create_experiment_directory,
     get_periodic_runtime_filename as get_periodic_runtime_filename,
     iter_active_recorders as iter_active_recorders,
+    parse_periodic_runtime_generation as parse_periodic_runtime_generation,
     update_active_pointer as update_active_pointer,
 )

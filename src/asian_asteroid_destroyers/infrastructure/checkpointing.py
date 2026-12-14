@@ -6,13 +6,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, TypedDict
 
-from .parsing import extract_generation_number
 from .workspace import (
     EMERGENCY_RUNTIME_FILENAME,
     PERIODIC_RUNTIME_PATTERN,
     RECORDER_ARTIFACTS,
     get_periodic_runtime_filename,
     iter_active_recorders,
+    parse_periodic_runtime_generation,
     update_active_pointer,
 )
 
@@ -181,8 +181,14 @@ def make_checkpoint_saver(
             current_runtime_files = list(path.glob(PERIODIC_RUNTIME_PATTERN))
             for file_path in current_runtime_files:
                 try:
-                    past_generation = extract_generation_number(file_path)
-                except ValueError:
+                    past_generation = parse_periodic_runtime_generation(
+                        file_path
+                    )
+                except ValueError as error:
+                    print(
+                        "Warning: Skipping checkpoint file "
+                        + f"'{file_path.name}' during pruning: {error}"
+                    )
                     continue
 
                 if past_generation % milestone_interval == 0:

@@ -1,20 +1,44 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import os
 
+CANONICAL_NON_NEGATIVE_INT_PATTERN = r"0|[1-9]\d*"
 
-def extract_generation_number(path: str | os.PathLike[str]) -> int:
+DEFAULT_GENERATION_PATTERN: re.Pattern[str] = re.compile(
+    rf"\A.+_gen_(?P<generation>{CANONICAL_NON_NEGATIVE_INT_PATTERN})"
+    + r"(?:\.[^.]+)+\Z"
+)
+
+
+def extract_generation_number(
+    path: str | os.PathLike[str],
+    *,
+    pattern: re.Pattern[str] = DEFAULT_GENERATION_PATTERN,
+    expected_format: str | None = None,
+) -> int:
     path = Path(path)
-    try:
-        raw_generation = path.stem.split("_gen_")[1].split(".")[0]
-        return int(raw_generation)
-    except (IndexError, ValueError) as error:
+    match = pattern.fullmatch(path.name)
+    if match is None:
+        hint = (
+            f" Ensure file follows the '{expected_format}' convention."
+            if expected_format is not None
+            else ""
+        )
         raise ValueError(
             "Malformed or corrupted checkpoint filename encountered: "
-            + f"'{path.name}'. Ensure file follows the "
-            + "'runtime_gen_<integer>.pkl.gz' convention."
+            + f"'{path.name}'.{hint}"
+        )
+
+    raw_generation = match.group("generation")
+    try:
+        return int(raw_generation)
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid generation token '{raw_generation}' in filename "
+            + f"'{path.name}'."
         ) from error
