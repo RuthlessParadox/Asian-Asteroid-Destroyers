@@ -36,6 +36,7 @@ def iter_periodic_runtime_files(
         candidate
         for candidate in root.glob(PERIODIC_RUNTIME_PATTERN)
         if candidate.is_file()
+        and PERIODIC_RUNTIME_REGEX.fullmatch(candidate.name) is not None
     ]
 
 

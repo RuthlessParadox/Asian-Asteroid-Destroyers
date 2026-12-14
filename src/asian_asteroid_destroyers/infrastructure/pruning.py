@@ -40,14 +40,7 @@ def prune_periodic_checkpoints(
     milestone_interval: int,
 ) -> None:
     for file_path in iter_periodic_runtime_files(directory):
-        try:
-            past_generation = parse_periodic_runtime_generation(file_path)
-        except ValueError as error:
-            print(
-                "Warning: Skipping checkpoint file "
-                + f"'{file_path.name}' during pruning: {error}"
-            )
-            continue
+        past_generation = parse_periodic_runtime_generation(file_path)
 
         if past_generation % milestone_interval == 0:
             continue
