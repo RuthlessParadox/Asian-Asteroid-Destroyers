@@ -14,6 +14,24 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def _validate_non_negative_int(value: int, name: str) -> None:
+    if isinstance(value, bool):
+        raise TypeError(
+            f"'{name}' must be an int, got {type(value).__name__}."
+        )
+    if value < 0:
+        raise ValueError(f"'{name}' must be non-negative (>= 0), got {value}.")
+
+
+def _validate_positive_int(value: int, name: str) -> None:
+    if isinstance(value, bool):
+        raise TypeError(
+            f"'{name}' must be an int, got {type(value).__name__}."
+        )
+    if value <= 0:
+        raise ValueError(f"'{name}' must be positive (> 0), got {value}.")
+
+
 def _delete_generation_files(directory: Path, generation: int) -> None:
     targets = [
         directory / get_periodic_runtime_filename(generation),
@@ -39,6 +57,10 @@ def prune_periodic_checkpoints(
     save_interval: int,
     milestone_interval: int,
 ) -> None:
+    _validate_non_negative_int(current_generation, "current_generation")
+    _validate_positive_int(save_interval, "save_interval")
+    _validate_positive_int(milestone_interval, "milestone_interval")
+
     for file_path in iter_periodic_runtime_files(directory):
         past_generation = parse_periodic_runtime_generation(file_path)
 
