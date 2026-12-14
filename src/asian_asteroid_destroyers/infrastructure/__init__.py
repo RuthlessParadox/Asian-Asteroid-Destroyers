@@ -8,6 +8,7 @@ from .parsing import (
     DEFAULT_GENERATION_PATTERN as DEFAULT_GENERATION_PATTERN,
     extract_generation_number as extract_generation_number,
 )
+from .pruning import prune_periodic_checkpoints as prune_periodic_checkpoints
 from .recorder_artifacts import (
     RECORDER_ARTIFACTS as RECORDER_ARTIFACTS,
     ArtifactMode as ArtifactMode,
