@@ -190,7 +190,7 @@ class FuzzyController(KesslerController):
         fire_desirability: float,
         result: DagExecutionResult,
     ) -> bool:
-        if bullets_remaining <= 0:
+        if bullets_remaining == 0:
             return False
         if (
             simulation_time - self._last_fire_time
@@ -231,7 +231,7 @@ class FuzzyController(KesslerController):
         mine_desirability: float,
         result: DagExecutionResult,
     ) -> bool:
-        if mines_remaining <= 0:
+        if mines_remaining == 0:
             return False
         if (
             simulation_time - self._last_mine_time
