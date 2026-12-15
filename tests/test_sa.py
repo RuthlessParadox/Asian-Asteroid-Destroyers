@@ -558,6 +558,16 @@ class TestAgentShip:
             0.0
         )
 
+        ship_unlimited_bullets = _make_ship_data(bullets_remaining=-1)
+        sa.update(
+            ShipState(ship_unlimited_bullets),
+            _make_game_state(
+                ships=[ship_unlimited_bullets], asteroids=asteroids
+            ),
+        )
+        unlimited_ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
+        assert math.isinf(unlimited_ratio) and unlimited_ratio > 0
+
     def test_within_radius_and_nearest_n_queries(self) -> None:
         sa = SituationalAwareness()
         ship_data = _make_ship_data(position=(0.0, 0.0))
