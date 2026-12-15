@@ -805,10 +805,14 @@ class AgentShip:
         )
 
     def _compute_bullet_ratio(self) -> float:
+        bullets_remaining = self.bullets_remaining
+        if bullets_remaining == -1:
+            return math.inf
+
         assert self._sa is not None
         sizes = self._sa.asteroid_sizes
         if sizes.size == 0:
-            return 1.0
+            return math.inf
 
         counts = np.bincount(sizes, minlength=5)
         shots_needed = (
@@ -818,7 +822,7 @@ class AgentShip:
             + counts.item(4) * _BULLET_SHOT_WEIGHTS[4]
         )
         return (
-            self.bullets_remaining / shots_needed if shots_needed > 0 else 1.0
+            bullets_remaining / shots_needed if shots_needed > 0 else math.inf
         )
 
     @staticmethod

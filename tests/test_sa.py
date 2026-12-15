@@ -531,9 +531,8 @@ class TestAgentShip:
             ship_state,
             _make_game_state(ships=[ship_with_20_bullets], asteroids=[]),
         )
-        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
-            1.0
-        )
+        ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
+        assert math.isinf(ratio) and ratio > 0
 
         asteroids = [
             _make_asteroid_data(size=1),
@@ -558,6 +557,16 @@ class TestAgentShip:
         assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
             0.0
         )
+
+        ship_unlimited_bullets = _make_ship_data(bullets_remaining=-1)
+        sa.update(
+            ShipState(ship_unlimited_bullets),
+            _make_game_state(
+                ships=[ship_unlimited_bullets], asteroids=asteroids
+            ),
+        )
+        unlimited_ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
+        assert math.isinf(unlimited_ratio) and unlimited_ratio > 0
 
     def test_within_radius_and_nearest_n_queries(self) -> None:
         sa = SituationalAwareness()

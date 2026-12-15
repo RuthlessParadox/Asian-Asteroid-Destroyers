@@ -265,7 +265,7 @@ def test_empty_asteroids_produces_empty_arrays_and_no_active_targets() -> None:
     _assert_finite_1d_f64(result.per_asteroid_outputs["asteroid_threat"], 0)
     _assert_finite_1d_f64(result.kinematics.wrapped_distances, 0)
 
-    assert math.isclose(result.ship_outputs["thrust_command"], 0.225)
+    assert math.isclose(result.ship_outputs["thrust_command"], 0.35)
 
 
 def test_fallback_default_used_when_no_rules_fire() -> None:
