@@ -6,12 +6,12 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, TypedDict
 
-from .parsing import extract_generation_number
-from .workspace import (
+from .pruning import prune_periodic_checkpoints
+from .recorder_artifacts import iter_active_recorders
+from .run_layout import update_active_pointer
+from .runtime_checkpoints import (
     EMERGENCY_RUNTIME_FILENAME,
-    PERIODIC_RUNTIME_PATTERN,
     get_periodic_runtime_filename,
-    update_active_pointer,
 )
 
 if TYPE_CHECKING:
@@ -28,21 +28,7 @@ if TYPE_CHECKING:
         TrainingResult,
     )
 
-EMERGENCY_LOGBOOK_FILENAME = "emergency_logbook.parquet"
-EMERGENCY_HISTORY_FILENAME = "emergency_history.parquet"
-EMERGENCY_TIMES_FILENAME = "emergency_times.parquet"
-
-
-def get_periodic_logbook_filename(generation: int) -> str:
-    return f"logbook_gen_{generation}.parquet"
-
-
-def get_periodic_history_filename(generation: int) -> str:
-    return f"history_gen_{generation}.parquet"
-
-
-def get_periodic_times_filename(generation: int) -> str:
-    return f"times_gen_{generation}.parquet"
+    from .recorder_artifacts import ArtifactMode
 
 
 class CheckpointPayload(TypedDict):
@@ -52,6 +38,42 @@ class CheckpointPayload(TypedDict):
     hall_of_fame: HallOfFame | None
     rng_state: Mapping[str, object]
     master_seed: int
+
+
+def _save_recorders_to_directory(
+    directory: Path,
+    state: TrainingResult,
+    mode: ArtifactMode,
+    generation: int | None = None,
+    *,
+    verbose: bool = False,
+) -> None:
+    for spec, recorder in iter_active_recorders(state):
+        target_path = spec.path(directory, mode, generation=generation)
+        recorder.save_parquet(target_path)
+        if verbose:
+            print(f"   -> {spec.label} saved to: {target_path}")
+
+
+def _write_runtime_payload(
+    target_path: Path,
+    *,
+    algorithm_path: str,
+    generation: int,
+    state: TrainingResult,
+    rng: np.random.Generator,
+    master_seed: int,
+) -> None:
+    payload_data: CheckpointPayload = {
+        "algorithm_path": algorithm_path,
+        "generation": generation,
+        "final_population": state.final_population,
+        "hall_of_fame": state.hall_of_fame,
+        "rng_state": rng.bit_generator.state,
+        "master_seed": master_seed,
+    }
+    with gzip.open(target_path, "wb") as file:
+        pickle.dump(payload_data, file)
 
 
 class EmergencySaver:
@@ -95,44 +117,47 @@ class EmergencySaver:
             + "Executing emergency save sequence..."
         )
 
+        try:
+            saved = self.save_emergency_snapshot()
+        except OSError as error:
+            print(
+                "Error: Could not rotate active checkpoint pointer: "
+                + f"{error}"
+            )
+            sys.exit(1)
+
+        if not saved:
+            sys.exit(1)
+
+        print("Emergency checkpoint sequence completed. Exiting.")
+        sys.exit(0)
+
+    def save_emergency_snapshot(self) -> bool:
         if self._last_known_state is None:
             print("No generation checkpoints available yet. Exiting.")
-            sys.exit(1)
+            return False
 
         self.output_directory.mkdir(parents=True, exist_ok=True)
         print(
             f"Securing data from generation {self._last_known_generation}..."
         )
 
-        last_known_logbook = self._last_known_state.logbook
-        if last_known_logbook is not None:
-            log_path = self.output_directory / EMERGENCY_LOGBOOK_FILENAME
-            last_known_logbook.save_parquet(log_path)
-            print(f"   -> Metrics logbook saved to: {log_path}")
-
-        last_known_history_logger = self._last_known_state.history_logger
-        if last_known_history_logger is not None:
-            history_path = self.output_directory / EMERGENCY_HISTORY_FILENAME
-            last_known_history_logger.save_parquet(history_path)
-            print(f"   -> Hall of fame history saved to: {history_path}")
-
-        last_known_time_saver = self._last_known_state.time_saver
-        if last_known_time_saver is not None:
-            times_path = self.output_directory / EMERGENCY_TIMES_FILENAME
-            last_known_time_saver.save_parquet(times_path)
-            print(f"   -> Training times saved to: {times_path}")
+        _save_recorders_to_directory(
+            directory=self.output_directory,
+            state=self._last_known_state,
+            mode="emergency",
+            verbose=True,
+        )
 
         runtime_path = self.output_directory / EMERGENCY_RUNTIME_FILENAME
-        payload_data: CheckpointPayload = {
-            "algorithm_path": self._algorithm_path,
-            "generation": self._last_known_generation,
-            "final_population": self._last_known_state.final_population,
-            "hall_of_fame": self._last_known_state.hall_of_fame,
-            "rng_state": self._rng.bit_generator.state,
-            "master_seed": self._master_seed,
-        }
-        with gzip.open(runtime_path, "wb") as file:
-            pickle.dump(payload_data, file)
+        _write_runtime_payload(
+            runtime_path,
+            algorithm_path=self._algorithm_path,
+            generation=self._last_known_generation,
+            state=self._last_known_state,
+            rng=self._rng,
+            master_seed=self._master_seed,
+        )
         print(
             "   -> Compressed complete runtime state secured to: "
             + f"{runtime_path}"
@@ -142,9 +167,7 @@ class EmergencySaver:
             self.output_directory,
             EMERGENCY_RUNTIME_FILENAME,
         )
-
-        print("Emergency checkpoint sequence completed. Exiting.")
-        sys.exit(0)
+        return True
 
 
 def make_checkpoint_saver(
@@ -163,70 +186,32 @@ def make_checkpoint_saver(
         if generation % save_interval == 0:
             print(f"Saving periodic checkpoint for generation {generation}...")
 
-            current_logbook = current_state.logbook
-            if current_logbook is not None:
-                current_logbook.save_parquet(
-                    path / get_periodic_logbook_filename(generation)
-                )
-
-            current_history_logger = current_state.history_logger
-            if current_history_logger is not None:
-                current_history_logger.save_parquet(
-                    path / get_periodic_history_filename(generation)
-                )
-
-            current_time_saver = current_state.time_saver
-            if current_time_saver is not None:
-                current_time_saver.save_parquet(
-                    path / get_periodic_times_filename(generation)
-                )
+            _save_recorders_to_directory(
+                directory=path,
+                state=current_state,
+                mode="periodic",
+                generation=generation,
+                verbose=False,
+            )
 
             runtime_name = get_periodic_runtime_filename(generation)
             runtime_path = path / runtime_name
-            payload_data: CheckpointPayload = {
-                "algorithm_path": algorithm_path,
-                "generation": generation,
-                "final_population": current_state.final_population,
-                "hall_of_fame": current_state.hall_of_fame,
-                "rng_state": rng.bit_generator.state,
-                "master_seed": master_seed,
-            }
-            with gzip.open(runtime_path, "wb") as file:
-                pickle.dump(payload_data, file)
+            _write_runtime_payload(
+                runtime_path,
+                algorithm_path=algorithm_path,
+                generation=generation,
+                state=current_state,
+                rng=rng,
+                master_seed=master_seed,
+            )
 
             update_active_pointer(path, runtime_name)
 
-            current_runtime_files = list(path.glob(PERIODIC_RUNTIME_PATTERN))
-            for file_path in current_runtime_files:
-                try:
-                    past_generation = extract_generation_number(file_path)
-                except ValueError:
-                    continue
-
-                if past_generation % milestone_interval == 0:
-                    continue
-                if past_generation == generation:
-                    continue
-                if past_generation == generation - save_interval:
-                    continue
-
-                _safely_delete_generation_files(path, past_generation)
+            prune_periodic_checkpoints(
+                path,
+                current_generation=generation,
+                save_interval=save_interval,
+                milestone_interval=milestone_interval,
+            )
 
     return saver_callback
-
-
-def _safely_delete_generation_files(directory: Path, generation: int) -> None:
-    targets = [
-        directory / get_periodic_runtime_filename(generation),
-        directory / get_periodic_logbook_filename(generation),
-        directory / get_periodic_history_filename(generation),
-        directory / get_periodic_times_filename(generation),
-    ]
-    for target in targets:
-        try:
-            target.unlink(missing_ok=True)
-        except OSError as error:
-            print(
-                f"Warning: Could not prune intermediate asset {target.name}: "
-                + f"{error}"
-            )

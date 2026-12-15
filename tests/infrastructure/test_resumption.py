@@ -5,457 +5,589 @@ import pickle
 from typing import TYPE_CHECKING
 
 import numpy as np
+import polars as pl
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
-    HallOfFame,
     HistoryLogger,
     Logbook,
-    Statistics,
-    Timer,
+    ParetoFront,
     TimeSaver,
-    build_toolbox,
+    TrainingResult,
     get_individual_class,
-    run_nsga_evolution,
 )
 from asian_asteroid_destroyers.infrastructure import (
-    EMERGENCY_HISTORY_FILENAME,
-    EMERGENCY_LOGBOOK_FILENAME,
     EMERGENCY_RUNTIME_FILENAME,
-    EMERGENCY_TIMES_FILENAME,
+    POINTER_FILENAME,
+    RECORDER_ARTIFACTS,
+    EmergencySaver,
     ResumptionWorkspace,
-    get_periodic_history_filename,
-    get_periodic_logbook_filename,
     get_periodic_runtime_filename,
-    get_periodic_times_filename,
     load_resumption_workspace,
     make_checkpoint_saver,
     update_active_pointer,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from asian_asteroid_destroyers.evokit import (
+        HallOfFame,
         Individual,
-        Population,
-        TrainingResult,
     )
-    from asian_asteroid_destroyers.infrastructure import CheckpointPayload
+    from asian_asteroid_destroyers.infrastructure import (
+        ArtifactMode,
+    )
 
 
-def _algorithm_path(function: object) -> str:
-    module_name = getattr(function, "__module__", "")
-    qual_name = getattr(function, "__name__", "")
-    return f"{module_name}.{qual_name}"
+def _make_individual(genes: Sequence[float] | None = None) -> Individual:
+    individual_class = get_individual_class((1.0, -1.0))
+    return individual_class(genes)
 
 
-def _make_population(
-    weights: tuple[float, ...] = (1.0, -1.0),
-    count: int = 3,
-) -> Population:
-    individual_class = get_individual_class(weights)
-    population: list[Individual] = []
-    for index in range(count):
-        individual = individual_class(
-            [float(index) * 0.25, 1.0 - float(index) * 0.25]
+def _sample_algorithm(
+    toolbox: object,
+    cx_pb: float,
+    mut_pb: float,
+    generations: int,
+    population_size: int,
+    *,
+    seed: int | np.random.Generator | None = None,
+    master_seed: int | None = None,
+    workers: int | None = None,
+    re_evaluate_interval: int | None = None,
+    hall_of_fame: HallOfFame | None = None,
+    statistics: object = None,
+    training_timer: object = None,
+    logbook: Logbook | None = None,
+    history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
+    checkpoint_callback: object = None,
+    initial_population: Sequence[Individual] | None = None,
+    start_generation: int = 1,
+) -> TrainingResult:
+    _ = (
+        toolbox,
+        cx_pb,
+        mut_pb,
+        generations,
+        population_size,
+        seed,
+        master_seed,
+        workers,
+        re_evaluate_interval,
+        statistics,
+        training_timer,
+        checkpoint_callback,
+        start_generation,
+    )
+    population = (
+        list(initial_population)
+        if initial_population is not None
+        else [_make_individual([0.1, 0.2])]
+    )
+    return TrainingResult(
+        final_population=population,
+        logbook=logbook,
+        history_logger=history_logger,
+        time_saver=time_saver,
+        hall_of_fame=hall_of_fame,
+    )
+
+
+def _make_sample_recorders(
+    generations: Sequence[int],
+    hall_of_fame: HallOfFame | None = None,
+) -> tuple[Logbook, HistoryLogger, TimeSaver]:
+    logbook = Logbook()
+    history_logger = HistoryLogger()
+    time_saver = TimeSaver()
+
+    for generation in generations:
+        logbook.record(
+            generation,
+            {
+                "objective_0_mean": float(generation) + 0.5,
+                "objective_0_median": float(generation) + 0.4,
+                "objective_0_min": float(generation) + 0.1,
+                "objective_0_max": float(generation) + 0.9,
+                "objective_0_std": 0.25,
+            },
         )
-        individual.fitness.values = (float(index + 1), -float(index))
-        population.append(individual)
-    return population
+        history_logger.record(
+            generation,
+            hall_of_fame if hall_of_fame is not None else ParetoFront(),
+        )
+        time_saver.record(generation, float(generation) * 1.5)
+
+    return logbook, history_logger, time_saver
 
 
-def _write_checkpoint(
-    path: Path,
+def _write_raw_payload(
+    target_path: Path,
     *,
     algorithm_path: str,
     generation: int,
-    final_population: Population,
+    final_population: Sequence[Individual],
     hall_of_fame: HallOfFame | None,
     rng: np.random.Generator,
     master_seed: int,
 ) -> None:
-    rng_state = rng.bit_generator.state
-    assert isinstance(rng_state, dict)
-    payload: CheckpointPayload = {
+    payload = {
         "algorithm_path": algorithm_path,
         "generation": generation,
         "final_population": final_population,
         "hall_of_fame": hall_of_fame,
-        "rng_state": rng_state,
+        "rng_state": rng.bit_generator.state,
         "master_seed": master_seed,
     }
-    with gzip.open(path, "wb") as handle:
+    with gzip.open(target_path, "wb") as handle:
         pickle.dump(payload, handle)
 
 
-def _build_logbook_and_history_and_times(
-    population: Population,
-    generations: list[int],
-) -> tuple[Logbook, HistoryLogger, TimeSaver]:
-    statistics = Statistics()
-    hall_of_fame = HallOfFame()
-    hall_of_fame.update(population)
+def _write_recorders(
+    directory: Path,
+    *,
+    mode: ArtifactMode,
+    generation: int | None,
+    logbook: Logbook | None = None,
+    history_logger: HistoryLogger | None = None,
+    time_saver: TimeSaver | None = None,
+) -> None:
+    recorders_by_slot = {
+        "logbook": logbook,
+        "history_logger": history_logger,
+        "time_saver": time_saver,
+    }
+    for spec in RECORDER_ARTIFACTS:
+        recorder = recorders_by_slot.get(spec.slot)
+        if recorder is not None:
+            recorder.save_parquet(
+                spec.path(directory, mode, generation=generation)
+            )
 
-    logbook = Logbook()
-    history = HistoryLogger()
-    times = TimeSaver()
-    for generation in generations:
-        logbook.record(generation, statistics.compile(population))
-        history.record(generation, hall_of_fame)
-        times.record(generation, 1.0)
-    return logbook, history, times
+
+def _advance_rng(seed: int, draws: int) -> np.random.Generator:
+    rng = np.random.Generator(np.random.PCG64(seed))
+    for _ in range(draws):
+        _ = rng.random()
+    return rng
 
 
-def test_load_resumption_workspace_from_active_pointer(tmp_path: Path) -> None:
-    population = _make_population(weights=(1.0, -1.0), count=3)
-    hall_of_fame = HallOfFame()
-    hall_of_fame.update(population)
-    logbook, history, times = _build_logbook_and_history_and_times(
-        population,
-        [5, 10],
-    )
+def test_load_resumption_workspace_periodic_round_trip(tmp_path: Path) -> None:
+    master_seed = 4242
+    rng = _advance_rng(seed=99, draws=7)
 
-    rng = np.random.default_rng(12345)
-    _ = rng.random(4)
+    hall_of_fame = ParetoFront(max_size=4, seed=11)
+    individual_a = _make_individual([1.5, -2.5])
+    individual_a.fitness.values = (3.0, -1.0)
+    individual_b = _make_individual([0.5, -4.0])
+    individual_b.fitness.values = (2.0, -2.5)
+    hall_of_fame.update([individual_a, individual_b])
 
-    generation_10_name = get_periodic_runtime_filename(10)
-    generation_20_name = get_periodic_runtime_filename(20)
-    _write_checkpoint(
-        tmp_path / generation_10_name,
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=10,
-        final_population=population,
+    logbook, history_logger, time_saver = _make_sample_recorders(
+        [1, 2],
         hall_of_fame=hall_of_fame,
-        rng=rng,
-        master_seed=999,
     )
-    _write_checkpoint(
-        tmp_path / generation_20_name,
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=20,
-        final_population=population,
+    state = TrainingResult(
+        final_population=[individual_a, individual_b],
+        logbook=logbook,
+        history_logger=history_logger,
+        time_saver=time_saver,
         hall_of_fame=hall_of_fame,
-        rng=rng,
-        master_seed=999,
     )
-    logbook.save_parquet(tmp_path / get_periodic_logbook_filename(10))
-    history.save_parquet(tmp_path / get_periodic_history_filename(10))
-    times.save_parquet(tmp_path / get_periodic_times_filename(10))
 
-    update_active_pointer(tmp_path, generation_10_name)
+    saver = make_checkpoint_saver(
+        output_directory=tmp_path,
+        rng=rng,
+        algorithm=_sample_algorithm,
+        master_seed=master_seed,
+        save_interval=2,
+    )
+    saver(2, state)
+
+    expected_rng = np.random.Generator(np.random.PCG64())
+    expected_rng.bit_generator.state = rng.bit_generator.state
 
     workspace = load_resumption_workspace(tmp_path)
 
     assert isinstance(workspace, ResumptionWorkspace)
-    assert workspace.algorithm is run_nsga_evolution
-    assert workspace.last_generation == 10
-    assert workspace.master_seed == 999
-    assert len(workspace.saved_state.final_population) == 3
-    assert (
-        workspace.saved_state.final_population[0].fitness.values
-        == population[0].fitness.values
+    assert workspace.algorithm is _sample_algorithm
+    assert workspace.last_generation == 2
+    assert workspace.master_seed == master_seed
+    assert len(workspace.saved_state.final_population) == 2
+    assert list(workspace.saved_state.final_population[0]) == [1.5, -2.5]
+    assert workspace.saved_state.final_population[0].fitness.values == (
+        3.0,
+        -1.0,
     )
-    saved_hall_of_fame = workspace.saved_state.hall_of_fame
-    assert saved_hall_of_fame is not None
-    assert len(saved_hall_of_fame) == len(hall_of_fame)
+    workspace_hall_of_fame = workspace.saved_state.hall_of_fame
+    assert isinstance(workspace_hall_of_fame, ParetoFront)
+    assert workspace_hall_of_fame.max_size == 4
+    assert len(workspace_hall_of_fame) == len(hall_of_fame)
+    assert [
+        (list(item), item.fitness.values) for item in workspace_hall_of_fame
+    ] == [(list(item), item.fitness.values) for item in hall_of_fame]
+    assert workspace.rng.random() == expected_rng.random()
 
-    saved_logbook = workspace.saved_state.logbook
-    assert saved_logbook is not None
-    assert saved_logbook.dataframe["generation"].to_list() == [5, 10]
+    workspace_logbook = workspace.saved_state.logbook
+    workspace_history_logger = workspace.saved_state.history_logger
+    workspace_time_saver = workspace.saved_state.time_saver
 
-    saved_history = workspace.saved_state.history_logger
-    assert saved_history is not None
-    assert saved_history.dataframe["generation"].to_list() == [5, 10]
+    assert workspace_logbook is not None
+    assert workspace_history_logger is not None
+    assert workspace_time_saver is not None
 
-    saved_times = workspace.saved_state.time_saver
-    assert saved_times is not None
-    assert saved_times.dataframe["generation"].to_list() == [5, 10]
-
-    expected_next = rng.random(5)
-    actual_next = workspace.rng.random(5)
-    np.testing.assert_allclose(actual_next, expected_next)
+    assert workspace_logbook.dataframe.equals(logbook.dataframe)
+    assert workspace_history_logger.dataframe.equals(history_logger.dataframe)
+    assert workspace_time_saver.dataframe.equals(time_saver.dataframe)
 
 
-def test_load_resumption_workspace_without_pointer_prefers_emergency(
+def test_load_resumption_workspace_emergency_round_trip(
     tmp_path: Path,
 ) -> None:
-    population = _make_population(count=2)
-    hall_of_fame = HallOfFame()
-    hall_of_fame.update(population)
-    logbook, history, times = _build_logbook_and_history_and_times(
-        population,
-        [7],
+    master_seed = 777
+    rng = _advance_rng(seed=123, draws=4)
+    logbook, history_logger, time_saver = _make_sample_recorders([5])
+    state = TrainingResult(
+        final_population=[_make_individual([0.25, 0.75])],
+        logbook=logbook,
+        history_logger=history_logger,
+        time_saver=time_saver,
+        hall_of_fame=None,
     )
-    rng = np.random.default_rng(77)
 
-    _write_checkpoint(
-        tmp_path / get_periodic_runtime_filename(5),
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=5,
-        final_population=population,
-        hall_of_fame=None,
+    emergency_saver = EmergencySaver(
+        output_directory=tmp_path,
         rng=rng,
-        master_seed=11,
+        algorithm=_sample_algorithm,
+        master_seed=master_seed,
     )
-    _write_checkpoint(
-        tmp_path / get_periodic_runtime_filename(12),
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=12,
-        final_population=population,
-        hall_of_fame=None,
-        rng=rng,
-        master_seed=11,
-    )
-    _write_checkpoint(
-        tmp_path / EMERGENCY_RUNTIME_FILENAME,
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=7,
-        final_population=population,
-        hall_of_fame=hall_of_fame,
-        rng=rng,
-        master_seed=22,
-    )
-    logbook.save_parquet(tmp_path / EMERGENCY_LOGBOOK_FILENAME)
-    history.save_parquet(tmp_path / EMERGENCY_HISTORY_FILENAME)
-    times.save_parquet(tmp_path / EMERGENCY_TIMES_FILENAME)
+    emergency_saver.update_state(5, state)
+    assert emergency_saver.save_emergency_snapshot() is True
 
     workspace = load_resumption_workspace(tmp_path)
 
-    assert workspace.last_generation == 7
-    assert workspace.master_seed == 22
-    saved_logbook = workspace.saved_state.logbook
-    assert saved_logbook is not None
-    assert saved_logbook.dataframe["generation"].to_list() == [7]
-    saved_history = workspace.saved_state.history_logger
-    assert saved_history is not None
-    assert saved_history.dataframe["generation"].to_list() == [7]
-    saved_times = workspace.saved_state.time_saver
-    assert saved_times is not None
-    assert saved_times.dataframe["generation"].to_list() == [7]
+    assert workspace.last_generation == 5
+    assert workspace.master_seed == master_seed
+    workspace_logbook = workspace.saved_state.logbook
+    workspace_history_logger = workspace.saved_state.history_logger
+    workspace_time_saver = workspace.saved_state.time_saver
+    assert workspace_logbook is not None
+    assert workspace_history_logger is not None
+    assert workspace_time_saver is not None
+    assert workspace_logbook.dataframe.equals(logbook.dataframe)
+    assert workspace_history_logger.dataframe.equals(history_logger.dataframe)
+    assert workspace_time_saver.dataframe.equals(time_saver.dataframe)
 
 
-def test_load_resumption_workspace_without_pointer_selects_highest_generation(
+def test_periodic_mode_loads_only_matching_generation_recorders(
     tmp_path: Path,
 ) -> None:
-    population = _make_population(count=2)
-    rng = np.random.default_rng(55)
+    rng = np.random.Generator(np.random.PCG64(9))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+    generation_2_logbook, _, _ = _make_sample_recorders([2])
+    generation_5_logbook, _, _ = _make_sample_recorders([5])
+    emergency_logbook, _, _ = _make_sample_recorders([99])
 
-    for generation in (2, 15, 8):
-        _write_checkpoint(
+    _write_raw_payload(
+        tmp_path / get_periodic_runtime_filename(2),
+        algorithm_path=algorithm_path,
+        generation=2,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=20,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="periodic",
+        generation=2,
+        logbook=generation_2_logbook,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="periodic",
+        generation=5,
+        logbook=generation_5_logbook,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="emergency",
+        generation=None,
+        logbook=emergency_logbook,
+    )
+
+    workspace = load_resumption_workspace(tmp_path)
+
+    assert workspace.last_generation == 2
+    workspace_logbook = workspace.saved_state.logbook
+    assert workspace_logbook is not None
+    assert workspace_logbook.dataframe.equals(generation_2_logbook.dataframe)
+
+
+def test_pointer_overrides_higher_periodic_and_emergency_checkpoints(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.Generator(np.random.PCG64(1))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+
+    generation_3_name = get_periodic_runtime_filename(3)
+    generation_10_name = get_periodic_runtime_filename(10)
+
+    _write_raw_payload(
+        tmp_path / generation_3_name,
+        algorithm_path=algorithm_path,
+        generation=3,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=10,
+    )
+    _write_raw_payload(
+        tmp_path / generation_10_name,
+        algorithm_path=algorithm_path,
+        generation=10,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=20,
+    )
+    _write_raw_payload(
+        tmp_path / EMERGENCY_RUNTIME_FILENAME,
+        algorithm_path=algorithm_path,
+        generation=99,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=30,
+    )
+    update_active_pointer(tmp_path, f"  {generation_3_name}\n")
+
+    workspace = load_resumption_workspace(tmp_path)
+
+    assert workspace.last_generation == 3
+    assert workspace.master_seed == 10
+
+
+def test_emergency_checkpoint_takes_precedence_over_periodic_when_no_pointer(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.Generator(np.random.PCG64(2))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+    emergency_logbook, _, _ = _make_sample_recorders([8])
+    generation_8_logbook, _, _ = _make_sample_recorders([8])
+
+    _write_raw_payload(
+        tmp_path / get_periodic_runtime_filename(10),
+        algorithm_path=algorithm_path,
+        generation=10,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=11,
+    )
+    _write_raw_payload(
+        tmp_path / EMERGENCY_RUNTIME_FILENAME,
+        algorithm_path=algorithm_path,
+        generation=8,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=22,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="emergency",
+        generation=None,
+        logbook=emergency_logbook,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="periodic",
+        generation=8,
+        logbook=generation_8_logbook,
+    )
+
+    workspace = load_resumption_workspace(tmp_path)
+
+    assert workspace.last_generation == 8
+    assert workspace.master_seed == 22
+    workspace_logbook = workspace.saved_state.logbook
+    assert workspace_logbook is not None
+    assert workspace_logbook.dataframe.equals(emergency_logbook.dataframe)
+    assert workspace.saved_state.history_logger is None
+    assert workspace.saved_state.time_saver is None
+
+
+def test_periodic_selection_uses_numeric_generation_not_lexicographical(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.Generator(np.random.PCG64(3))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+
+    for generation in (2, 10):
+        _write_raw_payload(
             tmp_path / get_periodic_runtime_filename(generation),
-            algorithm_path=_algorithm_path(run_nsga_evolution),
+            algorithm_path=algorithm_path,
             generation=generation,
-            final_population=population,
+            final_population=[],
             hall_of_fame=None,
             rng=rng,
-            master_seed=300 + generation,
+            master_seed=generation * 100,
         )
 
     workspace = load_resumption_workspace(tmp_path)
 
-    assert workspace.last_generation == 15
-    assert workspace.master_seed == 315
-    assert workspace.saved_state.logbook is None
-    assert workspace.saved_state.history_logger is None
-    assert workspace.saved_state.hall_of_fame is None
-    assert workspace.saved_state.time_saver is None
+    assert workspace.last_generation == 10
+    assert workspace.master_seed == 1000
 
 
-def test_load_resumption_workspace_missing_checkpoints_raises(
+@pytest.mark.parametrize(
+    ("present_slots", "expected_present_slots"),
+    [
+        (set[str](), set[str]()),
+        ({"logbook"}, {"logbook"}),
+        ({"history_logger", "time_saver"}, {"history_logger", "time_saver"}),
+        (
+            {"logbook", "history_logger", "time_saver"},
+            {"logbook", "history_logger", "time_saver"},
+        ),
+    ],
+)
+def test_partial_or_missing_recorder_artifacts_hydrate_as_none_when_absent(
     tmp_path: Path,
+    present_slots: set[str],
+    expected_present_slots: set[str],
 ) -> None:
+    rng = np.random.Generator(np.random.PCG64(4))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+    generation = 4
+    logbook, history_logger, time_saver = _make_sample_recorders([generation])
+
+    _write_raw_payload(
+        tmp_path / get_periodic_runtime_filename(generation),
+        algorithm_path=algorithm_path,
+        generation=generation,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=55,
+    )
+    _write_recorders(
+        tmp_path,
+        mode="periodic",
+        generation=generation,
+        logbook=logbook if "logbook" in present_slots else None,
+        history_logger=(
+            history_logger if "history_logger" in present_slots else None
+        ),
+        time_saver=time_saver if "time_saver" in present_slots else None,
+    )
+
+    workspace = load_resumption_workspace(tmp_path)
+
+    assert (workspace.saved_state.logbook is not None) is (
+        "logbook" in expected_present_slots
+    )
+    assert (workspace.saved_state.history_logger is not None) is (
+        "history_logger" in expected_present_slots
+    )
+    assert (workspace.saved_state.time_saver is not None) is (
+        "time_saver" in expected_present_slots
+    )
+
+
+@pytest.mark.parametrize("pointer_target", [None, "runtime_gen_99.pkl.gz"])
+def test_missing_checkpoint_target_raises_file_not_found(
+    tmp_path: Path, pointer_target: str | None
+) -> None:
+    if pointer_target is not None:
+        _ = (tmp_path / POINTER_FILENAME).write_text(
+            pointer_target, encoding="utf-8"
+        )
+
     with pytest.raises(FileNotFoundError):
         _ = load_resumption_workspace(tmp_path)
 
 
 @pytest.mark.parametrize(
-    "invalid_path",
+    "algorithm_path",
     [
-        "not_a_valid_module_path",
-        "asian_asteroid_destroyers.evokit.nonexistent_module"
-        + ".run_nsga_evolution",
-        "asian_asteroid_destroyers.evokit.resumption.does_not_exist",
+        "no_module_separator",
+        "nonexistent_module_xyz_123.some_function",
+        f"{_sample_algorithm.__module__}.does_not_exist_function",
     ],
 )
-def test_load_resumption_workspace_invalid_algorithm_path_raises(
-    tmp_path: Path,
-    invalid_path: str,
+def test_invalid_algorithm_path_raises_import_error(
+    tmp_path: Path, algorithm_path: str
 ) -> None:
-    population = _make_population(count=1)
-    rng = np.random.default_rng(1)
-    checkpoint_name = get_periodic_runtime_filename(1)
-    _write_checkpoint(
-        tmp_path / checkpoint_name,
-        algorithm_path=invalid_path,
+    rng = np.random.Generator(np.random.PCG64(5))
+    checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
+    _write_raw_payload(
+        checkpoint_path,
+        algorithm_path=algorithm_path,
         generation=1,
-        final_population=population,
+        final_population=[],
         hall_of_fame=None,
         rng=rng,
         master_seed=1,
     )
-    update_active_pointer(tmp_path, checkpoint_name)
 
     with pytest.raises(ImportError):
         _ = load_resumption_workspace(tmp_path)
 
 
-def _simple_evaluator(individual: Individual, _seed: int) -> tuple[float,]:
-    return (sum(individual),)
+def test_corrupt_gzip_checkpoint_raises_os_error(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
+    _ = checkpoint_path.write_bytes(b"this is not valid gzip data")
 
-
-def test_checkpoint_saver_and_resumption_round_trip(tmp_path: Path) -> None:
-    toolbox = build_toolbox(
-        evaluation_function=_simple_evaluator,
-        gene_size=3,
-        weights=(1.0,),
-    )
-    rng = np.random.default_rng(42)
-    saver = make_checkpoint_saver(
-        output_directory=tmp_path,
-        rng=rng,
-        algorithm=run_nsga_evolution,
-        master_seed=4242,
-        save_interval=2,
-    )
-
-    _ = run_nsga_evolution(
-        toolbox=toolbox,
-        cx_pb=0.5,
-        mut_pb=0.2,
-        generations=2,
-        population_size=6,
-        seed=rng,
-        master_seed=4242,
-        workers=1,
-        hall_of_fame=HallOfFame(),
-        statistics=Statistics(),
-        training_timer=Timer(),
-        logbook=Logbook(),
-        history_logger=HistoryLogger(),
-        time_saver=TimeSaver(),
-        checkpoint_callback=saver,
-    )
-
-    workspace = load_resumption_workspace(tmp_path)
-    assert workspace.last_generation == 2
-    assert workspace.master_seed == 4242
-
-    resumed_result: TrainingResult = workspace.algorithm(
-        toolbox=toolbox,
-        cx_pb=0.5,
-        mut_pb=0.2,
-        generations=4,
-        population_size=6,
-        seed=workspace.rng,
-        master_seed=workspace.master_seed,
-        workers=1,
-        hall_of_fame=workspace.saved_state.hall_of_fame,
-        statistics=Statistics(),
-        training_timer=Timer(),
-        logbook=workspace.saved_state.logbook,
-        history_logger=workspace.saved_state.history_logger,
-        time_saver=workspace.saved_state.time_saver,
-        initial_population=workspace.saved_state.final_population,
-        start_generation=workspace.last_generation + 1,
-    )
-
-    assert len(resumed_result.final_population) == 6
-    resumed_logbook = resumed_result.logbook
-    assert resumed_logbook is not None
-    assert resumed_logbook.dataframe["generation"].to_list() == [0, 1, 2, 3, 4]
-    resumed_history = resumed_result.history_logger
-    assert resumed_history is not None
-    assert resumed_history.dataframe["generation"].to_list() == [0, 1, 2, 3, 4]
-    resumed_times = resumed_result.time_saver
-    assert resumed_times is not None
-    assert resumed_times.dataframe["generation"].to_list() == [1, 2, 3, 4]
-
-
-def test_load_resumption_workspace_partial_parquet_artifacts(
-    tmp_path: Path,
-) -> None:
-    population = _make_population(count=2)
-    logbook, _, _ = _build_logbook_and_history_and_times(population, [4])
-    rng = np.random.default_rng(101)
-
-    checkpoint_name = get_periodic_runtime_filename(4)
-    _write_checkpoint(
-        tmp_path / checkpoint_name,
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=4,
-        final_population=population,
-        hall_of_fame=None,
-        rng=rng,
-        master_seed=404,
-    )
-    logbook.save_parquet(tmp_path / get_periodic_logbook_filename(4))
-    update_active_pointer(tmp_path, checkpoint_name)
-
-    workspace = load_resumption_workspace(tmp_path)
-
-    saved_logbook = workspace.saved_state.logbook
-    assert saved_logbook is not None
-    assert saved_logbook.dataframe["generation"].to_list() == [4]
-    assert workspace.saved_state.history_logger is None
-    assert workspace.saved_state.time_saver is None
-
-
-def test_load_resumption_workspace_negative_and_decimal_weights(
-    tmp_path: Path,
-) -> None:
-    weights = (1.5, -0.25, 2.0)
-    individual_class = get_individual_class(weights)
-    individual = individual_class([0.1, 0.2, 0.3])
-    individual.fitness.values = (10.5, -3.25, 8.0)
-
-    rng = np.random.default_rng(202)
-    checkpoint_name = get_periodic_runtime_filename(3)
-    _write_checkpoint(
-        tmp_path / checkpoint_name,
-        algorithm_path=_algorithm_path(run_nsga_evolution),
-        generation=3,
-        final_population=[individual],
-        hall_of_fame=None,
-        rng=rng,
-        master_seed=303,
-    )
-    update_active_pointer(tmp_path, checkpoint_name)
-
-    workspace = load_resumption_workspace(tmp_path)
-
-    restored_individual = workspace.saved_state.final_population[0]
-    assert restored_individual.fitness.weights == weights
-    assert restored_individual.fitness.values == (10.5, -3.25, 8.0)
-    assert list(restored_individual) == pytest.approx([0.1, 0.2, 0.3])
-
-
-def test_load_resumption_workspace_missing_pointed_checkpoint_raises(
-    tmp_path: Path,
-) -> None:
-    update_active_pointer(tmp_path, get_periodic_runtime_filename(99))
-
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(OSError):
         _ = load_resumption_workspace(tmp_path)
 
 
-def test_load_resumption_workspace_corrupt_checkpoint_raises(
+def test_corrupt_pickle_payload_raises_unpickling_error(
     tmp_path: Path,
 ) -> None:
     checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
-    _ = checkpoint_path.write_bytes(b"not-valid-gzip-or-pickle-bytes")
-    update_active_pointer(tmp_path, checkpoint_path.name)
+    with gzip.open(checkpoint_path, "wb") as handle:
+        _ = handle.write(b"corrupt-pickle-bytes")
 
-    with pytest.raises((OSError, EOFError, pickle.UnpicklingError)):
+    with pytest.raises(pickle.UnpicklingError):
         _ = load_resumption_workspace(tmp_path)
 
 
-def test_load_resumption_workspace_malformed_periodic_filename_raises(
-    tmp_path: Path,
-) -> None:
-    bad_file = tmp_path / "runtime_gen_abc.pkl.gz"
-    with gzip.open(bad_file, "wb") as handle:
-        pickle.dump({}, handle)
+def test_invalid_recorder_parquet_raises_error(tmp_path: Path) -> None:
+    rng = np.random.Generator(np.random.PCG64(6))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+    checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
+    _write_raw_payload(
+        checkpoint_path,
+        algorithm_path=algorithm_path,
+        generation=1,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=1,
+    )
 
-    with pytest.raises(ValueError):
+    bad_logbook_path = tmp_path / "logbook_gen_1.parquet"
+    pl.DataFrame(  # type: ignore[PyTypeChecker]
+        {"unexpected_col": [1]},
+    ).write_parquet(bad_logbook_path)
+
+    with pytest.raises((ValueError, pl.exceptions.PolarsError)):
         _ = load_resumption_workspace(tmp_path)

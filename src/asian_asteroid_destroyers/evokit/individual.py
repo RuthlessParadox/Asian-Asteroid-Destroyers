@@ -4,8 +4,8 @@ import sys
 from typing import TYPE_CHECKING, cast
 
 from .cache_teardown import clear_dynamic_namespace_cache
-from .fitness import Fitness, get_fitness_class, reconstruct_fitness_weights
-from .weight_naming import get_clean_weight_string
+from .fitness import Fitness, get_fitness_class
+from .weight_codec import get_clean_weight_string
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -32,7 +32,8 @@ _INDIVIDUAL_CLASS_CACHE: dict[tuple[float, ...], type[Individual]] = {}
 
 
 def _dynamic_individual_init(
-    self: Individual, iterable: Iterable[Gene] | None = None
+    self: Individual,
+    iterable: Iterable[Gene] | None = None,
 ) -> None:
     super(Individual, self).__init__(iterable or [])
     self.fitness = self.fitness_type()
@@ -68,12 +69,3 @@ def clear_individual_cache() -> None:
         dict[tuple[float, ...], type[object]], _INDIVIDUAL_CLASS_CACHE
     )
     clear_dynamic_namespace_cache(generic_cache, DYNAMIC_INDIVIDUAL_PREFIX)
-
-
-def is_dynamic_individual_name(name: str) -> bool:
-    return name.startswith(DYNAMIC_INDIVIDUAL_PREFIX)
-
-
-def reconstruct_individual_weights(name: str) -> tuple[float, ...]:
-    raw_weight_string = name[len(DYNAMIC_INDIVIDUAL_PREFIX) :]
-    return reconstruct_fitness_weights(raw_weight_string)

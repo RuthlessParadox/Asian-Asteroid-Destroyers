@@ -1,6 +1,6 @@
 import sys
 
-from .weight_naming import get_clean_weight_string
+from .weight_codec import get_clean_weight_string
 
 
 def clear_dynamic_namespace_cache(

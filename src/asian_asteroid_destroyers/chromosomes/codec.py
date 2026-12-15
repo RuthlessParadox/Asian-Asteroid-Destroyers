@@ -57,6 +57,19 @@ def flatten_chromosome(chromosome: ControllerChromosome) -> FlatGenome:
     return flat_genes
 
 
+def _ensure_available_genes(
+    flat_genes: Sequence[float],
+    start_index: int,
+    needed_count: int,
+) -> None:
+    if start_index + needed_count > len(flat_genes):
+        raise ValueError(
+            "Chromosome gene count mismatch. Expected at least "
+            + f"{start_index + needed_count} genes while hydrating, "
+            + f"but sequence has length {len(flat_genes)}."
+        )
+
+
 def _hydrate_subsystem(
     flat_genes: Sequence[float],
     start_index: int,
@@ -68,6 +81,7 @@ def _hydrate_subsystem(
 
     for membership_function_template in template.membership_function_pool:
         if isinstance(membership_function_template, MFParamTriangular):
+            _ensure_available_genes(flat_genes, index, 3)
             hydrated_membership_functions.append(
                 MFParamTriangular(
                     left=flat_genes[index],
@@ -77,6 +91,7 @@ def _hydrate_subsystem(
             )
             index += 3
         elif isinstance(membership_function_template, MFParamTrapezoidal):
+            _ensure_available_genes(flat_genes, index, 4)
             hydrated_membership_functions.append(
                 MFParamTrapezoidal(
                     left_base=flat_genes[index],
@@ -95,6 +110,8 @@ def _hydrate_subsystem(
     hydrated_rules: list[RuleGene] = []
     for rule_template in template.rules:
         coefficient_count = len(rule_template.consequent_coefficients)
+        _ensure_available_genes(flat_genes, index, coefficient_count + 2)
+
         coefficients = [
             flat_genes[index + coefficient_index]
             for coefficient_index in range(coefficient_count)

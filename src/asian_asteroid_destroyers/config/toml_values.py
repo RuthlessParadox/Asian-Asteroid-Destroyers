@@ -34,9 +34,13 @@ def require_non_empty_str_list(
     table_label: str,
 ) -> list[str]:
     value = table.get(key)
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) and item.strip()
-        for item in value  # pyright: ignore[reportUnknownVariableType]
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(item, str) and item.strip()
+            for item in value  # pyright: ignore[reportUnknownVariableType]
+        )
     ):
         raise TypeError(
             f"{key} in [{table_label}] must be a list of non-empty strings"
@@ -174,9 +178,13 @@ def optional_non_empty_str_list(
     value = table.get(key)
     if value is None:
         return None
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) and item.strip()
-        for item in value  # pyright: ignore[reportUnknownVariableType]
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(item, str) and item.strip()
+            for item in value  # pyright: ignore[reportUnknownVariableType]
+        )
     ):
         raise TypeError(
             f"{key} in [{table_label}] must be a list of non-empty strings or "
@@ -198,6 +206,38 @@ def optional_int(
     return value
 
 
+def optional_positive_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int | None:
+    parsed = optional_int(table, key, table_label)
+    if parsed is None:
+        return None
+    if parsed <= 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a positive integer or null, "
+            + f"got: {parsed}"
+        )
+    return parsed
+
+
+def optional_non_negative_int(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> int | None:
+    parsed = optional_int(table, key, table_label)
+    if parsed is None:
+        return None
+    if parsed < 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a non-negative integer or "
+            + f"null, got: {parsed}"
+        )
+    return parsed
+
+
 def optional_float(
     table: dict[str, object],
     key: str,
@@ -209,6 +249,22 @@ def optional_float(
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{key} in [{table_label}] must be a number or null")
     return float(value)
+
+
+def optional_non_negative_float(
+    table: dict[str, object],
+    key: str,
+    table_label: str,
+) -> float | None:
+    parsed = optional_float(table, key, table_label)
+    if parsed is None:
+        return None
+    if parsed < 0:
+        raise ValueError(
+            f"{key} in [{table_label}] must be a non-negative float or null, "
+            + f"got: {parsed}"
+        )
+    return parsed
 
 
 def optional_bool(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import gzip
 import importlib
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Callable, NamedTuple, TypeGuard
 
 import numpy as np
 import polars as pl
@@ -14,21 +14,14 @@ from asian_asteroid_destroyers.evokit import (
     TrainingResult,
 )
 
-from .checkpointing import (
-    EMERGENCY_HISTORY_FILENAME,
-    EMERGENCY_LOGBOOK_FILENAME,
-    EMERGENCY_TIMES_FILENAME,
-    get_periodic_history_filename,
-    get_periodic_logbook_filename,
-    get_periodic_times_filename,
-)
-from .parsing import extract_generation_number
-from .unpickling import MainHydratingUnpickler
-from .workspace import (
+from .recorder_artifacts import RECORDER_ARTIFACTS
+from .run_layout import POINTER_FILENAME
+from .runtime_checkpoints import (
     EMERGENCY_RUNTIME_FILENAME,
-    PERIODIC_RUNTIME_PATTERN,
-    POINTER_FILENAME,
+    iter_periodic_runtime_files,
+    parse_periodic_runtime_generation,
 )
+from .unpickling import MainHydratingUnpickler
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,6 +29,11 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import EvolutionAlgorithm
 
     from .checkpointing import CheckpointPayload
+    from .recorder_artifacts import (
+        ArtifactMode,
+        PersistableRecorder,
+        RecorderSlot,
+    )
 
 
 class ResumptionWorkspace(NamedTuple):
@@ -44,6 +42,31 @@ class ResumptionWorkspace(NamedTuple):
     saved_state: TrainingResult
     rng: np.random.Generator
     master_seed: int
+
+
+_RECORDER_FACTORIES: dict[RecorderSlot, Callable[[], PersistableRecorder]] = {
+    "logbook": Logbook,
+    "history_logger": HistoryLogger,
+    "time_saver": TimeSaver,
+}
+
+
+def _is_logbook(
+    recorder: PersistableRecorder | None,
+) -> TypeGuard[Logbook | None]:
+    return recorder is None or isinstance(recorder, Logbook)
+
+
+def _is_history_logger(
+    recorder: PersistableRecorder | None,
+) -> TypeGuard[HistoryLogger | None]:
+    return recorder is None or isinstance(recorder, HistoryLogger)
+
+
+def _is_time_saver(
+    recorder: PersistableRecorder | None,
+) -> TypeGuard[TimeSaver | None]:
+    return recorder is None or isinstance(recorder, TimeSaver)
 
 
 def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
@@ -58,28 +81,78 @@ def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
         ) from error
 
 
+def _resolve_checkpoint_path(experiment_directory: Path) -> Path:
+    pointer_path = experiment_directory / POINTER_FILENAME
+    if pointer_path.exists():
+        checkpoint_name = pointer_path.read_text(encoding="utf-8").strip()
+        return experiment_directory / checkpoint_name
+
+    pkl_files = iter_periodic_runtime_files(experiment_directory)
+    emergency_file = experiment_directory / EMERGENCY_RUNTIME_FILENAME
+
+    if not pkl_files and not emergency_file.exists():
+        raise FileNotFoundError(
+            f"No valid state snapshots detected in {experiment_directory}"
+        )
+
+    if emergency_file.exists():
+        return emergency_file
+
+    return max(pkl_files, key=parse_periodic_runtime_generation)
+
+
+def _hydrate_single_recorder(
+    artifact_path: Path,
+    factory: Callable[[], PersistableRecorder],
+) -> PersistableRecorder | None:
+    if not artifact_path.exists():
+        return None
+
+    recorder = factory()
+    dataframe = pl.read_parquet(
+        artifact_path,  # type: ignore[arg-type]
+        memory_map=True,  # type: ignore[arg-type]
+        low_memory=True,  # type: ignore[arg-type]
+    )
+    recorder.hydrate(dataframe)
+    return recorder
+
+
+def _hydrate_recorders(
+    experiment_directory: Path,
+    mode: ArtifactMode,
+    generation: int | None,
+) -> tuple[Logbook | None, HistoryLogger | None, TimeSaver | None]:
+    hydrated: dict[RecorderSlot, PersistableRecorder | None] = {}
+    for spec in RECORDER_ARTIFACTS:
+        artifact_path = spec.path(
+            experiment_directory,
+            mode,
+            generation=generation,
+        )
+        hydrated[spec.slot] = _hydrate_single_recorder(
+            artifact_path,
+            _RECORDER_FACTORIES[spec.slot],
+        )
+
+    logbook = hydrated.get("logbook")
+    history_logger = hydrated.get("history_logger")
+    time_saver = hydrated.get("time_saver")
+
+    if not _is_logbook(logbook):
+        raise TypeError("Hydrated 'logbook' has an unexpected type.")
+    if not _is_history_logger(history_logger):
+        raise TypeError("Hydrated 'history_logger' has an unexpected type.")
+    if not _is_time_saver(time_saver):
+        raise TypeError("Hydrated 'time_saver' has an unexpected type.")
+
+    return logbook, history_logger, time_saver
+
+
 def load_resumption_workspace(
     experiment_directory: Path,
 ) -> ResumptionWorkspace:
-    pointer_path = experiment_directory / POINTER_FILENAME
-
-    if pointer_path.exists():
-        checkpoint_name = pointer_path.read_text(encoding="utf-8").strip()
-        target_checkpoint = experiment_directory / checkpoint_name
-    else:
-        pkl_files = list(experiment_directory.glob(PERIODIC_RUNTIME_PATTERN))
-        emergency_file = experiment_directory / EMERGENCY_RUNTIME_FILENAME
-
-        if not pkl_files and not emergency_file.exists():
-            raise FileNotFoundError(
-                f"No valid state snapshots detected in {experiment_directory}"
-            )
-
-        target_checkpoint = (
-            emergency_file
-            if emergency_file.exists()
-            else max(pkl_files, key=extract_generation_number)
-        )
+    target_checkpoint = _resolve_checkpoint_path(experiment_directory)
 
     print(f"Reading simulation workspace metadata: {target_checkpoint.name}")
     with gzip.open(target_checkpoint, "rb") as file:
@@ -90,53 +163,18 @@ def load_resumption_workspace(
     algorithm = _load_algorithm(payload["algorithm_path"])
     last_generation = payload["generation"]
 
-    if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME:
-        logbook_path = experiment_directory / EMERGENCY_LOGBOOK_FILENAME
-        history_path = experiment_directory / EMERGENCY_HISTORY_FILENAME
-        times_path = experiment_directory / EMERGENCY_TIMES_FILENAME
-    else:
-        logbook_path = experiment_directory / get_periodic_logbook_filename(
-            last_generation,
-        )
-        history_path = experiment_directory / get_periodic_history_filename(
-            last_generation,
-        )
-        times_path = experiment_directory / get_periodic_times_filename(
-            last_generation,
-        )
+    mode: ArtifactMode = (
+        "emergency"
+        if target_checkpoint.name == EMERGENCY_RUNTIME_FILENAME
+        else "periodic"
+    )
+    generation_arg = last_generation if mode == "periodic" else None
 
-    rebuilt_logbook = None
-    if logbook_path.exists():
-        rebuilt_logbook = Logbook()
-        rebuilt_logbook.hydrate(
-            pl.read_parquet(
-                logbook_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
-
-    rebuilt_history = None
-    if history_path.exists():
-        rebuilt_history = HistoryLogger()
-        rebuilt_history.hydrate(
-            pl.read_parquet(
-                history_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
-
-    rebuilt_times = None
-    if times_path.exists():
-        rebuilt_times = TimeSaver()
-        rebuilt_times.hydrate(
-            pl.read_parquet(
-                times_path,  # type: ignore[arg-type]
-                memory_map=True,  # type: ignore[arg-type]
-                low_memory=True,  # type: ignore[arg-type]
-            )
-        )
+    rebuilt_logbook, rebuilt_history, rebuilt_times = _hydrate_recorders(
+        experiment_directory,
+        mode=mode,
+        generation=generation_arg,
+    )
 
     hydrated_state = TrainingResult(
         final_population=payload["final_population"],
@@ -147,7 +185,9 @@ def load_resumption_workspace(
     )
 
     bit_generator = np.random.PCG64()
-    setattr(bit_generator, "state", payload["rng_state"])
+    bit_generator.state = (
+        payload["rng_state"]  # pyright: ignore[reportAttributeAccessIssue]
+    )
     rng = np.random.Generator(bit_generator)
 
     return ResumptionWorkspace(

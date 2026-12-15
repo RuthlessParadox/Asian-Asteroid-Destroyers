@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from asian_asteroid_destroyers.plotting import (
@@ -44,6 +45,19 @@ def parse_non_negative_int(value: str) -> int:
     return parsed
 
 
+def parse_positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: '{value}'")
+
+    if parsed <= 0.0:
+        raise argparse.ArgumentTypeError(
+            f"Value must be a positive float (got {parsed})."
+        )
+    return parsed
+
+
 def parse_non_negative_float(value: str) -> float:
     try:
         parsed = float(value)
@@ -82,6 +96,14 @@ def parse_bool(value: str) -> bool:
     raise argparse.ArgumentTypeError(
         f"Expected a boolean value (true/false), got: '{value}'"
     )
+
+
+def parse_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError(
+            "Expected a non-empty path, got empty value."
+        )
+    return Path(value)
 
 
 def parse_seaborn_style(value: str) -> SeabornStyle:

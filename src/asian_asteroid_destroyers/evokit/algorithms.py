@@ -132,7 +132,7 @@ def run_nsga_evolution(
             )
 
         for generation in range(start_generation, generations + 1):
-            if training_timer is not None and time_saver is not None:
+            if training_timer is not None:
                 training_timer.start()
 
             generation_seed = derive_generation_seed(
@@ -336,8 +336,12 @@ def _record_generation_metrics(
     time_saver: TimeSaver | None,
     checkpoint_callback: Callable[[int, TrainingResult], None] | None,
 ) -> None:
-    if training_timer is not None and time_saver is not None:
-        time_saver.record(generation, training_timer.stop())
+    elapsed_time: float | None = None
+    if training_timer is not None:
+        elapsed_time = training_timer.stop()
+
+    if elapsed_time is not None and time_saver is not None:
+        time_saver.record(generation, elapsed_time)
 
     if hall_of_fame is not None:
         hall_of_fame.update(population)

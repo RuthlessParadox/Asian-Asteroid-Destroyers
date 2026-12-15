@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 from .parsers import (
     parse_bool,
-    parse_non_negative_float,
+    parse_path,
+    parse_positive_float,
     parse_positive_int,
     parse_seaborn_context,
     parse_seaborn_palette,
@@ -26,6 +27,7 @@ from .toml_values import (
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
     from asian_asteroid_destroyers.plotting import (
         SeabornContext,
@@ -131,7 +133,7 @@ def _build_parser(
         "--input-paths",
         nargs="+",
         required=True,
-        type=str,
+        type=parse_path,
         help="One or more Parquet files containing training time records",
     )
     _ = parser.add_argument(
@@ -142,8 +144,8 @@ def _build_parser(
     )
     _ = parser.add_argument(
         "--output-path",
-        type=str,
-        default=str(defaults.output_path),
+        type=parse_path,
+        default=defaults.output_path,
         help="Output image path (e.g., training_times.png, .svg, .pdf)",
     )
     _ = parser.add_argument(
@@ -166,13 +168,13 @@ def _build_parser(
     )
     _ = parser.add_argument(
         "--figure-width",
-        type=parse_non_negative_float,
+        type=parse_positive_float,
         default=defaults.figure_width,
         help="Figure width in inches",
     )
     _ = parser.add_argument(
         "--figure-height",
-        type=parse_non_negative_float,
+        type=parse_positive_float,
         default=defaults.figure_height,
         help="Figure height in inches",
     )
@@ -215,6 +217,7 @@ def _build_parser(
 def get_plot_training_times_args(
     baseline: PlotTrainingTimesDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> PlotTrainingTimesArgs:
     resolved_defaults = (
         baseline
@@ -222,15 +225,15 @@ def get_plot_training_times_args(
         else load_plot_training_times_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
-    raw_input_paths: list[str] = (  # pyright: ignore[reportAny]
-        namespace.input_paths
+    input_paths: tuple[Path, ...] = tuple(
+        namespace.input_paths  # pyright: ignore[reportAny]
     )
     raw_labels: list[str] | None = (  # pyright: ignore[reportAny]
         namespace.labels
     )
-    output_path_str: str = namespace.output_path  # pyright: ignore[reportAny]
+    output_path: Path = namespace.output_path  # pyright: ignore[reportAny]
     title: str = namespace.title  # pyright: ignore[reportAny]
     x_label: str = namespace.x_label  # pyright: ignore[reportAny]
     y_label: str = namespace.y_label  # pyright: ignore[reportAny]
@@ -246,7 +249,6 @@ def get_plot_training_times_args(
     palette: SeabornPalette = namespace.palette  # pyright: ignore[reportAny]
     show_mean: bool = namespace.show_mean  # pyright: ignore[reportAny]
 
-    input_paths = tuple(Path(path) for path in raw_input_paths)
     if not input_paths:
         raise ValueError("At least one input Parquet file must be provided.")
 
@@ -265,7 +267,7 @@ def get_plot_training_times_args(
     return PlotTrainingTimesArgs(
         input_paths=input_paths,
         labels=labels,
-        output_path=Path(output_path_str),
+        output_path=output_path,
         title=title,
         x_label=x_label,
         y_label=y_label,

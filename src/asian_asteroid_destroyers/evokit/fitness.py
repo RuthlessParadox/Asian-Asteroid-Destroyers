@@ -5,7 +5,7 @@ from typing import cast
 from typing_extensions import override
 
 from .cache_teardown import clear_dynamic_namespace_cache
-from .weight_naming import get_clean_weight_string
+from .weight_codec import get_clean_weight_string
 
 DYNAMIC_FITNESS_PREFIX = "DynamicFitness_"
 
@@ -95,32 +95,3 @@ def clear_fitness_cache() -> None:
         _FITNESS_CLASS_CACHE,
     )
     clear_dynamic_namespace_cache(generic_cache, DYNAMIC_FITNESS_PREFIX)
-
-
-def is_dynamic_fitness_name(name: str) -> bool:
-    return name.startswith(DYNAMIC_FITNESS_PREFIX)
-
-
-def reconstruct_fitness_weights(name: str) -> tuple[float, ...]:
-    raw_weight_string = (
-        name[len(DYNAMIC_FITNESS_PREFIX) :]
-        if name.startswith(DYNAMIC_FITNESS_PREFIX)
-        else name
-    )
-
-    parts = raw_weight_string.split("_")
-    weights: list[float] = []
-    i = 0
-    while i < len(parts):
-        value_str = parts[i]
-        if value_str.startswith("neg"):
-            value_str = "-" + value_str[3:]
-        if i + 1 < len(parts) and parts[i + 1].isdigit():
-            value_str = f"{value_str}.{parts[i + 1]}"
-            i += 1
-        try:
-            weights.append(float(value_str))
-        except ValueError:
-            pass
-        i += 1
-    return tuple(weights)

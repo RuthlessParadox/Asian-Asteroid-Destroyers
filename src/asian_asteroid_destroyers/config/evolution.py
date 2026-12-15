@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING
 
 from .parsers import (
     parse_non_negative_int,
+    parse_path,
     parse_positive_int,
     parse_probability,
 )
 from .toml_tables import load_tool_table
 from .toml_values import (
-    optional_int,
+    optional_non_negative_int,
+    optional_positive_int,
     require_non_empty_str,
     require_positive_int,
     require_probability,
@@ -20,6 +22,7 @@ from .toml_values import (
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Sequence
 
 
 @dataclass(frozen=True)
@@ -83,8 +86,12 @@ def load_evolution_defaults(
         table_label,
     )
 
-    workers = optional_int(evolution_table, "workers", table_label)
-    master_seed = optional_int(evolution_table, "master_seed", table_label)
+    workers = optional_positive_int(evolution_table, "workers", table_label)
+    master_seed = optional_non_negative_int(
+        evolution_table,
+        "master_seed",
+        table_label,
+    )
 
     return EvolutionDefaults(
         generations=generations,
@@ -145,8 +152,8 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument(
         "--scenarios-path",
-        type=str,
-        default=str(defaults.scenarios_path),
+        type=parse_path,
+        default=defaults.scenarios_path,
         help="Path to scenario suite JSON file",
     )
     _ = parser.add_argument(
@@ -163,7 +170,7 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument(
         "--resume-from",
-        type=str,
+        type=parse_path,
         default=None,
         help="Optional path to a checkpoint file to resume training from",
     )
@@ -173,6 +180,7 @@ def _build_parser(defaults: EvolutionDefaults) -> argparse.ArgumentParser:
 def get_evolution_args(
     baseline: EvolutionDefaults | None = None,
     config_path: str | os.PathLike[str] = "pyproject.toml",
+    argv: Sequence[str] | None = None,
 ) -> EvolutionArgs:
     resolved_defaults = (
         baseline
@@ -180,7 +188,7 @@ def get_evolution_args(
         else load_evolution_defaults(config_path)
     )
     parser = _build_parser(resolved_defaults)
-    namespace = parser.parse_args()
+    namespace = parser.parse_args(args=argv)
 
     generations: int = namespace.generations  # pyright: ignore[reportAny]
     population_size: int = (  # pyright: ignore[reportAny]
@@ -192,14 +200,14 @@ def get_evolution_args(
     )
     cx_pb: float = namespace.cx_pb  # pyright: ignore[reportAny]
     mut_pb: float = namespace.mut_pb  # pyright: ignore[reportAny]
-    scenarios_path_str: str = (  # pyright: ignore[reportAny]
+    scenarios_path: Path = (  # pyright: ignore[reportAny]
         namespace.scenarios_path
     )
     workers: int | None = namespace.workers  # pyright: ignore[reportAny]
     master_seed: int | None = (  # pyright: ignore[reportAny]
         namespace.master_seed
     )
-    resume_from_str: str | None = (  # pyright: ignore[reportAny]
+    resume_from: Path | None = (  # pyright: ignore[reportAny]
         namespace.resume_from
     )
 
@@ -210,8 +218,8 @@ def get_evolution_args(
         re_evaluate_interval=re_evaluate_interval,
         cx_pb=cx_pb,
         mut_pb=mut_pb,
-        scenarios_path=Path(scenarios_path_str),
+        scenarios_path=scenarios_path,
         workers=workers,
         master_seed=master_seed,
-        resume_from=Path(resume_from_str) if resume_from_str else None,
+        resume_from=resume_from,
     )

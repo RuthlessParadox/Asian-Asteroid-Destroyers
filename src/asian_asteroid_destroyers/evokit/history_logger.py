@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 import polars as pl
 from typing_extensions import override
 
+from .hall_of_fame import HallOfFame
+from .recorder import Recorder
+
 if TYPE_CHECKING:
-    import os
     from collections.abc import Sequence
 
-    from .hall_of_fame import HallOfFame
     from .types import Gene
 
 
@@ -25,35 +25,14 @@ class _HistoryRow(TypedDict):
     hall_of_fame: list[_IndividualSnapshot]
 
 
-class HistoryLogger:
-    __slots__: tuple[str, ...] = ("_buffer", "_dataframes", "_flush_interval")
-    _buffer: list[_HistoryRow]
-    _dataframes: list[pl.DataFrame]
-    _flush_interval: int
+class HistoryLogger(Recorder[HallOfFame, _HistoryRow]):
+    __slots__: tuple[str, ...] = ()
 
-    def __init__(self, flush_interval: int = 100) -> None:
-        if flush_interval <= 0:
-            raise ValueError(
-                "'flush_interval' must be a positive integer. "
-                + f"Got: {flush_interval}"
-            )
-        self._buffer = []
-        self._dataframes = []
-        self._flush_interval = flush_interval
-
-    @property
-    def dataframe(self) -> pl.DataFrame:
-        self._compile()
-
-        if not self._dataframes:
-            return pl.DataFrame(schema=self._get_expected_schema())
-
-        return pl.concat(self._dataframes, how="vertical")
-
-    def record(self, generation: int, hall_of_fame: HallOfFame) -> None:
+    @override
+    def record(self, generation: int, source: HallOfFame) -> None:
         hall_of_fame_records: list[_IndividualSnapshot] = []
 
-        for rank, individual in enumerate(hall_of_fame, start=1):
+        for rank, individual in enumerate(source, start=1):
             values = individual.fitness.values
             fitness_values: Sequence[float] = (
                 values
@@ -68,29 +47,16 @@ class HistoryLogger:
                 }
             )
 
-        self._buffer.append(
+        self._append_row(
             {
                 "generation": generation,
                 "hall_of_fame": hall_of_fame_records,
             }
         )
 
-        if len(self._buffer) >= self._flush_interval:
-            self._compile()
-
-    def save_parquet(self, file_path: str | os.PathLike[str]) -> None:
-        self.dataframe.write_parquet(  # type: ignore[PyTypeChecker]
-            Path(file_path),
-            compression="zstd",
-            compression_level=3,
-        )
-
-    def hydrate(self, dataframe: pl.DataFrame) -> None:
-        self._compile()
-        self._dataframes = [dataframe]
-
-    @staticmethod
-    def _get_expected_schema() -> dict[str, pl.DataType]:
+    @classmethod
+    @override
+    def _expected_schema(cls) -> dict[str, pl.DataType]:
         return {
             "generation": pl.Int64(),
             "hall_of_fame": pl.List(
@@ -103,19 +69,3 @@ class HistoryLogger:
                 )
             ),
         }
-
-    def _compile(self) -> None:
-        if not self._buffer:
-            return
-
-        new_chunk = pl.DataFrame(
-            self._buffer,
-            schema=self._get_expected_schema(),
-        )
-
-        self._dataframes.append(new_chunk)
-        self._buffer.clear()
-
-    @override
-    def __str__(self) -> str:
-        return str(self.dataframe)
