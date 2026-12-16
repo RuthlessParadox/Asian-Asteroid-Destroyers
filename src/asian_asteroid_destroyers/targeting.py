@@ -876,32 +876,41 @@ class TargetingEngine:
         valid_intercept_mask = np.isfinite(intercept_eta)
         aim_dx = scratch_c
         aim_dy = scratch_d
-        np.copyto(aim_dx, unwrapped_dx)
-        np.copyto(aim_dy, unwrapped_dy)
+
         if np.any(valid_intercept_mask):
-            valid_t = np.where(valid_intercept_mask, intercept_eta, 0.0)
+            np.copyto(aim_dx, unwrapped_dx, where=valid_intercept_mask)
+            np.copyto(aim_dy, unwrapped_dy, where=valid_intercept_mask)
             aim_dx[valid_intercept_mask] += (
                 asteroids_vx[valid_intercept_mask]
-                * valid_t[valid_intercept_mask]
+                * intercept_eta[valid_intercept_mask]
             )
             aim_dy[valid_intercept_mask] += (
                 asteroids_vy[valid_intercept_mask]
-                * valid_t[valid_intercept_mask]
+                * intercept_eta[valid_intercept_mask]
             )
 
-        _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
-        lead_bearings_degrees *= _RAD_TO_DEG
-
-        _ = np.subtract(
-            lead_bearings_degrees,
-            ship_heading,
-            out=signed_lead_errors_degrees,
-        )
-        _ = _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
-
-        _ = np.abs(signed_lead_errors_degrees, out=aim_error_norm)
-        aim_error_norm *= _INVERSE_180
-        _ = np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
+        fallback_mask = ~valid_intercept_mask
+        if np.any(fallback_mask):
+            fallback_eta = scratch_e
+            _ = np.multiply(
+                distances,
+                self._inverse_bullet_speed,
+                out=fallback_eta,
+            )
+            _ = np.clip(
+                fallback_eta,
+                0.0,
+                self._settings.max_intercept_seconds,
+                out=fallback_eta,
+            )
+            np.copyto(aim_dx, dx, where=fallback_mask)
+            np.copyto(aim_dy, dy, where=fallback_mask)
+            aim_dx[fallback_mask] += (
+                asteroids_vx[fallback_mask] * fallback_eta[fallback_mask]
+            )
+            aim_dy[fallback_mask] += (
+                asteroids_vy[fallback_mask] * fallback_eta[fallback_mask]
+            )
 
         # 6. Local cluster neighbor count within mine blast / tactical radius
         cluster_radius = max(self._settings.mine_blast_radius, 1.0)
