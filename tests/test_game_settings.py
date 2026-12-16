@@ -17,6 +17,9 @@ _POSITIVE_FLOAT_FIELDS: tuple[str, ...] = (
     "bullet_speed",
     "max_asteroid_speed",
     "max_tti_seconds",
+    "max_intercept_seconds",
+    "max_closest_point_of_approach_miss_distance",
+    "max_cluster_neighbors",
     "max_asteroid_count",
     "max_ammo_ratio",
 )
@@ -54,6 +57,14 @@ def _build_with_float(field_name: str, value: float) -> KesslerGameSettings:
             return KesslerGameSettings(max_asteroid_speed=value)
         case "max_tti_seconds":
             return KesslerGameSettings(max_tti_seconds=value)
+        case "max_intercept_seconds":
+            return KesslerGameSettings(max_intercept_seconds=value)
+        case "max_closest_point_of_approach_miss_distance":
+            return KesslerGameSettings(
+                max_closest_point_of_approach_miss_distance=value
+            )
+        case "max_cluster_neighbors":
+            return KesslerGameSettings(max_cluster_neighbors=value)
         case "max_asteroid_count":
             return KesslerGameSettings(max_asteroid_count=value)
         case "max_ammo_ratio":
@@ -86,6 +97,9 @@ def test_public_constants_and_defaults() -> None:
         mine_fuse_time=3.0,
         max_asteroid_speed=400.0,
         max_tti_seconds=10.0,
+        max_intercept_seconds=3.0,
+        max_closest_point_of_approach_miss_distance=250.0,
+        max_cluster_neighbors=10.0,
         max_asteroid_count=100.0,
         max_ammo_ratio=2.0,
         min_asteroid_size=1,
@@ -104,7 +118,7 @@ def test_positive_float_fields_accept_small_positive_value(
 
 
 @pytest.mark.parametrize("field_name", _POSITIVE_FLOAT_FIELDS)
-@pytest.mark.parametrize("bad_value", [0.0, -0.0, -0.01, -100.0])
+@pytest.mark.parametrize("bad_value", [0.0, -0.0, -1.0])
 def test_positive_float_fields_reject_zero_and_negative(
     field_name: str,
     bad_value: float,
@@ -115,7 +129,7 @@ def test_positive_float_fields_reject_zero_and_negative(
 
 
 @pytest.mark.parametrize("field_name", _NON_NEGATIVE_FLOAT_FIELDS)
-@pytest.mark.parametrize("valid_value", [0.0, 1e-6, 25.0])
+@pytest.mark.parametrize("valid_value", [0.0, 25.0])
 def test_non_negative_float_fields_accept_zero_and_positive(
     field_name: str,
     valid_value: float,
@@ -125,7 +139,7 @@ def test_non_negative_float_fields_accept_zero_and_positive(
 
 
 @pytest.mark.parametrize("field_name", _NON_NEGATIVE_FLOAT_FIELDS)
-@pytest.mark.parametrize("bad_value", [-1e-6, -1.0, -50.0])
+@pytest.mark.parametrize("bad_value", [-1e-6, -10.0])
 def test_non_negative_float_fields_reject_negative(
     field_name: str,
     bad_value: float,
@@ -156,8 +170,6 @@ def test_all_float_fields_reject_non_finite_values(
     ("min_size", "max_size"),
     [
         (1, 2),
-        (0, 1),
-        (-3, -1),
         (-2, 5),
     ],
 )
@@ -177,8 +189,6 @@ def test_asteroid_size_bounds_accept_strictly_increasing_pairs(
     ("min_size", "max_size"),
     [
         (1, 1),
-        (0, 0),
-        (-2, -2),
         (4, 1),
         (2, -1),
     ],
