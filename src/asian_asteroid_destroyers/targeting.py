@@ -52,6 +52,42 @@ def _wrap_signed_degrees_in_place(
     return angles
 
 
+def _wrap_axis_delta_in_place(
+    delta: npt.NDArray[np.float64],
+    abs_delta: npt.NDArray[np.float64],
+    span: float,
+    half_span: float,
+) -> None:
+    _ = np.abs(delta, out=abs_delta)
+    wrap_mask = abs_delta > half_span
+    if np.any(wrap_mask):
+        wrapped_values = delta[wrap_mask]
+        wrapped_values = np.where(
+            wrapped_values > 0.0,
+            wrapped_values - span,
+            wrapped_values + span,
+        )
+        delta[wrap_mask] = wrapped_values
+
+
+def _wrap_pair_axis_delta_in_place(
+    delta: npt.NDArray[np.float64],
+    abs_delta: npt.NDArray[np.float64],
+    mask: npt.NDArray[np.bool],
+    pos_mask: npt.NDArray[np.bool],
+    span: float,
+    half_span: float,
+) -> None:
+    _ = np.abs(delta, out=abs_delta)
+    _ = np.greater(abs_delta, half_span, out=mask)
+    if np.any(mask):
+        _ = np.greater(delta, 0.0, out=pos_mask)
+        _ = np.logical_and(mask, pos_mask, out=pos_mask)
+        _ = np.subtract(delta, span, out=delta, where=pos_mask)
+        _ = np.logical_and(mask, ~pos_mask, out=pos_mask)
+        _ = np.add(delta, span, out=delta, where=pos_mask)
+
+
 class AsteroidKinematicsBatch(NamedTuple):
     wrapped_distances: npt.NDArray[np.float64]
     wrapped_bearings_degrees: npt.NDArray[np.float64]
@@ -121,6 +157,14 @@ class _KinematicsViews(NamedTuple):
     scratch_e: npt.NDArray[np.float64]
 
 
+class _PairViews(NamedTuple):
+    pair_dx: npt.NDArray[np.float64]
+    pair_dy: npt.NDArray[np.float64]
+    pair_abs: npt.NDArray[np.float64]
+    pair_mask: npt.NDArray[np.bool]
+    pair_position_mask: npt.NDArray[np.bool]
+
+
 class _FeatureViews(NamedTuple):
     effective_time: npt.NDArray[np.float64]
     danger_time_norm: npt.NDArray[np.float64]
@@ -131,12 +175,15 @@ class _FeatureViews(NamedTuple):
     closest_point_of_approach_proximity_norm: npt.NDArray[np.float64]
     in_bounds_intercept_feasibility_norm: npt.NDArray[np.float64]
     cluster_density_norm: npt.NDArray[np.float64]
+    scaled_eta: npt.NDArray[np.float64]
+    feasibility: npt.NDArray[np.float64]
     feature_map: dict[str, npt.NDArray[np.float64]]
 
 
 class _TargetingWorkspace:
     __slots__: tuple[str, ...] = (
         "_capacity",
+        "_pair_capacity",
         "_dx",
         "_dy",
         "_relative_vx",
@@ -160,15 +207,23 @@ class _TargetingWorkspace:
         "_scratch_c",
         "_scratch_d",
         "_scratch_e",
+        "_pair_scratch_a",
+        "_pair_scratch_b",
+        "_pair_scratch_c",
+        "_pair_bool_scratch",
+        "_pair_bool_scratch_b",
         "_effective_time",
         "_closest_point_of_approach_proximity_norm",
         "_in_bounds_intercept_feasibility_norm",
         "_cluster_density_norm",
+        "_scaled_eta",
+        "_feasibility",
         "_feature_map",
         "_ship_features",
     )
 
     _capacity: int
+    _pair_capacity: int
 
     _dx: npt.NDArray[np.float64]
     _dy: npt.NDArray[np.float64]
@@ -196,16 +251,25 @@ class _TargetingWorkspace:
     _scratch_d: npt.NDArray[np.float64]
     _scratch_e: npt.NDArray[np.float64]
 
+    _pair_scratch_a: npt.NDArray[np.float64]
+    _pair_scratch_b: npt.NDArray[np.float64]
+    _pair_scratch_c: npt.NDArray[np.float64]
+    _pair_bool_scratch: npt.NDArray[np.bool]
+    _pair_bool_scratch_b: npt.NDArray[np.bool]
+
     _effective_time: npt.NDArray[np.float64]
     _closest_point_of_approach_proximity_norm: npt.NDArray[np.float64]
     _in_bounds_intercept_feasibility_norm: npt.NDArray[np.float64]
     _cluster_density_norm: npt.NDArray[np.float64]
+    _scaled_eta: npt.NDArray[np.float64]
+    _feasibility: npt.NDArray[np.float64]
     _feature_map: dict[str, npt.NDArray[np.float64]]
     _ship_features: dict[str, float]
 
     def __init__(self, initial_capacity: int = 128) -> None:
         cap = max(1, initial_capacity)
         self._capacity = cap
+        self._pair_capacity = cap
 
         self._dx = np.empty(cap, dtype=np.float64)
         self._dy = np.empty(cap, dtype=np.float64)
@@ -235,6 +299,12 @@ class _TargetingWorkspace:
         self._scratch_d = np.empty(cap, dtype=np.float64)
         self._scratch_e = np.empty(cap, dtype=np.float64)
 
+        self._pair_scratch_a = np.empty((cap, cap), dtype=np.float64)
+        self._pair_scratch_b = np.empty((cap, cap), dtype=np.float64)
+        self._pair_scratch_c = np.empty((cap, cap), dtype=np.float64)
+        self._pair_bool_scratch = np.empty((cap, cap), dtype=bool)
+        self._pair_bool_scratch_b = np.empty((cap, cap), dtype=bool)
+
         self._effective_time = np.empty(cap, dtype=np.float64)
         self._closest_point_of_approach_proximity_norm = np.empty(
             cap, dtype=np.float64
@@ -243,6 +313,8 @@ class _TargetingWorkspace:
             cap, dtype=np.float64
         )
         self._cluster_density_norm = np.empty(cap, dtype=np.float64)
+        self._scaled_eta = np.empty(cap, dtype=np.float64)
+        self._feasibility = np.empty(cap, dtype=np.float64)
 
         empty_1d = np.empty(0, dtype=np.float64)
         self._feature_map = {
@@ -323,6 +395,19 @@ class _TargetingWorkspace:
             dtype=np.float64,
         )
         self._cluster_density_norm = np.empty(new_cap, dtype=np.float64)
+        self._scaled_eta = np.empty(new_cap, dtype=np.float64)
+        self._feasibility = np.empty(new_cap, dtype=np.float64)
+
+    def ensure_pair_capacity(self, count: int) -> None:
+        if count <= self._pair_capacity:
+            return
+        new_cap = max(self._pair_capacity * 2, count)
+        self._pair_capacity = new_cap
+        self._pair_scratch_a = np.empty((new_cap, new_cap), dtype=np.float64)
+        self._pair_scratch_b = np.empty((new_cap, new_cap), dtype=np.float64)
+        self._pair_scratch_c = np.empty((new_cap, new_cap), dtype=np.float64)
+        self._pair_bool_scratch = np.empty((new_cap, new_cap), dtype=bool)
+        self._pair_bool_scratch_b = np.empty((new_cap, new_cap), dtype=bool)
 
     def kinematics_views(self, count: int) -> _KinematicsViews:
         self.ensure_capacity(count)
@@ -358,6 +443,16 @@ class _TargetingWorkspace:
             scratch_e=self._scratch_e[:count],
         )
 
+    def pair_views(self, count: int) -> _PairViews:
+        self.ensure_pair_capacity(count)
+        return _PairViews(
+            pair_dx=self._pair_scratch_a[:count, :count],
+            pair_dy=self._pair_scratch_b[:count, :count],
+            pair_abs=self._pair_scratch_c[:count, :count],
+            pair_mask=self._pair_bool_scratch[:count, :count],
+            pair_position_mask=self._pair_bool_scratch_b[:count, :count],
+        )
+
     def feature_views(self, count: int) -> _FeatureViews:
         self.ensure_capacity(count)
         return _FeatureViews(
@@ -374,6 +469,8 @@ class _TargetingWorkspace:
                 self._in_bounds_intercept_feasibility_norm[:count]
             ),
             cluster_density_norm=self._cluster_density_norm[:count],
+            scaled_eta=self._scaled_eta[:count],
+            feasibility=self._feasibility[:count],
             feature_map=self._feature_map,
         )
 
@@ -522,10 +619,13 @@ class TargetingEngine:
         "_inverse_max_turn_rate",
         "_inverse_max_asteroid_count",
         "_inverse_max_ammo_ratio",
+        "_cluster_radius_squared",
         "_min_asteroid_size_float",
         "_size_scale",
         "_cached_map_width",
         "_cached_map_height",
+        "_cached_half_width",
+        "_cached_half_height",
         "_cached_max_wrapped_distance",
         "_cached_inverse_max_wrapped_distance",
     )
@@ -544,11 +644,14 @@ class TargetingEngine:
     _inverse_max_turn_rate: Final[float]
     _inverse_max_asteroid_count: Final[float]
     _inverse_max_ammo_ratio: Final[float]
+    _cluster_radius_squared: Final[float]
     _min_asteroid_size_float: Final[float]
     _size_scale: Final[float]
 
     _cached_map_width: float
     _cached_map_height: float
+    _cached_half_width: float
+    _cached_half_height: float
     _cached_max_wrapped_distance: float
     _cached_inverse_max_wrapped_distance: float
 
@@ -587,6 +690,9 @@ class TargetingEngine:
         self._inverse_max_asteroid_count = 1.0 / settings.max_asteroid_count
         self._inverse_max_ammo_ratio = 1.0 / settings.max_ammo_ratio
 
+        cluster_radius = max(settings.mine_blast_radius, 1.0)
+        self._cluster_radius_squared = cluster_radius * cluster_radius
+
         min_size = settings.min_asteroid_size
         size_span = settings.max_asteroid_size - min_size
         self._min_asteroid_size_float = float(min_size)
@@ -594,6 +700,8 @@ class TargetingEngine:
 
         self._cached_map_width = -1.0
         self._cached_map_height = -1.0
+        self._cached_half_width = 0.0
+        self._cached_half_height = 0.0
         self._cached_max_wrapped_distance = 0.0
         self._cached_inverse_max_wrapped_distance = 0.0
 
@@ -651,26 +759,16 @@ class TargetingEngine:
         asteroids_vy = asteroid_velocities[:, 1]
         asteroid_radii = sa.asteroid_radii
 
-        # 1. Toroidal relative coordinates, distance, LOS, and bearing
-        map_width = sa.map_width
-        map_height = sa.map_height
-        half_width = 0.5 * map_width
-        half_height = 0.5 * map_height
+        map_width, map_height, half_width, half_height, _, _ = (
+            self._update_map_cache(sa.map_width, sa.map_height)
+        )
 
+        # 1. Toroidal relative coordinates, distance, LOS, and bearing
         _ = np.subtract(asteroids_x, ship_x, out=dx)
         _ = np.subtract(asteroids_y, ship_y, out=dy)
 
-        if map_width > 0.0:
-            _ = np.abs(dx, out=scratch_a)
-            wrap_x_mask = scratch_a > half_width
-            if np.any(wrap_x_mask):
-                dx[wrap_x_mask] -= np.sign(dx[wrap_x_mask]) * map_width
-
-        if map_height > 0.0:
-            _ = np.abs(dy, out=scratch_a)
-            wrap_y_mask = scratch_a > half_height
-            if np.any(wrap_y_mask):
-                dy[wrap_y_mask] -= np.sign(dy[wrap_y_mask]) * map_height
+        _wrap_axis_delta_in_place(dx, scratch_a, map_width, half_width)
+        _wrap_axis_delta_in_place(dy, scratch_a, map_height, half_height)
 
         _ = np.hypot(dx, dy, out=distances)
         _ = np.maximum(distances, _EPSILON_DISTANCE, out=scratch_a)
@@ -737,29 +835,34 @@ class TargetingEngine:
         scratch_e += dy
         _ = np.multiply(scratch_e, scratch_e, out=scratch_e)
         scratch_a += scratch_e
+        _ = np.maximum(scratch_a, 0.0, out=scratch_a)
         _ = np.sqrt(
-            np.maximum(scratch_a, 0.0),
+            scratch_a,
             out=closest_point_of_approach_miss_distances,
         )
 
-        combined_radii = asteroid_radii + ship.radius
-        will_collide = (
-            closest_point_of_approach_miss_distances <= combined_radii
-        )
+        _ = np.add(asteroid_radii, ship.radius, out=scratch_a)
+        will_collide = closest_point_of_approach_miss_distances <= scratch_a
         collision_eta.fill(np.inf)
-        collision_eta[will_collide] = times_closest_point_of_approach[
-            will_collide
-        ]
+        if np.any(will_collide):
+            collision_eta[will_collide] = times_closest_point_of_approach[
+                will_collide
+            ]
 
         # 4. Path alignment danger score in [0, 1]
         _ = np.multiply(asteroids_vx, asteroids_vx, out=scratch_b)
         _ = np.multiply(asteroids_vy, asteroids_vy, out=scratch_e)
         scratch_b += scratch_e
+        asteroid_speeds_squared = scratch_b
 
-        asteroids_have_speed = scratch_b > _EPSILON_SPEED_2
+        asteroids_have_speed = asteroid_speeds_squared > _EPSILON_SPEED_2
         scratch_d.fill(0.0)
         with np.errstate(divide="ignore", invalid="ignore"):
-            _ = np.sqrt(scratch_b, out=scratch_e, where=asteroids_have_speed)
+            _ = np.sqrt(
+                asteroid_speeds_squared,
+                out=scratch_e,
+                where=asteroids_have_speed,
+            )
             _ = np.divide(
                 1.0,
                 scratch_e,
@@ -775,12 +878,12 @@ class TargetingEngine:
         _ = np.negative(scratch_e, out=scratch_e)
         _ = np.clip(scratch_e, 0.0, 1.0, out=scratch_e)
 
-        np.copyto(scratch_c, scratch_b)
-        asteroid_aim_dangers = scratch_b
+        asteroid_aim_dangers = scratch_c
         asteroid_aim_dangers.fill(0.5)
-        asteroid_aim_dangers[asteroids_have_speed] = scratch_e[
-            asteroids_have_speed
-        ]
+        if np.any(asteroids_have_speed):
+            asteroid_aim_dangers[asteroids_have_speed] = scratch_e[
+                asteroids_have_speed
+            ]
 
         nose_radians = ship_heading * _DEG_TO_RAD
         nose_x = math.cos(nose_radians)
@@ -797,13 +900,11 @@ class TargetingEngine:
         _ = np.clip(path_align, 0.0, 1.0, out=path_align)
 
         # 5. Non-wrapping ballistic intercept time & in-bounds lead angle
-        unwrapped_dx = scratch_a
-        unwrapped_dy = scratch_b
-        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
-        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
+        _ = np.subtract(asteroids_x, ship_x, out=scratch_a)
+        _ = np.subtract(asteroids_y, ship_y, out=scratch_b)
 
-        _ = np.multiply(unwrapped_dx, unwrapped_dx, out=scratch_d)
-        _ = np.multiply(unwrapped_dy, unwrapped_dy, out=scratch_e)
+        _ = np.multiply(scratch_a, scratch_a, out=scratch_d)
+        _ = np.multiply(scratch_b, scratch_b, out=scratch_e)
         scratch_e += scratch_d
         quadratic_c = scratch_e
 
@@ -813,96 +914,92 @@ class TargetingEngine:
         scratch_c -= self._bullet_speed_squared
         quadratic_a = scratch_c
 
-        _ = np.multiply(unwrapped_dx, asteroids_vx, out=scratch_d)
-        _ = np.multiply(unwrapped_dy, asteroids_vy, out=scratch_a)
-        scratch_d += scratch_a
+        _ = np.multiply(scratch_a, asteroids_vx, out=scratch_d)
+        _ = np.multiply(scratch_b, asteroids_vy, out=scratch_e)
+        scratch_d += scratch_e
         scratch_d *= 2.0
         quadratic_b = scratch_d
 
         intercept_eta.fill(np.inf)
 
-        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
-        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
-
         _ = np.multiply(quadratic_b, quadratic_b, out=scratch_a)
-        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_b)
-        scratch_b *= 4.0
-        scratch_a -= scratch_b
-        discriminant_temp = scratch_a
+        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_e)
+        scratch_e *= 4.0
+        scratch_a -= scratch_e
+        discriminant = scratch_a
 
-        abs_quadratic_a = np.abs(quadratic_a)
-        non_linear_mask = (abs_quadratic_a > _EPSILON_QUADRATIC_A) & (
-            discriminant_temp >= 0.0
+        _ = np.abs(quadratic_a, out=scratch_e)
+        non_linear_mask = (scratch_e > _EPSILON_QUADRATIC_A) & (
+            discriminant >= 0.0
         )
         if np.any(non_linear_mask):
-            discriminant_square_root = np.sqrt(
-                np.maximum(discriminant_temp, 0.0)
-            )
-            safe_quadratic_a = np.where(non_linear_mask, quadratic_a, 1.0)
-            inverse_2a = 0.5 / safe_quadratic_a
-            t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
-            t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
+            _ = np.maximum(discriminant, 0.0, out=discriminant)
+            discriminant_sqrt = np.sqrt(discriminant)
+            quadratic_a_active = quadratic_a[non_linear_mask]
+            quadratic_b_active = quadratic_b[non_linear_mask]
+            root_active = discriminant_sqrt[non_linear_mask]
+            inverse_2a = 0.5 / quadratic_a_active
+            t_1 = (-quadratic_b_active - root_active) * inverse_2a
+            t_2 = (-quadratic_b_active + root_active) * inverse_2a
+            t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
+            t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
+            best_t = np.minimum(t_1, t_2)
+            valid_best = np.isfinite(best_t)
+            if np.any(valid_best):
+                non_linear_indices = np.flatnonzero(non_linear_mask)[
+                    valid_best
+                ]
+                intercept_eta[non_linear_indices] = best_t[valid_best]
 
-            positive_t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
-            positive_t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
-            best_t = np.minimum(positive_t_1, positive_t_2)
-
-            valid_best_mask = non_linear_mask & np.isfinite(best_t)
-            intercept_eta[valid_best_mask] = best_t[valid_best_mask]
-
-        abs_quadratic_b = np.abs(quadratic_b)
-        near_linear_mask = (abs_quadratic_a <= _EPSILON_QUADRATIC_A) & (
-            abs_quadratic_b > _EPSILON_QUADRATIC_B
+        _ = np.abs(quadratic_b, out=scratch_a)
+        near_linear_mask = (scratch_e <= _EPSILON_QUADRATIC_A) & (
+            scratch_a > _EPSILON_QUADRATIC_B
         )
         if np.any(near_linear_mask):
-            safe_quadratic_b = np.where(near_linear_mask, quadratic_b, -1.0)
-            t_linear = -quadratic_c / safe_quadratic_b
-            valid_linear_mask = near_linear_mask & (t_linear > _MIN_HIT_TIME)
-            intercept_eta[valid_linear_mask] = t_linear[valid_linear_mask]
+            quadratic_b_linear = quadratic_b[near_linear_mask]
+            quadratic_c_linear = quadratic_c[near_linear_mask]
+            t_linear = -quadratic_c_linear / quadratic_b_linear
+            valid_linear = t_linear > _MIN_HIT_TIME
+            if np.any(valid_linear):
+                linear_indices = np.flatnonzero(near_linear_mask)[valid_linear]
+                intercept_eta[linear_indices] = t_linear[valid_linear]
 
-        has_bounds = (map_width > 0.0) and (map_height > 0.0)
         finite_eta_mask = np.isfinite(intercept_eta)
         if np.any(finite_eta_mask):
-            if has_bounds:
-                safe_t = np.where(finite_eta_mask, intercept_eta, 0.0)
-                hit_x = asteroids_x + asteroids_vx * safe_t
-                hit_y = asteroids_y + asteroids_vy * safe_t
-                in_bounds_mask = (
-                    finite_eta_mask
-                    & np.isfinite(hit_x)
-                    & np.isfinite(hit_y)
-                    & (hit_x >= 0.0)
-                    & (hit_x <= map_width)
-                    & (hit_y >= 0.0)
-                    & (hit_y <= map_height)
-                )
-                intercept_eta[~in_bounds_mask] = np.inf
-            else:
-                intercept_eta.fill(np.inf)
+            finite_indices = np.flatnonzero(finite_eta_mask)
+            t_hit = intercept_eta[finite_indices]
+            hit_x = (
+                asteroids_x[finite_indices]
+                + asteroids_vx[finite_indices] * t_hit
+            )
+            hit_y = (
+                asteroids_y[finite_indices]
+                + asteroids_vy[finite_indices] * t_hit
+            )
+            in_bounds = (
+                np.isfinite(hit_x)
+                & np.isfinite(hit_y)
+                & (hit_x >= 0.0)
+                & (hit_x <= map_width)
+                & (hit_y >= 0.0)
+                & (hit_y <= map_height)
+            )
+            if not np.all(in_bounds):
+                intercept_eta[finite_indices[~in_bounds]] = np.inf
 
-        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
-        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
-
-        valid_intercept_mask = np.isfinite(intercept_eta)
+        _ = np.subtract(asteroids_x, ship_x, out=scratch_a)
+        _ = np.subtract(asteroids_y, ship_y, out=scratch_b)
         aim_dx = scratch_c
         aim_dy = scratch_d
+        np.copyto(aim_dx, scratch_a)
+        np.copyto(aim_dy, scratch_b)
 
+        valid_intercept_mask = np.isfinite(intercept_eta)
         if np.any(valid_intercept_mask):
-            np.copyto(aim_dx, unwrapped_dx, where=valid_intercept_mask)
-            np.copyto(aim_dy, unwrapped_dy, where=valid_intercept_mask)
-            aim_dx[valid_intercept_mask] += (
-                asteroids_vx[valid_intercept_mask]
-                * intercept_eta[valid_intercept_mask]
-            )
-            aim_dy[valid_intercept_mask] += (
-                asteroids_vy[valid_intercept_mask]
-                * intercept_eta[valid_intercept_mask]
-            )
-
-        fallback_mask = ~valid_intercept_mask
-        if np.any(fallback_mask):
-            np.copyto(aim_dx, unwrapped_dx, where=fallback_mask)
-            np.copyto(aim_dy, unwrapped_dy, where=fallback_mask)
+            valid_indices = np.flatnonzero(valid_intercept_mask)
+            eta_valid = intercept_eta[valid_indices]
+            aim_dx[valid_indices] += asteroids_vx[valid_indices] * eta_valid
+            aim_dy[valid_indices] += asteroids_vy[valid_indices] * eta_valid
 
         _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
@@ -918,29 +1015,43 @@ class TargetingEngine:
         aim_error_norm *= _INVERSE_180
         _ = np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
 
-        # 6. Local cluster neighbor count within mine blast / tactical radius
-        cluster_radius = max(self._settings.mine_blast_radius, 1.0)
-        cluster_radius_sq = cluster_radius * cluster_radius
-        for i in range(asteroid_count):
-            _ = np.subtract(asteroids_x, asteroids_x.item(i), out=scratch_a)
-            _ = np.subtract(asteroids_y, asteroids_y.item(i), out=scratch_b)
-            if map_width > 0.0:
-                _ = np.abs(scratch_a, out=scratch_c)
-                wx = scratch_c > half_width
-                if np.any(wx):
-                    scratch_a[wx] -= np.sign(scratch_a[wx]) * map_width
-            if map_height > 0.0:
-                _ = np.abs(scratch_b, out=scratch_c)
-                wy = scratch_c > half_height
-                if np.any(wy):
-                    scratch_b[wy] -= np.sign(scratch_b[wy]) * map_height
-            _ = np.multiply(scratch_a, scratch_a, out=scratch_c)
-            _ = np.multiply(scratch_b, scratch_b, out=scratch_d)
-            scratch_c += scratch_d
-            neighbors = (
-                int(np.count_nonzero(scratch_c <= cluster_radius_sq)) - 1
-            )
-            cluster_neighbor_counts[i] = float(max(neighbors, 0))
+        # 6. Zero-allocation vectorized pairwise cluster neighbor count
+        pair_views = self._workspace.pair_views(asteroid_count)
+        pair_dx = pair_views.pair_dx
+        pair_dy = pair_views.pair_dy
+        pair_abs = pair_views.pair_abs
+        pair_mask = pair_views.pair_mask
+        pair_position_mask = pair_views.pair_position_mask
+
+        _ = np.subtract.outer(asteroids_x, asteroids_x, out=pair_dx)
+        _ = np.subtract.outer(asteroids_y, asteroids_y, out=pair_dy)
+        _wrap_pair_axis_delta_in_place(
+            pair_dx,
+            pair_abs,
+            pair_mask,
+            pair_position_mask,
+            map_width,
+            half_width,
+        )
+        _wrap_pair_axis_delta_in_place(
+            pair_dy,
+            pair_abs,
+            pair_mask,
+            pair_position_mask,
+            map_height,
+            half_height,
+        )
+        _ = np.multiply(pair_dx, pair_dx, out=pair_dx)
+        _ = np.multiply(pair_dy, pair_dy, out=pair_dy)
+        pair_dx += pair_dy
+        _ = np.less_equal(
+            pair_dx,
+            self._cluster_radius_squared,
+            out=pair_mask,
+        )
+        raw_neighbors = np.count_nonzero(pair_mask, axis=1) - 1
+        _ = np.maximum(raw_neighbors, 0, out=scratch_a)
+        np.copyto(cluster_neighbor_counts, scratch_a)
 
         return AsteroidKinematicsBatch(
             wrapped_distances=distances,
@@ -980,7 +1091,8 @@ class TargetingEngine:
             out=effective_time,
         )
         finite_eta_mask = np.isfinite(collision_eta)
-        effective_time[finite_eta_mask] = collision_eta[finite_eta_mask]
+        if np.any(finite_eta_mask):
+            effective_time[finite_eta_mask] = collision_eta[finite_eta_mask]
 
         danger_time_norm = views.danger_time_norm
         _ = np.multiply(
@@ -1010,23 +1122,23 @@ class TargetingEngine:
         size_norm -= 0.5
         _ = np.clip(size_norm, 0.0, 1.0, out=size_norm)
 
-        max_wrapped_distance, inverse_max_wrapped_distance = (
-            self._update_map_distance_cache(sa.map_width, sa.map_height)
+        _, _, _, _, _, inverse_max_wrapped_distance = self._update_map_cache(
+            sa.map_width, sa.map_height
         )
         range_norm = views.range_norm
-        if max_wrapped_distance > 0.0:
-            _ = np.multiply(
-                kinematics.wrapped_distances,
-                inverse_max_wrapped_distance,
-                out=range_norm,
-            )
-            _ = np.clip(range_norm, 0.0, 1.0, out=range_norm)
-        else:
-            range_norm.fill(1.0)
+        _ = np.multiply(
+            kinematics.wrapped_distances,
+            inverse_max_wrapped_distance,
+            out=range_norm,
+        )
+        _ = np.clip(range_norm, 0.0, 1.0, out=range_norm)
 
         path_align_norm = views.path_align_norm
         _ = np.clip(
-            kinematics.path_align_scores, 0.0, 1.0, out=path_align_norm
+            kinematics.path_align_scores,
+            0.0,
+            1.0,
+            out=path_align_norm,
         )
 
         closest_point_of_approach_proximity_norm = (
@@ -1056,13 +1168,17 @@ class TargetingEngine:
         valid_eta = np.isfinite(intercept_eta)
         in_bounds_intercept_feasibility_norm.fill(0.0)
         if np.any(valid_eta):
-            scaled_eta = np.multiply(
+            scaled_eta = views.scaled_eta
+            feasibility = views.feasibility
+            scaled_eta.fill(0.0)
+            _ = np.multiply(
                 intercept_eta,
                 self._inverse_max_intercept_seconds,
+                out=scaled_eta,
                 where=valid_eta,
-                out=np.zeros_like(intercept_eta),
             )
-            feasibility = np.clip(1.0 - scaled_eta, 0.0, 1.0)
+            _ = np.subtract(1.0, scaled_eta, out=feasibility)
+            _ = np.clip(feasibility, 0.0, 1.0, out=feasibility)
             in_bounds_intercept_feasibility_norm[valid_eta] = feasibility[
                 valid_eta
             ]
@@ -1243,16 +1359,15 @@ class TargetingEngine:
             1.0,
         )
 
-        max_wrapped_distance, inverse_max_wrapped_distance = (
-            self._update_map_distance_cache(sa.map_width, sa.map_height)
+        _, _, _, _, _, inverse_max_wrapped_distance = self._update_map_cache(
+            sa.map_width, sa.map_height
         )
         raw_target_distance = kinematics.wrapped_distances.item(target_index)
-        raw_range_norm = (
-            min(raw_target_distance * inverse_max_wrapped_distance, 1.0)
-            if max_wrapped_distance > 0.0
-            else 1.0
+        target_range_norm = _clamp_float(
+            raw_target_distance * inverse_max_wrapped_distance,
+            0.0,
+            1.0,
         )
-        target_range_norm = _clamp_float(raw_range_norm, 0.0, 1.0)
 
         target_eta = kinematics.intercept_eta.item(target_index)
         if math.isfinite(target_eta):
@@ -1288,11 +1403,11 @@ class TargetingEngine:
 
         return threat_summary, target_summary, ship_features
 
-    def _update_map_distance_cache(
+    def _update_map_cache(
         self,
         map_width: float,
         map_height: float,
-    ) -> tuple[float, float]:
+    ) -> tuple[float, float, float, float, float, float]:
         if (
             map_width != self._cached_map_width
             or map_height != self._cached_map_height
@@ -1300,11 +1415,17 @@ class TargetingEngine:
             max_distance = 0.5 * math.hypot(map_width, map_height)
             self._cached_map_width = map_width
             self._cached_map_height = map_height
+            self._cached_half_width = 0.5 * map_width
+            self._cached_half_height = 0.5 * map_height
             self._cached_max_wrapped_distance = max_distance
             self._cached_inverse_max_wrapped_distance = (
                 1.0 / max_distance if max_distance > 0.0 else 0.0
             )
         return (
+            self._cached_map_width,
+            self._cached_map_height,
+            self._cached_half_width,
+            self._cached_half_height,
             self._cached_max_wrapped_distance,
             self._cached_inverse_max_wrapped_distance,
         )
