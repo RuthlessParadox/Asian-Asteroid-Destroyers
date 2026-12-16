@@ -34,9 +34,12 @@ class KesslerGameSettings:
     mine_blast_radius: float = 150.0
     mine_fuse_time: float = 3.0
 
-    # Asteroid & scenario normalization baselines
+    # Tactical & normalization baselines
     max_asteroid_speed: float = 400.0
     max_tti_seconds: float = 10.0
+    max_intercept_seconds: float = 3.0
+    max_closest_point_of_approach_miss_distance: float = 250.0
+    max_cluster_neighbors: float = 10.0
     max_asteroid_count: float = 100.0
     max_ammo_ratio: float = 2.0
     min_asteroid_size: int = MIN_ASTEROID_SIZE
@@ -50,6 +53,12 @@ class KesslerGameSettings:
             ("bullet_speed", self.bullet_speed),
             ("max_asteroid_speed", self.max_asteroid_speed),
             ("max_tti_seconds", self.max_tti_seconds),
+            ("max_intercept_seconds", self.max_intercept_seconds),
+            (
+                "max_closest_point_of_approach_miss_distance",
+                self.max_closest_point_of_approach_miss_distance,
+            ),
+            ("max_cluster_neighbors", self.max_cluster_neighbors),
             ("max_asteroid_count", self.max_asteroid_count),
             ("max_ammo_ratio", self.max_ammo_ratio),
         )

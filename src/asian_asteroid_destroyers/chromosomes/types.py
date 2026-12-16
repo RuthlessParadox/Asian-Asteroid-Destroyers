@@ -2,7 +2,7 @@ from typing import Literal, NamedTuple, Protocol
 
 FlatGenome = list[float]
 NodeScope = Literal["per_asteroid", "ship"]
-NodeRole = Literal["threat", "target"]
+NodeRole = Literal["threat", "target", "thrust", "turn_rate", "fire", "mine"]
 
 
 class MFParam(Protocol):
@@ -13,7 +13,7 @@ class MFParam(Protocol):
 
 
 class MFParamTriangular(NamedTuple):
-    """Human-readable parameter gene configuration for a Triangular MF."""
+    """Triangular membership function parameter gene."""
 
     left: float
     center: float
@@ -25,7 +25,7 @@ class MFParamTriangular(NamedTuple):
 
 
 class MFParamTrapezoidal(NamedTuple):
-    """Human-readable parameter gene configuration for a Trapezoidal MF."""
+    """Trapezoidal membership function parameter gene."""
 
     left_base: float
     left_peak: float
@@ -38,14 +38,7 @@ class MFParamTrapezoidal(NamedTuple):
 
 
 class RuleGene(NamedTuple):
-    """Encapsulates a variable-arity TSK rule structure with an activation gate.
-
-    Attributes:
-        antecedents: List of tuples mapping (input_matrix_index, mf_index).
-        consequent_coefficients: Linear scale weights matching subsystem inputs.
-        consequent_offset: Intercept/bias value for the TSK equation.
-        activation_gate: Continuous value in [0.0, 1.0]. If > 0.5, rule is active.
-    """
+    """Variable-arity TSK rule with consequent weights, offset, and gate."""
 
     antecedents: list[tuple[int, int]]
     consequent_coefficients: list[float]
@@ -54,7 +47,7 @@ class RuleGene(NamedTuple):
 
 
 class SubsystemChromosome(NamedTuple):
-    """Evolvable chromosome blueprint block for a single TSK inference system."""
+    """Evolvable TSK inference subsystem blueprint."""
 
     inputs_count: int
     membership_function_pool: list[MFParam]
@@ -62,7 +55,7 @@ class SubsystemChromosome(NamedTuple):
 
 
 class SubsystemNode(NamedTuple):
-    """Declarative node within the controller's topologically ordered fuzzy DAG."""
+    """Declarative node within a topologically ordered fuzzy DAG."""
 
     name: str
     scope: NodeScope
@@ -73,6 +66,6 @@ class SubsystemNode(NamedTuple):
 
 
 class ControllerChromosome(NamedTuple):
-    """Topologically ordered DAG of fuzzy subsystems forming the controller."""
+    """Topologically ordered DAG of fuzzy subsystems forming a controller."""
 
     nodes: tuple[SubsystemNode, ...]
