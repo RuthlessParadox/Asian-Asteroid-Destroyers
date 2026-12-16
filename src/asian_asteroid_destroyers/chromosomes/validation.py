@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from .types import ControllerChromosome, NodeRole
 
+_PER_ASTEROID_ROLES: Final[frozenset[NodeRole]] = frozenset(
+    {"threat", "target"}
+)
+_SHIP_CONTROL_ROLES: Final[frozenset[NodeRole]] = frozenset(
+    {"thrust", "turn_rate", "fire", "mine"}
+)
+
 
 def validate_dag_topology(chromosome: ControllerChromosome) -> None:
-    """Validates node uniqueness, rule dimensions, and acyclic ordering.
-
-    Nodes are evaluated sequentially in `chromosome.nodes` order. A node may
-    depend on external/aggregated context keys or on outputs produced by
-    *earlier* nodes in `chromosome.nodes`.
-    """
+    """Validates node uniqueness, role scopes, rule dimensions, and ordering."""
     all_node_names: set[str] = {
         node.name for node in chromosome.nodes if node.name
     }
@@ -32,18 +34,25 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
                     f"Duplicate SubsystemNode role '{role}' on node "
                     + f"'{node.name}'."
                 )
-            if role in ("threat", "target") and node.scope != "per_asteroid":
+            if role in _PER_ASTEROID_ROLES and node.scope != "per_asteroid":
                 raise ValueError(
                     f"Node '{node.name}' with role '{role}' must have "
                     + f"scope='per_asteroid', got scope='{node.scope}'."
+                )
+            if role in _SHIP_CONTROL_ROLES and node.scope != "ship":
+                raise ValueError(
+                    f"Node '{node.name}' with role '{role}' must have "
+                    + f"scope='ship', got scope='{node.scope}'."
                 )
 
         if node.name in node.input_keys:
             raise ValueError(
                 f"Node '{node.name}' cannot reference itself in input_keys."
             )
+
         for input_key in node.input_keys:
-            if input_key in all_node_names and input_key not in seen_nodes:
+            base_key = input_key.split("__", 1)[0]
+            if base_key in all_node_names and base_key not in seen_nodes:
                 raise ValueError(
                     f"Node '{node.name}' references later or unvisited node "
                     + f"'{input_key}' in input_keys; nodes must be "
@@ -85,7 +94,8 @@ def validate_dag_topology(chromosome: ControllerChromosome) -> None:
                 if not (0 <= membership_function_index < pool_size):
                     raise ValueError(
                         f"Node '{node.name}' rule {rule_index} references "
-                        + f"out-of-range mf_index {membership_function_index} "
+                        + "out-of-range membership_function_index "
+                        + f"{membership_function_index} "
                         + f"for pool_size={pool_size}."
                     )
 
