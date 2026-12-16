@@ -916,9 +916,9 @@ class TargetingEngine:
         lead_bearings_degrees *= _RAD_TO_DEG
 
         _ = np.subtract(
-                lead_bearings_degrees,
-                ship_heading,
-                out=signed_lead_errors_degrees,
+            lead_bearings_degrees,
+            ship_heading,
+            out=signed_lead_errors_degrees,
         )
         _ = _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
 
