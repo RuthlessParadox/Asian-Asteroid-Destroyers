@@ -542,7 +542,8 @@ class TestAgentShip:
         sa.update(
             ship_state,
             _make_game_state(
-                ships=[ship_with_20_bullets], asteroids=asteroids
+                ships=[ship_with_20_bullets],
+                asteroids=asteroids,
             ),
         )
         assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
@@ -562,7 +563,8 @@ class TestAgentShip:
         sa.update(
             ShipState(ship_unlimited_bullets),
             _make_game_state(
-                ships=[ship_unlimited_bullets], asteroids=asteroids
+                ships=[ship_unlimited_bullets],
+                asteroids=asteroids,
             ),
         )
         unlimited_ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
