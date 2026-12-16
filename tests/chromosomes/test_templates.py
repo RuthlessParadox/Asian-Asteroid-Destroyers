@@ -21,10 +21,13 @@ _VALID_SCOPES: Final[tuple[str, ...]] = get_args(NodeScope)
 _MF_MIN_BOUND: Final[float] = -1.0
 _MF_MAX_BOUND: Final[float] = 1.0
 
+_EXPECTED_ROLES: Final[frozenset[str]] = frozenset(
+    {"threat", "target", "thrust", "turn_rate", "fire", "mine"}
+)
+
 
 def _iterable_nodes() -> tuple[SubsystemNode, ...]:
-    chromosome = get_default_controller_template()
-    return chromosome.nodes
+    return get_default_controller_template().nodes
 
 
 def _node_id(node: SubsystemNode) -> str:
@@ -52,8 +55,12 @@ def test_default_template_returns_valid_controller_chromosome() -> None:
     chromosome = get_default_controller_template()
 
     assert isinstance(chromosome, ControllerChromosome)
-    assert len(chromosome.nodes) > 0
     validate_dag_topology(chromosome)
+
+    present_roles = {
+        node.role for node in chromosome.nodes if node.role is not None
+    }
+    assert present_roles == _EXPECTED_ROLES
 
 
 @pytest.mark.parametrize("node", _iterable_nodes(), ids=_node_id)
