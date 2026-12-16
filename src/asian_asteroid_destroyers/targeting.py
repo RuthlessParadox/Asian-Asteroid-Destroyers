@@ -798,30 +798,37 @@ class TargetingEngine:
 
         # 5. Non-wrapping ballistic intercept time & in-bounds lead angle
         unwrapped_dx = scratch_a
-        unwrapped_dy = scratch_e
+        unwrapped_dy = scratch_b
         _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
         _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
 
         _ = np.multiply(unwrapped_dx, unwrapped_dx, out=scratch_d)
-        _ = np.multiply(unwrapped_dy, unwrapped_dy, out=scratch_b)
-        scratch_d += scratch_b
-        quadratic_c = scratch_d
+        _ = np.multiply(unwrapped_dy, unwrapped_dy, out=scratch_e)
+        scratch_e += scratch_d
+        quadratic_c = scratch_e
 
-        _ = np.subtract(scratch_c, self._bullet_speed_squared, out=scratch_c)
+        _ = np.multiply(asteroids_vx, asteroids_vx, out=scratch_c)
+        _ = np.multiply(asteroids_vy, asteroids_vy, out=scratch_d)
+        scratch_c += scratch_d
+        scratch_c -= self._bullet_speed_squared
         quadratic_a = scratch_c
 
-        _ = np.multiply(unwrapped_dx, asteroids_vx, out=scratch_b)
-        _ = np.multiply(unwrapped_dy, asteroids_vy, out=scratch_d)
-        scratch_b += scratch_d
-        scratch_b *= 2.0
+        _ = np.multiply(unwrapped_dx, asteroids_vx, out=scratch_d)
+        _ = np.multiply(unwrapped_dy, asteroids_vy, out=scratch_a)
+        scratch_d += scratch_a
+        scratch_d *= 2.0
+        quadratic_b = scratch_d
 
         intercept_eta.fill(np.inf)
 
-        _ = np.multiply(scratch_b, scratch_b, out=scratch_d)
-        discriminant_temp = scratch_d
-        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_c)
-        scratch_c *= 4.0
-        discriminant_temp -= scratch_c
+        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
+        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
+
+        _ = np.multiply(quadratic_b, quadratic_b, out=scratch_a)
+        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_b)
+        scratch_b *= 4.0
+        scratch_a -= scratch_b
+        discriminant_temp = scratch_a
 
         abs_quadratic_a = np.abs(quadratic_a)
         non_linear_mask = (abs_quadratic_a > _EPSILON_QUADRATIC_A) & (
@@ -833,8 +840,8 @@ class TargetingEngine:
             )
             safe_quadratic_a = np.where(non_linear_mask, quadratic_a, 1.0)
             inverse_2a = 0.5 / safe_quadratic_a
-            t_1 = (-scratch_b - discriminant_square_root) * inverse_2a
-            t_2 = (-scratch_b + discriminant_square_root) * inverse_2a
+            t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
+            t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
 
             positive_t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
             positive_t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
@@ -843,12 +850,12 @@ class TargetingEngine:
             valid_best_mask = non_linear_mask & np.isfinite(best_t)
             intercept_eta[valid_best_mask] = best_t[valid_best_mask]
 
-        abs_quadratic_b = np.abs(scratch_b)
+        abs_quadratic_b = np.abs(quadratic_b)
         near_linear_mask = (abs_quadratic_a <= _EPSILON_QUADRATIC_A) & (
             abs_quadratic_b > _EPSILON_QUADRATIC_B
         )
         if np.any(near_linear_mask):
-            safe_quadratic_b = np.where(near_linear_mask, scratch_b, -1.0)
+            safe_quadratic_b = np.where(near_linear_mask, quadratic_b, -1.0)
             t_linear = -quadratic_c / safe_quadratic_b
             valid_linear_mask = near_linear_mask & (t_linear > _MIN_HIT_TIME)
             intercept_eta[valid_linear_mask] = t_linear[valid_linear_mask]
@@ -872,6 +879,9 @@ class TargetingEngine:
                 intercept_eta[~in_bounds_mask] = np.inf
             else:
                 intercept_eta.fill(np.inf)
+
+        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
+        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
 
         valid_intercept_mask = np.isfinite(intercept_eta)
         aim_dx = scratch_c
