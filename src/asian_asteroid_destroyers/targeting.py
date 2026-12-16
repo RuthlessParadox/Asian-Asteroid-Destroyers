@@ -912,6 +912,20 @@ class TargetingEngine:
                 asteroids_vy[fallback_mask] * fallback_eta[fallback_mask]
             )
 
+        _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
+        lead_bearings_degrees *= _RAD_TO_DEG
+
+        _ = np.subtract(
+                lead_bearings_degrees,
+                ship_heading,
+                out=signed_lead_errors_degrees,
+        )
+        _ = _wrap_signed_degrees_in_place(signed_lead_errors_degrees)
+
+        _ = np.abs(signed_lead_errors_degrees, out=aim_error_norm)
+        aim_error_norm *= _INVERSE_180
+        _ = np.clip(aim_error_norm, 0.0, 1.0, out=aim_error_norm)
+
         # 6. Local cluster neighbor count within mine blast / tactical radius
         cluster_radius = max(self._settings.mine_blast_radius, 1.0)
         cluster_radius_sq = cluster_radius * cluster_radius
