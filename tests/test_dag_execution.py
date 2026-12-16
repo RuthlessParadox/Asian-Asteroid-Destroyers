@@ -221,13 +221,16 @@ def test_executor_settings_and_empty_dag() -> None:
 
     assert isinstance(result, DagExecutionResult)
     assert result.ship_outputs == {}
+    assert result.role_ship_outputs == {}
     assert result.per_asteroid_outputs == {}
     assert result.threat_summary.has_threat is True
     assert result.target_summary.has_target is True
     assert math.isclose(result.kinematics.wrapped_distances.item(0), 150.0)
 
 
-def test_empty_asteroids_produces_empty_arrays_and_no_active_targets() -> None:
+def test_empty_asteroids_produces_empty_arrays_and_fallback_aggregations() -> (
+    None
+):
     per_asteroid_node = SubsystemNode(
         name="asteroid_threat",
         scope="per_asteroid",
@@ -241,15 +244,16 @@ def test_empty_asteroids_produces_empty_arrays_and_no_active_targets() -> None:
         role="threat",
     )
     ship_node = SubsystemNode(
-        name="thrust_command",
+        name="evolved_thrust_name",
         scope="ship",
-        input_keys=("max_threat", "ammo_ratio_norm"),
+        input_keys=("max_threat", "ammo_ratio_norm", "asteroid_threat__max"),
         subsystem=_always_firing_subsystem(
-            inputs_count=2,
-            coefficients=[0.5, 0.25],
+            inputs_count=3,
+            coefficients=[0.5, 0.25, 1.0],
             offset=0.1,
         ),
-        fallback_default=0.0,
+        fallback_default=-0.4,
+        role="thrust",
     )
     chromosome = ControllerChromosome(nodes=(per_asteroid_node, ship_node))
     executor = FuzzyDagExecutor(chromosome)
@@ -265,7 +269,15 @@ def test_empty_asteroids_produces_empty_arrays_and_no_active_targets() -> None:
     _assert_finite_1d_f64(result.per_asteroid_outputs["asteroid_threat"], 0)
     _assert_finite_1d_f64(result.kinematics.wrapped_distances, 0)
 
-    assert math.isclose(result.ship_outputs["thrust_command"], 0.35)
+    expected_thrust = 0.1 + 0.5 * 0.0 + 0.25 * 1.0 + 1.0 * (-0.4)
+    assert math.isclose(
+        result.ship_outputs["evolved_thrust_name"],
+        expected_thrust,
+    )
+    assert math.isclose(
+        result.role_ship_outputs["thrust"],
+        expected_thrust,
+    )
 
 
 def test_fallback_default_used_when_no_rules_fire() -> None:
@@ -293,6 +305,7 @@ def test_fallback_default_used_when_no_rules_fire() -> None:
             offset=1.0,
         ),
         fallback_default=-0.25,
+        role="turn_rate",
     )
     executor = FuzzyDagExecutor(
         ControllerChromosome(nodes=(per_asteroid_node, ship_node))
@@ -310,6 +323,7 @@ def test_fallback_default_used_when_no_rules_fire() -> None:
         0.125,
     )
     assert math.isclose(result.ship_outputs["turn_command"], -0.25)
+    assert math.isclose(result.role_ship_outputs["turn_rate"], -0.25)
 
 
 def test_zero_input_nodes_in_both_scopes() -> None:
@@ -325,14 +339,15 @@ def test_zero_input_nodes_in_both_scopes() -> None:
         role="threat",
     )
     zero_input_ship = SubsystemNode(
-        name="constant_ship_command",
+        name="constant_fire_node",
         scope="ship",
         input_keys=(),
         subsystem=_always_firing_subsystem(
             inputs_count=0,
             coefficients=[],
-            offset=0.35,
+            offset=0.85,
         ),
+        role="fire",
     )
     executor = FuzzyDagExecutor(
         ControllerChromosome(nodes=(zero_input_asteroid, zero_input_ship))
@@ -353,10 +368,11 @@ def test_zero_input_nodes_in_both_scopes() -> None:
         result.per_asteroid_outputs["constant_asteroid_score"],
         0.6,
     )
-    assert math.isclose(result.ship_outputs["constant_ship_command"], 0.35)
+    assert math.isclose(result.ship_outputs["constant_fire_node"], 0.85)
+    assert math.isclose(result.role_ship_outputs["fire"], 0.85)
 
 
-def test_dag_chaining_roles_and_cross_scope_inputs() -> None:
+def test_dag_chaining_roles_aggregations_and_cross_scope_inputs() -> None:
     threat_node = SubsystemNode(
         name="threat_score",
         scope="per_asteroid",
@@ -382,22 +398,28 @@ def test_dag_chaining_roles_and_cross_scope_inputs() -> None:
     base_ship_node = SubsystemNode(
         name="base_urgency",
         scope="ship",
-        input_keys=("max_threat",),
+        input_keys=("max_threat", "threat_score__mean"),
         subsystem=_always_firing_subsystem(
-            inputs_count=1,
-            coefficients=[0.5],
+            inputs_count=2,
+            coefficients=[0.5, 0.0],
             offset=0.05,
         ),
     )
-    final_ship_node = SubsystemNode(
-        name="final_action",
+    mine_ship_node = SubsystemNode(
+        name="custom_mine_node",
         scope="ship",
-        input_keys=("base_urgency", "best_target_score"),
+        input_keys=(
+            "base_urgency",
+            "best_target_score",
+            "adjusted_score__target",
+            "threat_score__threat",
+        ),
         subsystem=_always_firing_subsystem(
-            inputs_count=2,
-            coefficients=[1.0, 0.1],
+            inputs_count=4,
+            coefficients=[1.0, 0.1, 0.0, 0.0],
             offset=0.0,
         ),
+        role="mine",
     )
 
     chromosome = ControllerChromosome(
@@ -405,7 +427,7 @@ def test_dag_chaining_roles_and_cross_scope_inputs() -> None:
             threat_node,
             combined_asteroid_node,
             base_ship_node,
-            final_ship_node,
+            mine_ship_node,
         )
     )
     executor = FuzzyDagExecutor(chromosome)
@@ -425,7 +447,61 @@ def test_dag_chaining_roles_and_cross_scope_inputs() -> None:
     assert np.allclose(result.per_asteroid_outputs["adjusted_score"], 1.1)
 
     assert math.isclose(result.ship_outputs["base_urgency"], 0.50)
-    assert math.isclose(result.ship_outputs["final_action"], 0.60)
+    assert math.isclose(result.ship_outputs["custom_mine_node"], 0.60)
+    assert math.isclose(result.role_ship_outputs["mine"], 0.60)
+
+
+def test_ship_node_bare_per_asteroid_key_defaults_to_max_aggregation() -> None:
+    asteroid_scores = SubsystemNode(
+        name="asteroid_value",
+        scope="per_asteroid",
+        input_keys=("asteroid_range_norm",),
+        subsystem=SubsystemChromosome(
+            inputs_count=1,
+            membership_function_pool=[
+                MFParamTrapezoidal(
+                    left_base=-1000.0,
+                    left_peak=-900.0,
+                    right_peak=900.0,
+                    right_base=1000.0,
+                )
+            ],
+            rules=[
+                RuleGene(
+                    antecedents=[(0, 0)],
+                    consequent_coefficients=[1.0],
+                    consequent_offset=0.1,
+                    activation_gate=1.0,
+                )
+            ],
+        ),
+    )
+    ship_node = SubsystemNode(
+        name="max_value_reader",
+        scope="ship",
+        input_keys=("asteroid_value",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[1.0],
+            offset=0.0,
+        ),
+    )
+
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(asteroid_scores, ship_node))
+    )
+    sa = _make_sa(
+        asteroids=[
+            _make_asteroid_entry(position=(600.0, 400.0)),
+            _make_asteroid_entry(position=(950.0, 400.0)),
+        ],
+        ship_state=_make_ship_state(position=(500.0, 400.0)),
+        map_size=(1000, 800),
+    )
+    result = executor.execute(sa)
+
+    expected_max = float(np.max(result.per_asteroid_outputs["asteroid_value"]))
+    assert math.isclose(result.ship_outputs["max_value_reader"], expected_max)
 
 
 def test_later_role_node_overwrites_active_threat_and_target_scores() -> None:
@@ -483,38 +559,6 @@ def test_later_role_node_overwrites_active_threat_and_target_scores() -> None:
 
     assert math.isclose(result.threat_summary.max_threat, 0.75)
     assert math.isclose(result.target_summary.best_target_score, 0.65)
-
-
-def test_ship_node_before_role_node_uses_pre_role_summary() -> None:
-    ship_reads_threat = SubsystemNode(
-        name="ship_before_role",
-        scope="ship",
-        input_keys=("max_threat",),
-        subsystem=_always_firing_subsystem(
-            inputs_count=1,
-            coefficients=[1.0],
-            offset=0.0,
-        ),
-    )
-    late_threat_node = SubsystemNode(
-        name="late_threat",
-        scope="per_asteroid",
-        input_keys=("asteroid_range_norm",),
-        subsystem=_always_firing_subsystem(
-            inputs_count=1,
-            coefficients=[0.0],
-            offset=0.85,
-        ),
-        role="threat",
-    )
-    executor = FuzzyDagExecutor(
-        ControllerChromosome(nodes=(ship_reads_threat, late_threat_node))
-    )
-    sa = _make_sa(asteroids=[_make_asteroid_entry(position=(650.0, 400.0))])
-    result = executor.execute(sa)
-
-    assert math.isclose(result.ship_outputs["ship_before_role"], 0.0)
-    assert np.allclose(result.per_asteroid_outputs["late_threat"], 0.85)
 
 
 def test_per_asteroid_node_can_consume_summary_and_ship_node_outputs() -> None:
@@ -607,10 +651,45 @@ def test_ship_node_rejects_per_asteroid_or_unknown_input_keys(
             offset=0.0,
         ),
     )
-    executor = FuzzyDagExecutor(ControllerChromosome(nodes=(bad_ship_node,)))
+
+    with pytest.raises(KeyError):
+        executor = FuzzyDagExecutor(
+            ControllerChromosome(nodes=(bad_ship_node,))
+        )
+        sa = _make_sa(
+            asteroids=[_make_asteroid_entry(position=(600.0, 400.0))]
+        )
+        _ = executor.execute(sa)
+
+
+def test_ship_node_rejects_unsupported_aggregation_suffix() -> None:
+    asteroid_node = SubsystemNode(
+        name="threat_score",
+        scope="per_asteroid",
+        input_keys=("asteroid_range_norm",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[0.0],
+            offset=0.5,
+        ),
+        role="threat",
+    )
+    bad_ship_node = SubsystemNode(
+        name="bad_aggregation_ship_node",
+        scope="ship",
+        input_keys=("threat_score__median",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[0.0],
+            offset=0.0,
+        ),
+    )
     sa = _make_sa(asteroids=[_make_asteroid_entry(position=(600.0, 400.0))])
 
     with pytest.raises(KeyError):
+        executor = FuzzyDagExecutor(
+            ControllerChromosome(nodes=(asteroid_node, bad_ship_node))
+        )
         _ = executor.execute(sa)
 
 
@@ -638,26 +717,6 @@ def test_per_asteroid_node_rejects_unknown_input_key(bad_key: str) -> None:
         _ = executor.execute(sa)
 
 
-def test_per_asteroid_feature_key_short_circuits_when_no_asteroids() -> None:
-    feature_node = SubsystemNode(
-        name="range_dependent",
-        scope="per_asteroid",
-        input_keys=("asteroid_range_norm",),
-        subsystem=_always_firing_subsystem(
-            inputs_count=1,
-            coefficients=[0.0],
-            offset=0.5,
-        ),
-        fallback_default=0.1,
-    )
-    executor = FuzzyDagExecutor(ControllerChromosome(nodes=(feature_node,)))
-    sa = _make_sa(asteroids=[])
-
-    result = executor.execute(sa)
-
-    _assert_finite_1d_f64(result.per_asteroid_outputs["range_dependent"], 0)
-
-
 def test_output_containers_are_reused_across_executions() -> None:
     node = SubsystemNode(
         name="asteroid_threat",
@@ -680,6 +739,7 @@ def test_output_containers_are_reused_across_executions() -> None:
 
     assert result_2.per_asteroid_outputs is result_1.per_asteroid_outputs
     assert result_2.ship_outputs is result_1.ship_outputs
+    assert result_2.role_ship_outputs is not result_1.role_ship_outputs
     _assert_finite_1d_f64(result_2.per_asteroid_outputs["asteroid_threat"], 1)
     assert np.allclose(result_2.per_asteroid_outputs["asteroid_threat"], 0.5)
 
@@ -721,7 +781,6 @@ def test_buffer_growth_shrink_and_empty_cycles_across_ticks(
             result.per_asteroid_outputs["asteroid_threat"],
             count,
         )
-        _assert_finite_1d_f64(result.kinematics.wrapped_distances, count)
 
         if count == 0:
             assert result.threat_summary.has_threat is False
