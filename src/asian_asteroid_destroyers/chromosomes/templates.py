@@ -86,7 +86,7 @@ def get_default_controller_template() -> ControllerChromosome:
             "asteroid_aim_error_norm",
             "asteroid_range_norm",
             "asteroid_size_norm",
-            "asteroid_intercept_feasibility_norm",
+            "asteroid_in_bounds_intercept_feasibility_norm",
             "asteroid_threat",
         ),
         fallback_default=0.0,
@@ -209,7 +209,7 @@ def get_default_controller_template() -> ControllerChromosome:
         input_keys=(
             "best_target_score",
             "target_aim_align_unit",
-            "target_intercept_feasibility_norm",
+            "target_in_bounds_intercept_feasibility_norm",
             "asteroid_threat__target",
             "evade_urgency",
         ),
