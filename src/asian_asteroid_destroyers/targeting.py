@@ -891,26 +891,8 @@ class TargetingEngine:
 
         fallback_mask = ~valid_intercept_mask
         if np.any(fallback_mask):
-            fallback_eta = scratch_e
-            _ = np.multiply(
-                distances,
-                self._inverse_bullet_speed,
-                out=fallback_eta,
-            )
-            _ = np.clip(
-                fallback_eta,
-                0.0,
-                self._settings.max_intercept_seconds,
-                out=fallback_eta,
-            )
-            np.copyto(aim_dx, dx, where=fallback_mask)
-            np.copyto(aim_dy, dy, where=fallback_mask)
-            aim_dx[fallback_mask] += (
-                asteroids_vx[fallback_mask] * fallback_eta[fallback_mask]
-            )
-            aim_dy[fallback_mask] += (
-                asteroids_vy[fallback_mask] * fallback_eta[fallback_mask]
-            )
+            np.copyto(aim_dx, unwrapped_dx, where=fallback_mask)
+            np.copyto(aim_dy, unwrapped_dy, where=fallback_mask)
 
         _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
