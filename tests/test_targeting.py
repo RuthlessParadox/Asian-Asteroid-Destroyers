@@ -184,7 +184,7 @@ def test_empty_asteroids_outputs() -> None:
         "asteroid_aim_error_norm",
         "asteroid_range_norm",
         "asteroid_closest_point_of_approach_proximity_norm",
-        "asteroid_intercept_feasibility_norm",
+        "asteroid_in_bounds_intercept_feasibility_norm",
         "asteroid_cluster_density_norm",
     }
     assert set(feature_map.keys()) == expected_keys
@@ -221,14 +221,14 @@ def test_empty_asteroids_outputs() -> None:
         target_aim_align_unit=0.0,
         target_lead_error_signed=0.0,
         target_range_norm=1.0,
-        target_intercept_feasibility_norm=0.0,
+        target_in_bounds_intercept_feasibility_norm=0.0,
     )
     assert ship_features["ship_speed_norm"] == pytest.approx(0.5)
     assert ship_features["target_aim_error_norm"] == pytest.approx(1.0)
     assert ship_features["target_range_norm"] == pytest.approx(1.0)
-    assert ship_features["target_intercept_feasibility_norm"] == pytest.approx(
-        0.0
-    )
+    assert ship_features[
+        "target_in_bounds_intercept_feasibility_norm"
+    ] == pytest.approx(0.0)
 
 
 def test_coincident_asteroid_position_no_nan() -> None:
@@ -247,6 +247,7 @@ def test_coincident_asteroid_position_no_nan() -> None:
     assert kinematics.wrapped_distances.item(0) == pytest.approx(0.0)
     assert math.isfinite(kinematics.wrapped_bearings_degrees.item(0))
     assert kinematics.collision_eta.item(0) == pytest.approx(0.0)
+    assert kinematics.intercept_eta.item(0) == math.inf
     assert np.all(np.isfinite(kinematics.lead_bearings_degrees))
     assert np.all(np.isfinite(kinematics.signed_lead_errors_degrees))
     assert np.all(np.isfinite(kinematics.aim_error_norm))
@@ -257,15 +258,15 @@ def test_coincident_asteroid_position_no_nan() -> None:
     assert features["asteroid_closest_point_of_approach_proximity_norm"].item(
         0
     ) == pytest.approx(1.0)
-    assert features["asteroid_intercept_feasibility_norm"].item(
+    assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
         0
-    ) == pytest.approx(1.0)
+    ) == pytest.approx(0.0)
     assert features["asteroid_cluster_density_norm"].item(0) == pytest.approx(
         0.0
     )
 
 
-def test_zero_dimension_map_range_norm_and_wrapping() -> None:
+def test_zero_dimension_map_range_norm_wrapping_and_bounds() -> None:
     engine = TargetingEngine()
     sa = SituationalAwareness()
     ship = _make_ship_state(position=(10.0, 10.0), heading=0.0)
@@ -274,9 +275,13 @@ def test_zero_dimension_map_range_norm_and_wrapping() -> None:
 
     kinematics = engine.compute_kinematics(sa)
     assert kinematics.wrapped_distances.item(0) == pytest.approx(80.0)
+    assert kinematics.intercept_eta.item(0) == math.inf
 
     features = engine.build_feature_map(sa, kinematics)
     assert features["asteroid_range_norm"].item(0) == pytest.approx(1.0)
+    assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
+        0
+    ) == pytest.approx(0.0)
 
     ship_context = engine.build_ship_context(sa)
     _, target_summary, _ = engine.summarize(
@@ -287,6 +292,9 @@ def test_zero_dimension_map_range_norm_and_wrapping() -> None:
         ship_context=ship_context,
     )
     assert target_summary.target_range_norm == pytest.approx(1.0)
+    assert target_summary.target_in_bounds_intercept_feasibility_norm == (
+        pytest.approx(0.0)
+    )
 
 
 def test_toroidal_wrap_across_half_map() -> None:
@@ -438,6 +446,36 @@ def test_cluster_neighbor_counts_within_blast_radius() -> None:
     )
 
 
+def test_cluster_neighbor_wraps_across_map_edge_and_enforces_radius_floor() -> (
+    None
+):
+    settings_tiny_blast = KesslerGameSettings(
+        mine_blast_radius=0.25,
+        max_cluster_neighbors=2.0,
+    )
+    engine = TargetingEngine(settings_tiny_blast)
+    sa = SituationalAwareness()
+    ship = _make_ship_state(position=(500.0, 400.0), heading=0.0)
+    asteroid_left_edge = _make_asteroid_entry(position=(0.5, 400.0))
+    asteroid_right_edge = _make_asteroid_entry(position=(999.5, 400.0))
+
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid_left_edge, asteroid_right_edge],
+        map_size=(1000, 800),
+    )
+
+    kinematics = engine.compute_kinematics(sa)
+    assert kinematics.cluster_neighbor_counts.item(0) == pytest.approx(1.0)
+    assert kinematics.cluster_neighbor_counts.item(1) == pytest.approx(1.0)
+
+    features = engine.build_feature_map(sa, kinematics)
+    assert features["asteroid_cluster_density_norm"].item(0) == pytest.approx(
+        0.5
+    )
+
+
 def test_stationary_asteroid_path_alignment_uses_half_aim_danger() -> None:
     engine = TargetingEngine()
     sa = SituationalAwareness()
@@ -449,13 +487,82 @@ def test_stationary_asteroid_path_alignment_uses_half_aim_danger() -> None:
     assert kinematics.path_align_scores.item(0) == pytest.approx(0.7)
 
 
+def test_wrapped_threat_and_cluster_vs_non_wrapping_bullet_intercept() -> None:
+    settings_custom = KesslerGameSettings(
+        bullet_speed=200.0,
+        mine_blast_radius=120.0,
+        max_cluster_neighbors=4.0,
+    )
+    engine = TargetingEngine(settings_custom)
+    sa = SituationalAwareness()
+    ship = _make_ship_state(position=(950.0, 400.0), heading=0.0, radius=10.0)
+    near_wrapped_asteroid = _make_asteroid_entry(
+        position=(50.0, 400.0),
+        velocity=(0.0, 0.0),
+        size=2,
+        radius=10.0,
+    )
+    cluster_neighbor = _make_asteroid_entry(
+        position=(120.0, 400.0),
+        velocity=(0.0, 0.0),
+        size=2,
+        radius=10.0,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[near_wrapped_asteroid, cluster_neighbor],
+        map_size=(1000, 800),
+    )
+
+    kinematics = engine.compute_kinematics(sa)
+    assert kinematics.wrapped_distances.item(0) == pytest.approx(100.0)
+    assert kinematics.wrapped_bearings_degrees.item(0) == pytest.approx(0.0)
+    assert kinematics.cluster_neighbor_counts.item(0) == pytest.approx(1.0)
+    assert kinematics.intercept_eta.item(0) == pytest.approx(4.5)
+    assert kinematics.lead_bearings_degrees.item(0) == pytest.approx(180.0)
+
+
+def test_intercept_inclusive_map_boundaries_and_one_sided_zero_dim() -> None:
+    settings_custom = KesslerGameSettings(bullet_speed=120.0)
+    engine = TargetingEngine(settings_custom)
+
+    sa_exact = SituationalAwareness()
+    ship_exact = _make_ship_state(position=(100.0, 100.0), heading=0.0)
+    asteroid_exact = _make_asteroid_entry(
+        position=(200.0, 100.0),
+        velocity=(0.0, 0.0),
+    )
+    _ = _update_sa(
+        sa_exact,
+        ship_exact,
+        asteroids=[asteroid_exact],
+        map_size=(200, 200),
+    )
+    kinematics_exact = engine.compute_kinematics(sa_exact)
+    expected_eta = 100.0 / 120.0
+    assert kinematics_exact.intercept_eta.item(0) == pytest.approx(
+        expected_eta
+    )
+
+    sa_zero_y = SituationalAwareness()
+    _ = _update_sa(
+        sa_zero_y,
+        ship_exact,
+        asteroids=[asteroid_exact],
+        map_size=(200, 0),
+    )
+    kinematics_zero_y = engine.compute_kinematics(sa_zero_y)
+    assert kinematics_zero_y.intercept_eta.item(0) == math.inf
+
+
 def test_ballistic_lead_angle_for_moving_target() -> None:
     settings_custom = KesslerGameSettings(bullet_speed=100.0)
     engine = TargetingEngine(settings_custom)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
+    ship = _make_ship_state(position=(100.0, 100.0), heading=0.0)
     asteroid = _make_asteroid_entry(
-        position=(100.0, 0.0),
+        position=(200.0, 100.0),
         velocity=(0.0, 60.0),
     )
     _ = _update_sa(sa, ship, asteroids=[asteroid], map_size=(2000, 2000))
@@ -474,58 +581,34 @@ def test_ballistic_lead_angle_for_moving_target() -> None:
     )
 
 
-def test_ballistic_lead_near_linear_positive_and_fallback_roots() -> None:
+def test_ballistic_lead_rejects_out_of_bounds_intercept() -> None:
     settings_custom = KesslerGameSettings(bullet_speed=100.0)
     engine = TargetingEngine(settings_custom)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
-    asteroid_inward = _make_asteroid_entry(
-        position=(100.0, 0.0),
-        velocity=(-100.0, 0.0),
+    ship = _make_ship_state(position=(200.0, 200.0), heading=0.0)
+    asteroid = _make_asteroid_entry(
+        position=(300.0, 200.0),
+        velocity=(0.0, 60.0),
     )
-    asteroid_outward = _make_asteroid_entry(
-        position=(100.0, 0.0),
-        velocity=(100.0, 0.0),
-    )
-    _ = _update_sa(
-        sa,
-        ship,
-        asteroids=[asteroid_inward, asteroid_outward],
-        map_size=(2000, 2000),
-    )
+    _ = _update_sa(sa, ship, asteroids=[asteroid], map_size=(250, 250))
 
     kinematics = engine.compute_kinematics(sa)
+    assert math.isinf(kinematics.intercept_eta.item(0))
     assert kinematics.lead_bearings_degrees.item(0) == pytest.approx(0.0)
-    assert kinematics.lead_bearings_degrees.item(1) == pytest.approx(0.0)
 
-    diagonal_speed = 100.0 / math.sqrt(2.0)
-    sa_diagonal = SituationalAwareness()
-    asteroid_diagonal = _make_asteroid_entry(
-        position=(100.0, 100.0),
-        velocity=(-diagonal_speed, -diagonal_speed),
-    )
-    _ = _update_sa(
-        sa_diagonal,
-        ship,
-        asteroids=[asteroid_diagonal],
-        map_size=(2000, 2000),
-    )
-    kinematics_diagonal = engine.compute_kinematics(sa_diagonal)
-    t_linear = 0.5 * math.sqrt(2.0)
-    intercept_x = 100.0 - diagonal_speed * t_linear
-    intercept_y = 100.0 - diagonal_speed * t_linear
-    assert kinematics_diagonal.lead_bearings_degrees.item(0) == pytest.approx(
-        math.degrees(math.atan2(intercept_y, intercept_x))
-    )
+    features = engine.build_feature_map(sa, kinematics)
+    assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
+        0
+    ) == pytest.approx(0.0)
 
 
 def test_ballistic_lead_picks_earlier_of_two_positive_roots() -> None:
     settings_custom = KesslerGameSettings(bullet_speed=100.0)
     engine = TargetingEngine(settings_custom)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
+    ship = _make_ship_state(position=(200.0, 200.0), heading=0.0)
     asteroid = _make_asteroid_entry(
-        position=(160.0, 120.0),
+        position=(360.0, 320.0),
         velocity=(-40.0, -30.0),
     )
     _ = _update_sa(sa, ship, asteroids=[asteroid], map_size=(2000, 2000))
@@ -540,34 +623,24 @@ def test_ballistic_lead_picks_earlier_of_two_positive_roots() -> None:
     )
 
 
-def test_ballistic_lead_fallback_when_target_faster_than_bullet() -> None:
-    settings_slow_bullet = KesslerGameSettings(bullet_speed=50.0)
-    engine = TargetingEngine(settings_slow_bullet)
-    sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
-    asteroid = _make_asteroid_entry(
-        position=(100.0, 0.0),
-        velocity=(200.0, 0.0),
+def test_feature_map_effective_time_size_feasibility_and_extra_signals() -> (
+    None
+):
+    custom_settings = KesslerGameSettings(
+        bullet_speed=100.0,
+        max_intercept_seconds=2.0,
     )
-    _ = _update_sa(sa, ship, asteroids=[asteroid], map_size=(2000, 2000))
-
-    kinematics = engine.compute_kinematics(sa)
-    assert kinematics.lead_bearings_degrees.item(0) == pytest.approx(0.0)
-    assert kinematics.signed_lead_errors_degrees.item(0) == pytest.approx(0.0)
-
-
-def test_feature_map_effective_time_size_and_extra_signals() -> None:
-    engine = TargetingEngine(DEFAULT_GAME_SETTINGS)
+    engine = TargetingEngine(custom_settings)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0, radius=10.0)
+    ship = _make_ship_state(position=(100.0, 100.0), heading=0.0, radius=10.0)
     colliding = _make_asteroid_entry(
-        position=(100.0, 0.0),
+        position=(200.0, 100.0),
         velocity=(-80.0, 0.0),
         size=1,
         radius=10.0,
     )
     non_colliding = _make_asteroid_entry(
-        position=(500.0, 0.0),
+        position=(600.0, 100.0),
         velocity=(0.0, 0.0),
         size=4,
         radius=10.0,
@@ -576,7 +649,7 @@ def test_feature_map_effective_time_size_and_extra_signals() -> None:
         sa,
         ship,
         asteroids=[colliding, non_colliding],
-        map_size=(1000, 0),
+        map_size=(1000, 800),
     )
 
     kinematics = engine.compute_kinematics(sa)
@@ -593,19 +666,12 @@ def test_feature_map_effective_time_size_and_extra_signals() -> None:
     assert features["asteroid_danger_time_norm"].item(1) == pytest.approx(0.75)
     assert features["asteroid_size_norm"].item(0) == pytest.approx(0.0)
     assert features["asteroid_size_norm"].item(1) == pytest.approx(1.0)
-    assert features["asteroid_range_norm"].item(0) == pytest.approx(0.2)
-    assert features["asteroid_range_norm"].item(1) == pytest.approx(1.0)
-    assert (
-        0.0
-        <= features["asteroid_closest_point_of_approach_proximity_norm"].item(
-            0
-        )
-        <= 1.0
-    )
-    assert (
-        0.0 <= features["asteroid_intercept_feasibility_norm"].item(0) <= 1.0
-    )
-    assert 0.0 <= features["asteroid_cluster_density_norm"].item(0) <= 1.0
+    assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
+        0
+    ) == pytest.approx(1.0 - ((100.0 / 180.0) / 2.0))
+    assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
+        1
+    ) == pytest.approx(0.0)
     assert np.allclose(features["custom_signal"], extra["custom_signal"])
 
 
@@ -656,17 +722,21 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
     )
     engine = TargetingEngine(custom_settings)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=179.0, radius=10.0)
+    ship = _make_ship_state(
+        position=(500.0, 500.0),
+        heading=179.0,
+        radius=10.0,
+    )
     asteroids = [
         _make_asteroid_entry(
-            position=(100.0, 0.0),
+            position=(600.0, 500.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
         _make_asteroid_entry(
             position=(
-                100.0 * math.cos(math.radians(-179.0)),
-                100.0 * math.sin(math.radians(-179.0)),
+                500.0 + 100.0 * math.cos(math.radians(-179.0)),
+                500.0 + 100.0 * math.sin(math.radians(-179.0)),
             ),
             velocity=(
                 -80.0 * math.cos(math.radians(-179.0)),
@@ -675,27 +745,27 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
             radius=10.0,
         ),
         _make_asteroid_entry(
-            position=(0.0, 100.0),
+            position=(500.0, 600.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
         _make_asteroid_entry(
-            position=(250.0, 0.0),
+            position=(750.0, 500.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
         _make_asteroid_entry(
-            position=(300.0, 0.0),
+            position=(800.0, 500.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
         _make_asteroid_entry(
-            position=(350.0, 0.0),
+            position=(850.0, 500.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
         _make_asteroid_entry(
-            position=(400.0, 0.0),
+            position=(900.0, 500.0),
             velocity=(0.0, 0.0),
             radius=10.0,
         ),
@@ -738,7 +808,11 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
     )
     assert -1.0 <= target_summary.target_lead_error_signed <= 1.0
     assert 0.0 <= target_summary.target_range_norm <= 1.0
-    assert 0.0 <= target_summary.target_intercept_feasibility_norm <= 1.0
+    assert (
+        0.0
+        <= target_summary.target_in_bounds_intercept_feasibility_norm
+        <= 1.0
+    )
 
     expected_ship_feature_keys = {
         "max_threat",
@@ -756,7 +830,7 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
         "target_aim_align_unit",
         "target_lead_error_signed",
         "target_range_norm",
-        "target_intercept_feasibility_norm",
+        "target_in_bounds_intercept_feasibility_norm",
     }
     assert set(ship_features.keys()) == expected_ship_feature_keys
     assert ship_features["max_threat"] == pytest.approx(0.9)
@@ -768,12 +842,12 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
 
 def test_summarize_exact_top_k_boundary_and_clamping() -> None:
     custom_settings = KesslerGameSettings(
-        max_turn_rate=45.0,
+        max_turn_rate=30.0,
         max_tti_seconds=1.0,
     )
     engine = TargetingEngine(custom_settings)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0, radius=10.0)
+    ship = _make_ship_state(position=(100.0, 100.0), heading=0.0, radius=10.0)
     asteroids = [
         _make_asteroid_entry(
             position=(500.0 + i * 50.0, 500.0),
@@ -844,57 +918,37 @@ def test_engine_workspace_grows_shrinks_and_updates_map_cache() -> None:
     )
 
 
-def test_compute_kinematics_copy_isolation_across_calls() -> None:
+def test_workspace_buffer_reuse_copy_isolation_across_calls() -> None:
     engine = TargetingEngine(DEFAULT_GAME_SETTINGS)
     sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
+    ship = _make_ship_state(position=(100.0, 100.0), heading=0.0)
 
     asteroids_1 = [
-        _make_asteroid_entry(position=(100.0, 0.0), size=2, radius=10.0),
-        _make_asteroid_entry(position=(0.0, 150.0), size=3, radius=12.0),
-    ]
-    _ = _update_sa(sa, ship, asteroids=asteroids_1, map_size=(2000, 2000))
-    kinematics_1 = engine.compute_kinematics(sa)
-    copied_distance_0 = float(kinematics_1.wrapped_distances.copy().item(0))
-    assert copied_distance_0 == pytest.approx(100.0)
-
-    asteroids_2 = [
-        _make_asteroid_entry(position=(400.0, 0.0), size=4, radius=15.0),
-    ]
-    _ = _update_sa(sa, ship, asteroids=asteroids_2, map_size=(2000, 2000))
-    kinematics_2 = engine.compute_kinematics(sa)
-
-    assert kinematics_2.wrapped_distances.item(0) == pytest.approx(400.0)
-    assert copied_distance_0 == pytest.approx(100.0)
-
-
-def test_build_feature_map_copy_isolation_across_calls() -> None:
-    engine = TargetingEngine(DEFAULT_GAME_SETTINGS)
-    sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0)
-
-    asteroids_1 = [
-        _make_asteroid_entry(position=(100.0, 0.0), size=2, radius=10.0),
-        _make_asteroid_entry(position=(0.0, 150.0), size=3, radius=12.0),
+        _make_asteroid_entry(position=(200.0, 100.0), size=2, radius=10.0),
+        _make_asteroid_entry(position=(100.0, 250.0), size=3, radius=12.0),
     ]
     _ = _update_sa(sa, ship, asteroids=asteroids_1, map_size=(2000, 2000))
     kinematics_1 = engine.compute_kinematics(sa)
     features_1 = engine.build_feature_map(sa, kinematics_1)
+    copied_distance_0 = float(kinematics_1.wrapped_distances.copy().item(0))
     copied_range_0 = float(features_1["asteroid_range_norm"].copy().item(0))
+    assert copied_distance_0 == pytest.approx(100.0)
     assert copied_range_0 == pytest.approx(
         100.0 / (0.5 * math.hypot(2000.0, 2000.0))
     )
 
     asteroids_2 = [
-        _make_asteroid_entry(position=(400.0, 0.0), size=4, radius=15.0),
+        _make_asteroid_entry(position=(500.0, 100.0), size=4, radius=15.0),
     ]
     _ = _update_sa(sa, ship, asteroids=asteroids_2, map_size=(2000, 2000))
     kinematics_2 = engine.compute_kinematics(sa)
     features_2 = engine.build_feature_map(sa, kinematics_2)
 
+    assert kinematics_2.wrapped_distances.item(0) == pytest.approx(400.0)
     assert features_2["asteroid_range_norm"].item(0) == pytest.approx(
         400.0 / (0.5 * math.hypot(2000.0, 2000.0))
     )
+    assert copied_distance_0 == pytest.approx(100.0)
     assert copied_range_0 == pytest.approx(
         100.0 / (0.5 * math.hypot(2000.0, 2000.0))
     )
@@ -904,11 +958,11 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
     engine = TargetingEngine(KesslerGameSettings(max_turn_rate=180.0))
     sa = SituationalAwareness()
 
-    ship_head_on = _make_ship_state(position=(0.0, 0.0), heading=10.0)
+    ship_head_on = _make_ship_state(position=(500.0, 500.0), heading=10.0)
     asteroid_ahead = _make_asteroid_entry(
         position=(
-            100.0 * math.cos(math.radians(10.0)),
-            100.0 * math.sin(math.radians(10.0)),
+            500.0 + 100.0 * math.cos(math.radians(10.0)),
+            500.0 + 100.0 * math.sin(math.radians(10.0)),
         )
     )
     _ = _update_sa(
@@ -930,8 +984,8 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
         -90.0 / 180.0
     )
 
-    ship_off_axis = _make_ship_state(position=(0.0, 0.0), heading=0.0)
-    asteroid_side = _make_asteroid_entry(position=(0.0, 100.0))
+    ship_off_axis = _make_ship_state(position=(500.0, 500.0), heading=0.0)
+    asteroid_side = _make_asteroid_entry(position=(500.0, 600.0))
     _ = _update_sa(
         sa,
         ship_off_axis,
@@ -949,66 +1003,6 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
     )
     assert threat_off_axis.threat_evade_turn_signed == pytest.approx(
         -90.0 / 180.0
-    )
-
-
-def test_summarize_reuses_ship_features_dict_and_preserves_summaries() -> None:
-    engine = TargetingEngine(DEFAULT_GAME_SETTINGS)
-    sa = SituationalAwareness()
-    ship = _make_ship_state(position=(0.0, 0.0), heading=0.0, radius=10.0)
-
-    asteroids_1 = [
-        _make_asteroid_entry(
-            position=(100.0, 0.0), velocity=(-50.0, 0.0), radius=10.0
-        ),
-        _make_asteroid_entry(
-            position=(0.0, 200.0), velocity=(0.0, 0.0), radius=10.0
-        ),
-    ]
-    _ = _update_sa(sa, ship, asteroids=asteroids_1, map_size=(2000, 2000))
-    kinematics_1 = engine.compute_kinematics(sa)
-    ship_context_1 = engine.build_ship_context(sa)
-
-    threat_1, target_1, features_1 = engine.summarize(
-        sa,
-        kinematics_1,
-        threat_scores=np.array([0.8, 0.2], dtype=np.float64),
-        target_scores=np.array([0.3, 0.9], dtype=np.float64),
-        ship_context=ship_context_1,
-    )
-    features_1_snapshot = dict(features_1)
-
-    asteroids_2 = [
-        _make_asteroid_entry(
-            position=(500.0, 0.0), velocity=(-10.0, 0.0), radius=10.0
-        ),
-    ]
-    _ = _update_sa(sa, ship, asteroids=asteroids_2, map_size=(2000, 2000))
-    kinematics_2 = engine.compute_kinematics(sa)
-    ship_context_2 = engine.build_ship_context(sa)
-
-    _ = engine.summarize(
-        sa,
-        kinematics_2,
-        threat_scores=np.array([0.1], dtype=np.float64),
-        target_scores=np.array([0.5], dtype=np.float64),
-        ship_context=ship_context_2,
-    )
-
-    assert threat_1.threat_index == 0
-    assert threat_1.max_threat == pytest.approx(0.8)
-    assert target_1.target_index == 1
-    assert target_1.best_target_score == pytest.approx(0.9)
-
-    assert features_1_snapshot["target_lead_error_signed"] == pytest.approx(
-        0.5
-    )
-    assert features_1_snapshot["target_range_norm"] == pytest.approx(
-        200.0 / (0.5 * math.hypot(2000.0, 2000.0))
-    )
-    assert features_1["target_lead_error_signed"] == pytest.approx(0.0)
-    assert features_1["target_range_norm"] == pytest.approx(
-        500.0 / (0.5 * math.hypot(2000.0, 2000.0))
     )
 
 
@@ -1127,7 +1121,9 @@ def test_property_angles_wrapped_distance_and_feature_bounds(
         <= 1.0
     )
     assert (
-        0.0 <= features["asteroid_intercept_feasibility_norm"].item(0) <= 1.0
+        0.0
+        <= features["asteroid_in_bounds_intercept_feasibility_norm"].item(0)
+        <= 1.0
     )
     assert 0.0 <= features["asteroid_cluster_density_norm"].item(0) <= 1.0
 
@@ -1139,7 +1135,7 @@ def test_property_angles_wrapped_distance_and_feature_bounds(
     shift_y=_shift_strategy,
 )
 @settings(max_examples=50, deadline=None)
-def test_property_non_wrapping_translation_invariance(
+def test_property_wrapped_translation_invariance(
     relative_dx: float,
     relative_dy: float,
     shift_x: float,

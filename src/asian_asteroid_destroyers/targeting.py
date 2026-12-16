@@ -92,7 +92,7 @@ class PrimaryTargetSummary(NamedTuple):
     target_aim_align_unit: float
     target_lead_error_signed: float
     target_range_norm: float
-    target_intercept_feasibility_norm: float
+    target_in_bounds_intercept_feasibility_norm: float
 
 
 class _KinematicsViews(NamedTuple):
@@ -129,7 +129,7 @@ class _FeatureViews(NamedTuple):
     range_norm: npt.NDArray[np.float64]
     path_align_norm: npt.NDArray[np.float64]
     closest_point_of_approach_proximity_norm: npt.NDArray[np.float64]
-    intercept_feasibility_norm: npt.NDArray[np.float64]
+    in_bounds_intercept_feasibility_norm: npt.NDArray[np.float64]
     cluster_density_norm: npt.NDArray[np.float64]
     feature_map: dict[str, npt.NDArray[np.float64]]
 
@@ -162,7 +162,7 @@ class _TargetingWorkspace:
         "_scratch_e",
         "_effective_time",
         "_closest_point_of_approach_proximity_norm",
-        "_intercept_feasibility_norm",
+        "_in_bounds_intercept_feasibility_norm",
         "_cluster_density_norm",
         "_feature_map",
         "_ship_features",
@@ -198,7 +198,7 @@ class _TargetingWorkspace:
 
     _effective_time: npt.NDArray[np.float64]
     _closest_point_of_approach_proximity_norm: npt.NDArray[np.float64]
-    _intercept_feasibility_norm: npt.NDArray[np.float64]
+    _in_bounds_intercept_feasibility_norm: npt.NDArray[np.float64]
     _cluster_density_norm: npt.NDArray[np.float64]
     _feature_map: dict[str, npt.NDArray[np.float64]]
     _ship_features: dict[str, float]
@@ -239,7 +239,9 @@ class _TargetingWorkspace:
         self._closest_point_of_approach_proximity_norm = np.empty(
             cap, dtype=np.float64
         )
-        self._intercept_feasibility_norm = np.empty(cap, dtype=np.float64)
+        self._in_bounds_intercept_feasibility_norm = np.empty(
+            cap, dtype=np.float64
+        )
         self._cluster_density_norm = np.empty(cap, dtype=np.float64)
 
         empty_1d = np.empty(0, dtype=np.float64)
@@ -251,7 +253,7 @@ class _TargetingWorkspace:
             "asteroid_aim_error_norm": empty_1d,
             "asteroid_range_norm": empty_1d,
             "asteroid_closest_point_of_approach_proximity_norm": empty_1d,
-            "asteroid_intercept_feasibility_norm": empty_1d,
+            "asteroid_in_bounds_intercept_feasibility_norm": empty_1d,
             "asteroid_cluster_density_norm": empty_1d,
         }
         self._ship_features = {
@@ -270,7 +272,7 @@ class _TargetingWorkspace:
             "target_aim_align_unit": 0.0,
             "target_lead_error_signed": 0.0,
             "target_range_norm": 1.0,
-            "target_intercept_feasibility_norm": 0.0,
+            "target_in_bounds_intercept_feasibility_norm": 0.0,
         }
 
     def ensure_capacity(self, count: int) -> None:
@@ -316,7 +318,10 @@ class _TargetingWorkspace:
             new_cap,
             dtype=np.float64,
         )
-        self._intercept_feasibility_norm = np.empty(new_cap, dtype=np.float64)
+        self._in_bounds_intercept_feasibility_norm = np.empty(
+            new_cap,
+            dtype=np.float64,
+        )
         self._cluster_density_norm = np.empty(new_cap, dtype=np.float64)
 
     def kinematics_views(self, count: int) -> _KinematicsViews:
@@ -365,9 +370,9 @@ class _TargetingWorkspace:
             closest_point_of_approach_proximity_norm=(
                 self._closest_point_of_approach_proximity_norm[:count]
             ),
-            intercept_feasibility_norm=self._intercept_feasibility_norm[
-                :count
-            ],
+            in_bounds_intercept_feasibility_norm=(
+                self._in_bounds_intercept_feasibility_norm[:count]
+            ),
             cluster_density_norm=self._cluster_density_norm[:count],
             feature_map=self._feature_map,
         )
@@ -414,8 +419,8 @@ class _TargetingWorkspace:
             target_summary.target_lead_error_signed
         )
         features["target_range_norm"] = target_summary.target_range_norm
-        features["target_intercept_feasibility_norm"] = (
-            target_summary.target_intercept_feasibility_norm
+        features["target_in_bounds_intercept_feasibility_norm"] = (
+            target_summary.target_in_bounds_intercept_feasibility_norm
         )
         return features
 
@@ -451,7 +456,7 @@ def _empty_feature_map(
         "asteroid_aim_error_norm": empty,
         "asteroid_range_norm": empty,
         "asteroid_closest_point_of_approach_proximity_norm": empty,
-        "asteroid_intercept_feasibility_norm": empty,
+        "asteroid_in_bounds_intercept_feasibility_norm": empty,
         "asteroid_cluster_density_norm": empty,
     }
     if extra_per_asteroid_signals:
@@ -479,7 +484,7 @@ def _empty_summaries(
         target_aim_align_unit=0.0,
         target_lead_error_signed=0.0,
         target_range_norm=1.0,
-        target_intercept_feasibility_norm=0.0,
+        target_in_bounds_intercept_feasibility_norm=0.0,
     )
     ship_features: dict[str, float] = {
         "max_threat": 0.0,
@@ -497,7 +502,7 @@ def _empty_summaries(
         "target_aim_align_unit": 0.0,
         "target_lead_error_signed": 0.0,
         "target_range_norm": 1.0,
-        "target_intercept_feasibility_norm": 0.0,
+        "target_in_bounds_intercept_feasibility_norm": 0.0,
     }
     return threat_summary, target_summary, ship_features
 
@@ -640,6 +645,8 @@ class TargetingEngine:
         ship_vx, ship_vy = ship.velocity
 
         asteroid_velocities = sa.asteroid_velocities
+        asteroids_x = asteroid_positions[:, 0]
+        asteroids_y = asteroid_positions[:, 1]
         asteroids_vx = asteroid_velocities[:, 0]
         asteroids_vy = asteroid_velocities[:, 1]
         asteroid_radii = sa.asteroid_radii
@@ -650,8 +657,8 @@ class TargetingEngine:
         half_width = 0.5 * map_width
         half_height = 0.5 * map_height
 
-        _ = np.subtract(asteroid_positions[:, 0], ship_x, out=dx)
-        _ = np.subtract(asteroid_positions[:, 1], ship_y, out=dy)
+        _ = np.subtract(asteroids_x, ship_x, out=dx)
+        _ = np.subtract(asteroids_y, ship_y, out=dy)
 
         if map_width > 0.0:
             _ = np.abs(dx, out=scratch_a)
@@ -789,63 +796,115 @@ class TargetingEngine:
         path_align += scratch_d
         _ = np.clip(path_align, 0.0, 1.0, out=path_align)
 
-        # 5. Quadratic ballistic intercept time & lead angle
-        _ = np.multiply(dx, dx, out=scratch_a)
-        _ = np.multiply(dy, dy, out=scratch_e)
-        scratch_a += scratch_e
+        # 5. Non-wrapping ballistic intercept time & in-bounds lead angle
+        unwrapped_dx = scratch_a
+        unwrapped_dy = scratch_b
+        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
+        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
 
-        _ = np.subtract(scratch_c, self._bullet_speed_squared, out=scratch_c)
+        _ = np.multiply(unwrapped_dx, unwrapped_dx, out=scratch_d)
+        _ = np.multiply(unwrapped_dy, unwrapped_dy, out=scratch_e)
+        scratch_e += scratch_d
+        quadratic_c = scratch_e
+
+        _ = np.multiply(asteroids_vx, asteroids_vx, out=scratch_c)
+        _ = np.multiply(asteroids_vy, asteroids_vy, out=scratch_d)
+        scratch_c += scratch_d
+        scratch_c -= self._bullet_speed_squared
         quadratic_a = scratch_c
-        quadratic_c = scratch_a
 
-        _ = np.multiply(dx, asteroids_vx, out=scratch_b)
-        _ = np.multiply(dy, asteroids_vy, out=scratch_e)
-        scratch_b += scratch_e
-        scratch_b *= 2.0
+        _ = np.multiply(unwrapped_dx, asteroids_vx, out=scratch_d)
+        _ = np.multiply(unwrapped_dy, asteroids_vy, out=scratch_a)
+        scratch_d += scratch_a
+        scratch_d *= 2.0
+        quadratic_b = scratch_d
 
-        _ = np.multiply(distances, self._inverse_bullet_speed, out=scratch_e)
+        intercept_eta.fill(np.inf)
 
-        _ = np.multiply(scratch_b, scratch_b, out=scratch_d)
-        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_a)
-        scratch_a *= 4.0
-        scratch_d -= scratch_a
+        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
+        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
+
+        _ = np.multiply(quadratic_b, quadratic_b, out=scratch_a)
+        _ = np.multiply(quadratic_a, quadratic_c, out=scratch_b)
+        scratch_b *= 4.0
+        scratch_a -= scratch_b
+        discriminant_temp = scratch_a
 
         abs_quadratic_a = np.abs(quadratic_a)
         non_linear_mask = (abs_quadratic_a > _EPSILON_QUADRATIC_A) & (
-            scratch_d >= 0.0
+            discriminant_temp >= 0.0
         )
         if np.any(non_linear_mask):
-            discriminant_square_root = np.sqrt(np.maximum(scratch_d, 0.0))
+            discriminant_square_root = np.sqrt(
+                np.maximum(discriminant_temp, 0.0)
+            )
             safe_quadratic_a = np.where(non_linear_mask, quadratic_a, 1.0)
             inverse_2a = 0.5 / safe_quadratic_a
-            t_1 = (-scratch_b - discriminant_square_root) * inverse_2a
-            t_2 = (-scratch_b + discriminant_square_root) * inverse_2a
+            t_1 = (-quadratic_b - discriminant_square_root) * inverse_2a
+            t_2 = (-quadratic_b + discriminant_square_root) * inverse_2a
 
-            position_t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
-            position_t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
-            best_t = np.minimum(position_t_1, position_t_2)
+            positive_t_1 = np.where(t_1 > _MIN_HIT_TIME, t_1, np.inf)
+            positive_t_2 = np.where(t_2 > _MIN_HIT_TIME, t_2, np.inf)
+            best_t = np.minimum(positive_t_1, positive_t_2)
 
             valid_best_mask = non_linear_mask & np.isfinite(best_t)
-            scratch_e[valid_best_mask] = best_t[valid_best_mask]
+            intercept_eta[valid_best_mask] = best_t[valid_best_mask]
 
-        abs_quadratic_b = np.abs(scratch_b)
+        abs_quadratic_b = np.abs(quadratic_b)
         near_linear_mask = (abs_quadratic_a <= _EPSILON_QUADRATIC_A) & (
             abs_quadratic_b > _EPSILON_QUADRATIC_B
         )
         if np.any(near_linear_mask):
-            safe_quadratic_b = np.where(near_linear_mask, scratch_b, -1.0)
+            safe_quadratic_b = np.where(near_linear_mask, quadratic_b, -1.0)
             t_linear = -quadratic_c / safe_quadratic_b
             valid_linear_mask = near_linear_mask & (t_linear > _MIN_HIT_TIME)
-            scratch_e[valid_linear_mask] = t_linear[valid_linear_mask]
+            intercept_eta[valid_linear_mask] = t_linear[valid_linear_mask]
 
-        np.copyto(intercept_eta, scratch_e)
+        has_bounds = (map_width > 0.0) and (map_height > 0.0)
+        finite_eta_mask = np.isfinite(intercept_eta)
+        if np.any(finite_eta_mask):
+            if has_bounds:
+                safe_t = np.where(finite_eta_mask, intercept_eta, 0.0)
+                hit_x = asteroids_x + asteroids_vx * safe_t
+                hit_y = asteroids_y + asteroids_vy * safe_t
+                in_bounds_mask = (
+                    finite_eta_mask
+                    & np.isfinite(hit_x)
+                    & np.isfinite(hit_y)
+                    & (hit_x >= 0.0)
+                    & (hit_x <= map_width)
+                    & (hit_y >= 0.0)
+                    & (hit_y <= map_height)
+                )
+                intercept_eta[~in_bounds_mask] = np.inf
+            else:
+                intercept_eta.fill(np.inf)
 
-        _ = np.multiply(asteroids_vx, scratch_e, out=scratch_a)
-        scratch_a += dx
-        _ = np.multiply(asteroids_vy, scratch_e, out=scratch_b)
-        scratch_b += dy
+        _ = np.subtract(asteroids_x, ship_x, out=unwrapped_dx)
+        _ = np.subtract(asteroids_y, ship_y, out=unwrapped_dy)
 
-        _ = np.arctan2(scratch_b, scratch_a, out=lead_bearings_degrees)
+        valid_intercept_mask = np.isfinite(intercept_eta)
+        aim_dx = scratch_c
+        aim_dy = scratch_d
+
+        if np.any(valid_intercept_mask):
+            np.copyto(aim_dx, unwrapped_dx, where=valid_intercept_mask)
+            np.copyto(aim_dy, unwrapped_dy, where=valid_intercept_mask)
+            aim_dx[valid_intercept_mask] += (
+                asteroids_vx[valid_intercept_mask]
+                * intercept_eta[valid_intercept_mask]
+            )
+            aim_dy[valid_intercept_mask] += (
+                asteroids_vy[valid_intercept_mask]
+                * intercept_eta[valid_intercept_mask]
+            )
+
+        fallback_mask = ~valid_intercept_mask
+        if np.any(fallback_mask):
+            np.copyto(aim_dx, unwrapped_dx, where=fallback_mask)
+            np.copyto(aim_dy, unwrapped_dy, where=fallback_mask)
+
+        _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
 
         _ = np.subtract(
@@ -862,11 +921,9 @@ class TargetingEngine:
         # 6. Local cluster neighbor count within mine blast / tactical radius
         cluster_radius = max(self._settings.mine_blast_radius, 1.0)
         cluster_radius_sq = cluster_radius * cluster_radius
-        positions_x = asteroid_positions[:, 0]
-        positions_y = asteroid_positions[:, 1]
         for i in range(asteroid_count):
-            _ = np.subtract(positions_x, positions_x.item(i), out=scratch_a)
-            _ = np.subtract(positions_y, positions_y.item(i), out=scratch_b)
+            _ = np.subtract(asteroids_x, asteroids_x.item(i), out=scratch_a)
+            _ = np.subtract(asteroids_y, asteroids_y.item(i), out=scratch_b)
             if map_width > 0.0:
                 _ = np.abs(scratch_a, out=scratch_c)
                 wx = scratch_c > half_width
@@ -992,23 +1049,23 @@ class TargetingEngine:
             out=closest_point_of_approach_proximity_norm,
         )
 
-        intercept_feasibility_norm = views.intercept_feasibility_norm
-        _ = np.multiply(
-            kinematics.intercept_eta,
-            self._inverse_max_intercept_seconds,
-            out=intercept_feasibility_norm,
+        in_bounds_intercept_feasibility_norm = (
+            views.in_bounds_intercept_feasibility_norm
         )
-        _ = np.subtract(
-            1.0,
-            intercept_feasibility_norm,
-            out=intercept_feasibility_norm,
-        )
-        _ = np.clip(
-            intercept_feasibility_norm,
-            0.0,
-            1.0,
-            out=intercept_feasibility_norm,
-        )
+        intercept_eta = kinematics.intercept_eta
+        valid_eta = np.isfinite(intercept_eta)
+        in_bounds_intercept_feasibility_norm.fill(0.0)
+        if np.any(valid_eta):
+            scaled_eta = np.multiply(
+                intercept_eta,
+                self._inverse_max_intercept_seconds,
+                where=valid_eta,
+                out=np.zeros_like(intercept_eta),
+            )
+            feasibility = np.clip(1.0 - scaled_eta, 0.0, 1.0)
+            in_bounds_intercept_feasibility_norm[valid_eta] = feasibility[
+                valid_eta
+            ]
 
         cluster_density_norm = views.cluster_density_norm
         _ = np.multiply(
@@ -1028,8 +1085,8 @@ class TargetingEngine:
         feature_map["asteroid_closest_point_of_approach_proximity_norm"] = (
             closest_point_of_approach_proximity_norm
         )
-        feature_map["asteroid_intercept_feasibility_norm"] = (
-            intercept_feasibility_norm
+        feature_map["asteroid_in_bounds_intercept_feasibility_norm"] = (
+            in_bounds_intercept_feasibility_norm
         )
         feature_map["asteroid_cluster_density_norm"] = cluster_density_norm
 
@@ -1197,15 +1254,15 @@ class TargetingEngine:
         )
         target_range_norm = _clamp_float(raw_range_norm, 0.0, 1.0)
 
-        target_intercept_feasibility_norm = _clamp_float(
-            1.0
-            - (
-                kinematics.intercept_eta.item(target_index)
-                * self._inverse_max_intercept_seconds
-            ),
-            0.0,
-            1.0,
-        )
+        target_eta = kinematics.intercept_eta.item(target_index)
+        if math.isfinite(target_eta):
+            target_in_bounds_intercept_feasibility_norm = _clamp_float(
+                1.0 - (target_eta * self._inverse_max_intercept_seconds),
+                0.0,
+                1.0,
+            )
+        else:
+            target_in_bounds_intercept_feasibility_norm = 0.0
 
         target_summary = PrimaryTargetSummary(
             has_target=True,
@@ -1215,7 +1272,9 @@ class TargetingEngine:
             target_aim_align_unit=target_aim_align_unit,
             target_lead_error_signed=target_lead_error_signed,
             target_range_norm=target_range_norm,
-            target_intercept_feasibility_norm=target_intercept_feasibility_norm,
+            target_in_bounds_intercept_feasibility_norm=(
+                target_in_bounds_intercept_feasibility_norm
+            ),
         )
 
         ship_features = workspace.write_ship_features(

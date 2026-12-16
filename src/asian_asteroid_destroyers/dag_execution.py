@@ -55,7 +55,7 @@ _SUMMARY_SHIP_KEYS: Final[frozenset[str]] = frozenset(
         "target_aim_align_unit",
         "target_lead_error_signed",
         "target_range_norm",
-        "target_intercept_feasibility_norm",
+        "target_in_bounds_intercept_feasibility_norm",
     }
 )
 
