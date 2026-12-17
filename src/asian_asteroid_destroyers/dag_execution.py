@@ -135,10 +135,10 @@ class FuzzyDagExecutor:
         "_settings",
         "_targeting_engine",
         "_max_per_asteroid_inputs",
-        "_per_asteroid_slot_names",
-        "_ship_slot_names",
+        "_per_asteroid_slot_name_pairs",
+        "_ship_slot_name_pairs",
         "_ship_role_slots",
-        "_summary_key_to_slot",
+        "_summary_key_slots",
         "_needed_feature_keys",
         "_does_need_final_summaries",
         "_has_threat_role_node",
@@ -159,10 +159,10 @@ class FuzzyDagExecutor:
     _targeting_engine: Final[TargetingEngine]
 
     _max_per_asteroid_inputs: Final[int]
-    _per_asteroid_slot_names: Final[tuple[str, ...]]
-    _ship_slot_names: Final[tuple[str, ...]]
+    _per_asteroid_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
+    _ship_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
     _ship_role_slots: Final[tuple[tuple[NodeRole, int], ...]]
-    _summary_key_to_slot: Final[dict[str, int]]
+    _summary_key_slots: Final[tuple[tuple[str, int], ...]]
     _needed_feature_keys: Final[tuple[str, ...]]
     _does_need_final_summaries: Final[bool]
     _has_threat_role_node: Final[bool]
@@ -171,7 +171,7 @@ class FuzzyDagExecutor:
     _threat_buffer: npt.NDArray[np.float64]
     _target_buffer: npt.NDArray[np.float64]
     _batch_buffer: npt.NDArray[np.float64] | None
-    _ship_input_buffers: Final[dict[int, list[float]]]
+    _ship_input_buffers: Final[list[list[float]]]
 
     _per_asteroid_slot_arrays: Final[list[npt.NDArray[np.float64] | None]]
     _ship_slot_values: Final[list[float]]
@@ -194,7 +194,7 @@ class FuzzyDagExecutor:
         ship_role_to_slot: dict[NodeRole, int] = {}
         per_asteroid_slot_names: list[str] = []
         ship_slot_names: list[str] = []
-        ship_input_buffers: dict[int, list[float]] = {}
+        ship_input_buffers: list[list[float]] = []
 
         feature_key_to_slot: dict[str, int] = {}
         needed_feature_keys: list[str] = []
@@ -216,7 +216,7 @@ class FuzzyDagExecutor:
                 slot = len(ship_slot_names)
                 ship_slot_names.append(node.name)
                 ship_node_slots[node.name] = slot
-                ship_input_buffers[slot] = [0.0] * len(node.input_keys)
+                ship_input_buffers.append([0.0] * len(node.input_keys))
                 role = node.role
                 if role in _SHIP_CONTROL_ROLES:
                     assert role is not None
@@ -364,12 +364,12 @@ class FuzzyDagExecutor:
 
         self._nodes = tuple(compiled_nodes_list)
         self._max_per_asteroid_inputs = max_inputs
-        per_asteroid_names_tuple = tuple(per_asteroid_slot_names)
-        ship_names_tuple = tuple(ship_slot_names)
-        self._per_asteroid_slot_names = per_asteroid_names_tuple
-        self._ship_slot_names = ship_names_tuple
+        self._per_asteroid_slot_name_pairs = tuple(
+            enumerate(per_asteroid_slot_names)
+        )
+        self._ship_slot_name_pairs = tuple(enumerate(ship_slot_names))
         self._ship_role_slots = tuple(ship_role_to_slot.items())
-        self._summary_key_to_slot = summary_key_to_slot
+        self._summary_key_slots = tuple(summary_key_to_slot.items())
         self._needed_feature_keys = tuple(needed_feature_keys)
         self._does_need_final_summaries = not summaries_already_built
         self._has_threat_role_node = has_threat_role_node
@@ -380,13 +380,13 @@ class FuzzyDagExecutor:
         self._target_buffer = _EMPTY_F64
         self._batch_buffer = None
 
-        total_ship_slots = len(ship_names_tuple) + len(_SUMMARY_SHIP_KEYS)
-        self._per_asteroid_slot_arrays = [None] * len(per_asteroid_names_tuple)
+        total_ship_slots = len(ship_slot_names) + len(_SUMMARY_SHIP_KEYS)
+        self._per_asteroid_slot_arrays = [None] * len(per_asteroid_slot_names)
         self._ship_slot_values = [0.0] * total_ship_slots
         self._per_asteroid_outputs = {
-            name: _EMPTY_F64 for name in per_asteroid_names_tuple
+            name: _EMPTY_F64 for name in per_asteroid_slot_names
         }
-        self._ship_outputs = dict.fromkeys(ship_names_tuple, 0.0)
+        self._ship_outputs = dict.fromkeys(ship_slot_names, 0.0)
         self._role_ship_outputs = (  # type: ignore[bad-assignment]
             dict.fromkeys(ship_role_to_slot, 0.0)
         )
@@ -423,6 +423,7 @@ class FuzzyDagExecutor:
 
         per_asteroid_slot_arrays = self._per_asteroid_slot_arrays
         ship_slot_values = self._ship_slot_values
+        ship_input_buffers = self._ship_input_buffers
 
         threat_summary: PrimaryThreatSummary | None = None
         target_summary: PrimaryTargetSummary | None = None
@@ -491,7 +492,7 @@ class FuzzyDagExecutor:
                     target_scores = scores
 
             else:
-                input_vector = self._ship_input_buffers[slot]
+                input_vector = ship_input_buffers[slot]
 
                 for index, item in enumerate(compiled.inputs):
                     kind = item.kind
@@ -536,14 +537,14 @@ class FuzzyDagExecutor:
         assert target_summary is not None
 
         per_asteroid_outputs = self._per_asteroid_outputs
-        for slot_index, name in enumerate(self._per_asteroid_slot_names):
+        for slot_index, name in self._per_asteroid_slot_name_pairs:
             array = per_asteroid_slot_arrays[slot_index]
             per_asteroid_outputs[name] = (
                 array if array is not None else _EMPTY_F64
             )
 
         ship_outputs = self._ship_outputs
-        for slot_index, name in enumerate(self._ship_slot_names):
+        for slot_index, name in self._ship_slot_name_pairs:
             ship_outputs[name] = ship_slot_values[slot_index]
 
         role_outputs = self._role_ship_outputs
@@ -575,9 +576,9 @@ class FuzzyDagExecutor:
         if array is None or array.size == 0:
             return fallback
         if aggregation_kind == _AggregationKind.MAX:
-            return float(np.max(array))
+            return float(array.max())  # pyright: ignore[reportAny]
         if aggregation_kind == _AggregationKind.MEAN:
-            return float(np.mean(array))
+            return float(array.mean())  # pyright: ignore[reportAny]
         if (
             aggregation_kind == _AggregationKind.TARGET
             and target_summary is not None
@@ -594,7 +595,7 @@ class FuzzyDagExecutor:
             if 0 <= index < array.size:
                 return array.item(index)
             return fallback
-        return float(np.max(array))
+        return float(array.max())  # pyright: ignore[reportAny]
 
     def _ensure_asteroid_buffers(
         self,
@@ -680,6 +681,6 @@ class FuzzyDagExecutor:
                 ship_context=ship_context,
             )
         )
-        for key, slot in self._summary_key_to_slot.items():
+        for key, slot in self._summary_key_slots:
             ship_slot_values[slot] = ship_features[key]
         return threat_summary, target_summary
