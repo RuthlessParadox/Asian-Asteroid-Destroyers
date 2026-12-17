@@ -1049,7 +1049,9 @@ class TargetingEngine:
             self._cluster_radius_squared,
             out=pair_mask,
         )
-        raw_neighbors = np.count_nonzero(pair_mask, axis=1) - 1
+        raw_neighbors: npt.NDArray[np.intp] = (  # pyright: ignore[reportAny]
+            np.count_nonzero(pair_mask, axis=1) - 1
+        )
         _ = np.maximum(raw_neighbors, 0, out=scratch_a)
         np.copyto(cluster_neighbor_counts, scratch_a)
 
