@@ -8,11 +8,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 from kesslergame.state_models import GameState, ShipState
 
-from asian_asteroid_destroyers.sa import (
-    OpponentShipView,
-    SituationalAwareness,
-    SituationalAwarenessMetrics,
-)
+from asian_asteroid_destroyers.sa import OpponentShipView, SituationalAwareness
 
 if TYPE_CHECKING:
     from kesslergame.state_models import (
@@ -359,59 +355,6 @@ class TestSituationalAwareness:
         solo_ship_state = _make_game_state(ships=[own_ship], time=2.0)
         sa.update(ship_state, solo_ship_state)
         assert sa.red_ships == []
-
-
-class TestSituationalAwarenessMetrics:
-    def test_initial_and_populated_metrics(self) -> None:
-        metrics = SituationalAwarenessMetrics()
-        assert metrics.average_asteroid_size == 0.0
-        assert metrics.std_asteroid_size == 0.0
-        assert metrics.average_asteroid_speed == 0.0
-        assert metrics.std_asteroid_speed == 0.0
-
-        sa = SituationalAwareness()
-        ship_data = _make_ship_data()
-        ship_state = ShipState(ship_data)
-        asteroids = [
-            _make_asteroid_data(velocity=(3.0, 4.0), size=2),
-            _make_asteroid_data(velocity=(0.0, 10.0), size=4),
-        ]
-        sa.update(
-            ship_state,
-            _make_game_state(ships=[ship_data], asteroids=asteroids),
-        )
-
-        assert sa.metrics.average_asteroid_size == pytest.approx(3.0)
-        assert sa.metrics.std_asteroid_size == pytest.approx(1.0)
-        assert sa.metrics.average_asteroid_speed == pytest.approx(7.5)
-        assert sa.metrics.std_asteroid_speed == pytest.approx(2.5)
-
-    def test_empty_asteroid_update_preserves_prior_metrics(self) -> None:
-        sa = SituationalAwareness()
-        ship_data = _make_ship_data()
-        ship_state = ShipState(ship_data)
-
-        sa.update(
-            ship_state,
-            _make_game_state(
-                ships=[ship_data],
-                asteroids=[_make_asteroid_data(velocity=(6.0, 8.0), size=3)],
-                time=1.0,
-            ),
-        )
-        prior_average_size = sa.metrics.average_asteroid_size
-        prior_average_speed = sa.metrics.average_asteroid_speed
-
-        sa.update(
-            ship_state,
-            _make_game_state(ships=[ship_data], asteroids=[], time=2.0),
-        )
-        assert sa.metrics.average_asteroid_size == pytest.approx(
-            prior_average_size
-        )
-        assert sa.metrics.average_asteroid_speed == pytest.approx(
-            prior_average_speed
-        )
 
 
 class TestVirtualViewSequenceAndViews:

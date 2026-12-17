@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "OpponentShipView",
-    "SituationalAwarenessMetrics",
     "VirtualViewSequence",
     "AsteroidView",
     "BulletView",
@@ -56,39 +55,6 @@ class OpponentShipView(NamedTuple):
             heading=ship_view.heading,
             id=ship_view.id,
         )
-
-
-class SituationalAwarenessMetrics:
-    __slots__: tuple[str, ...] = (
-        "average_asteroid_size",
-        "std_asteroid_size",
-        "average_asteroid_speed",
-        "std_asteroid_speed",
-    )
-
-    average_asteroid_size: float
-    std_asteroid_size: float
-    average_asteroid_speed: float
-    std_asteroid_speed: float
-
-    def __init__(self) -> None:
-        self.average_asteroid_size = 0.0
-        self.std_asteroid_size = 0.0
-        self.average_asteroid_speed = 0.0
-        self.std_asteroid_speed = 0.0
-
-    def update(self, sa: SituationalAwareness) -> None:
-        sizes = sa.asteroid_sizes
-        if sizes.size == 0:
-            return
-
-        velocities = sa.asteroid_velocities
-        speeds = np.hypot(velocities[:, 0], velocities[:, 1])
-
-        self.average_asteroid_size = float(np.mean(sizes))
-        self.std_asteroid_size = float(np.std(sizes))
-        self.average_asteroid_speed = float(np.mean(speeds))
-        self.std_asteroid_speed = float(np.std(speeds))
 
 
 T = TypeVar("T", "AsteroidView", "BulletView", "MineView")
@@ -841,7 +807,6 @@ class SituationalAwareness:
     __slots__: tuple[str, ...] = (
         "time",
         "agent_ship",
-        "metrics",
         "size_ratio_threshold",
         "red_ships",
         "map_diagonal_length",
@@ -864,7 +829,6 @@ class SituationalAwareness:
 
     time: float
     agent_ship: AgentShip
-    metrics: SituationalAwarenessMetrics
     size_ratio_threshold: Final[float]
     red_ships: list[OpponentShipView]
     map_diagonal_length: float
@@ -896,7 +860,6 @@ class SituationalAwareness:
         cap = max(1, initial_capacity)
         self.time = 0.0
         self.agent_ship = AgentShip()
-        self.metrics = SituationalAwarenessMetrics()
         self.size_ratio_threshold = 2.0
         self.red_ships = []
         self.map_diagonal_length = 0.0
@@ -1041,8 +1004,6 @@ class SituationalAwareness:
                 for ship in ships
                 if ship.id != ship_state.id
             ]
-
-        self.metrics.update(self)
 
     def _ensure_asteroid_capacity(self, required_capacity: int) -> None:
         self._asteroid_positions = self._grow_2d_float(
