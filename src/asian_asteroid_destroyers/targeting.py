@@ -65,8 +65,6 @@ def _wrap_axis_delta_in_place(
 ) -> None:
     _ = np.abs(delta, out=abs_delta)
     _ = np.greater(abs_delta, half_span, out=wrap_mask)
-    if not np.any(wrap_mask):
-        return
 
     _ = np.greater(delta, 0.0, out=positive_mask)
     _ = np.logical_and(wrap_mask, positive_mask, out=positive_mask)
@@ -924,12 +922,11 @@ class TargetingEngine:
             out=bool_scratch_a,
         )
         collision_eta.fill(np.inf)
-        if np.any(will_collide):
-            np.copyto(
-                collision_eta,
-                times_closest_point_of_approach,
-                where=will_collide,
-            )
+        np.copyto(
+            collision_eta,
+            times_closest_point_of_approach,
+            where=will_collide,
+        )
 
         # 4. Path alignment danger score in [0, 1]
         asteroid_speeds_squared = scratch_h
@@ -970,12 +967,11 @@ class TargetingEngine:
 
         asteroid_aim_dangers = scratch_c
         asteroid_aim_dangers.fill(0.5)
-        if np.any(asteroids_have_speed):
-            np.copyto(
-                asteroid_aim_dangers,
-                scratch_e,
-                where=asteroids_have_speed,
-            )
+        np.copyto(
+            asteroid_aim_dangers,
+            scratch_e,
+            where=asteroids_have_speed,
+        )
 
         nose_radians = ship_heading * _DEG_TO_RAD
         nose_x = math.cos(nose_radians)
@@ -1033,85 +1029,66 @@ class TargetingEngine:
 
         intercept_eta.fill(np.inf)
 
-        if np.any(non_linear_mask):
-            half_sqrt_discriminant = scratch_h
-            _ = np.maximum(discriminant, 0.0, out=half_sqrt_discriminant)
-            _ = np.sqrt(
-                half_sqrt_discriminant,
-                out=half_sqrt_discriminant,
+        half_sqrt_discriminant = scratch_h
+        _ = np.maximum(discriminant, 0.0, out=half_sqrt_discriminant)
+        _ = np.sqrt(
+            half_sqrt_discriminant,
+            out=half_sqrt_discriminant,
+            where=non_linear_mask,
+        )
+        half_sqrt_discriminant *= 0.5
+
+        half_negative_b = discriminant
+        _ = np.multiply(-0.5, quadratic_b, out=half_negative_b)
+
+        root_a = scratch_g
+        _ = np.subtract(
+            half_negative_b,
+            half_sqrt_discriminant,
+            out=root_a,
+        )
+
+        root_b = scratch_h
+        _ = np.add(
+            half_negative_b,
+            half_sqrt_discriminant,
+            out=root_b,
+        )
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            _ = np.divide(
+                root_a,
+                quadratic_a,
+                out=root_a,
                 where=non_linear_mask,
             )
-            _ = np.multiply(
-                0.5,
-                half_sqrt_discriminant,
-                out=half_sqrt_discriminant,
+            _ = np.divide(
+                root_b,
+                quadratic_a,
+                out=root_b,
                 where=non_linear_mask,
             )
 
-            half_negative_b = discriminant
-            _ = np.multiply(
-                -0.5,
-                quadratic_b,
-                out=half_negative_b,
-                where=non_linear_mask,
-            )
+        _ = np.greater(root_a, _MIN_HIT_TIME, out=bool_scratch_b)
+        t_1_valid = np.logical_and(
+            non_linear_mask,
+            bool_scratch_b,
+            out=bool_scratch_b,
+        )
+        np.copyto(intercept_eta, root_a, where=t_1_valid)
 
-            with np.errstate(divide="ignore", invalid="ignore"):
-                _ = np.subtract(
-                    half_negative_b,
-                    half_sqrt_discriminant,
-                    out=half_negative_b,
-                    where=non_linear_mask,
-                )
-                _ = np.divide(
-                    half_negative_b,
-                    quadratic_a,
-                    out=half_negative_b,
-                    where=non_linear_mask,
-                )
-
-            _ = np.greater(half_negative_b, _MIN_HIT_TIME, out=bool_scratch_c)
-            t_1_valid = np.logical_and(
-                non_linear_mask,
-                bool_scratch_c,
-                out=bool_scratch_b,
-            )
-            if np.any(t_1_valid):
-                np.copyto(intercept_eta, half_negative_b, where=t_1_valid)
-
-            _ = np.multiply(
-                -0.5,
-                quadratic_b,
-                out=half_negative_b,
-                where=non_linear_mask,
-            )
-            with np.errstate(divide="ignore", invalid="ignore"):
-                _ = np.add(
-                    half_negative_b,
-                    half_sqrt_discriminant,
-                    out=half_negative_b,
-                    where=non_linear_mask,
-                )
-                _ = np.divide(
-                    half_negative_b,
-                    quadratic_a,
-                    out=half_negative_b,
-                    where=non_linear_mask,
-                )
-
-            _ = np.greater(half_negative_b, _MIN_HIT_TIME, out=bool_scratch_c)
-            t_2_valid = np.logical_and(
-                non_linear_mask,
-                bool_scratch_c,
-                out=bool_scratch_c,
-            )
-            if np.any(t_2_valid):
-                _ = np.minimum(
-                    intercept_eta,
-                    half_negative_b,
-                    out=intercept_eta,
-                    where=t_2_valid,
-                )
+        _ = np.greater(root_b, _MIN_HIT_TIME, out=bool_scratch_c)
+        t_2_valid = np.logical_and(
+            non_linear_mask,
+            bool_scratch_c,
+            out=bool_scratch_c,
+        )
+        _ = np.minimum(
+            intercept_eta,
+            root_b,
+            out=intercept_eta,
+            where=t_2_valid,
+        )
 
         _ = np.less_equal(abs_a, _EPSILON_QUADRATIC_A, out=bool_scratch_a)
         _ = np.abs(quadratic_b, out=scratch_h)
@@ -1121,81 +1098,78 @@ class TargetingEngine:
             bool_scratch_c,
             out=bool_scratch_a,
         )
-        if np.any(near_linear_mask):
-            _ = np.negative(quadratic_c, out=scratch_g)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                _ = np.divide(
-                    scratch_g,
-                    quadratic_b,
-                    out=scratch_g,
-                    where=near_linear_mask,
-                )
-            _ = np.greater(scratch_g, _MIN_HIT_TIME, out=bool_scratch_c)
-            linear_valid = np.logical_and(
-                near_linear_mask,
-                bool_scratch_c,
-                out=bool_scratch_b,
+
+        _ = np.negative(quadratic_c, out=scratch_g)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            _ = np.divide(
+                scratch_g,
+                quadratic_b,
+                out=scratch_g,
+                where=near_linear_mask,
             )
-            if np.any(linear_valid):
-                np.copyto(intercept_eta, scratch_g, where=linear_valid)
+        _ = np.greater(scratch_g, _MIN_HIT_TIME, out=bool_scratch_c)
+        linear_valid = np.logical_and(
+            near_linear_mask,
+            bool_scratch_c,
+            out=bool_scratch_b,
+        )
+        np.copyto(intercept_eta, scratch_g, where=linear_valid)
 
         finite_mask = np.isfinite(intercept_eta, out=bool_scratch_a)
-        if np.any(finite_mask):
-            hit_x = scratch_g
-            hit_y = scratch_h
-            _ = np.multiply(
-                asteroids_vx,
-                intercept_eta,
-                out=hit_x,
-                where=finite_mask,
-            )
-            _ = np.add(
-                asteroids_x,
-                hit_x,
-                out=hit_x,
-                where=finite_mask,
-            )
-            _ = np.multiply(
-                asteroids_vy,
-                intercept_eta,
-                out=hit_y,
-                where=finite_mask,
-            )
-            _ = np.add(
-                asteroids_y,
-                hit_y,
-                out=hit_y,
-                where=finite_mask,
-            )
+        hit_x = scratch_g
+        hit_y = scratch_h
+        _ = np.multiply(
+            asteroids_vx,
+            intercept_eta,
+            out=hit_x,
+            where=finite_mask,
+        )
+        _ = np.add(
+            asteroids_x,
+            hit_x,
+            out=hit_x,
+            where=finite_mask,
+        )
+        _ = np.multiply(
+            asteroids_vy,
+            intercept_eta,
+            out=hit_y,
+            where=finite_mask,
+        )
+        _ = np.add(
+            asteroids_y,
+            hit_y,
+            out=hit_y,
+            where=finite_mask,
+        )
 
-            _ = np.greater_equal(hit_x, 0.0, out=bool_scratch_b)
-            _ = np.less_equal(hit_x, map_width, out=bool_scratch_c)
-            in_bounds = np.logical_and(
-                bool_scratch_b,
-                bool_scratch_c,
-                out=bool_scratch_b,
-            )
-            _ = np.greater_equal(hit_y, 0.0, out=bool_scratch_c)
-            _ = np.logical_and(
-                in_bounds,
-                bool_scratch_c,
-                out=bool_scratch_b,
-            )
-            _ = np.less_equal(hit_y, map_height, out=bool_scratch_c)
-            _ = np.logical_and(
-                in_bounds,
-                bool_scratch_c,
-                out=bool_scratch_b,
-            )
+        _ = np.greater_equal(hit_x, 0.0, out=bool_scratch_b)
+        _ = np.less_equal(hit_x, map_width, out=bool_scratch_c)
+        in_bounds = np.logical_and(
+            bool_scratch_b,
+            bool_scratch_c,
+            out=bool_scratch_b,
+        )
+        _ = np.greater_equal(hit_y, 0.0, out=bool_scratch_c)
+        _ = np.logical_and(
+            in_bounds,
+            bool_scratch_c,
+            out=bool_scratch_b,
+        )
+        _ = np.less_equal(hit_y, map_height, out=bool_scratch_c)
+        _ = np.logical_and(
+            in_bounds,
+            bool_scratch_c,
+            out=bool_scratch_b,
+        )
 
-            _ = np.logical_not(in_bounds, out=bool_scratch_c)
-            out_of_bounds = np.logical_and(
-                finite_mask,
-                bool_scratch_c,
-                out=bool_scratch_c,
-            )
-            if np.any(out_of_bounds):
-                intercept_eta[out_of_bounds] = np.inf
+        _ = np.logical_not(in_bounds, out=bool_scratch_c)
+        out_of_bounds = np.logical_and(
+            finite_mask,
+            bool_scratch_c,
+            out=bool_scratch_c,
+        )
+        intercept_eta[out_of_bounds] = np.inf
 
         aim_dx = scratch_c
         aim_dy = scratch_d
@@ -1203,31 +1177,30 @@ class TargetingEngine:
         np.copyto(aim_dy, unwrapped_dy)
 
         valid_intercept_mask = np.isfinite(intercept_eta, out=bool_scratch_a)
-        if np.any(valid_intercept_mask):
-            _ = np.multiply(
-                asteroids_vx,
-                intercept_eta,
-                out=scratch_g,
-                where=valid_intercept_mask,
-            )
-            _ = np.add(
-                aim_dx,
-                scratch_g,
-                out=aim_dx,
-                where=valid_intercept_mask,
-            )
-            _ = np.multiply(
-                asteroids_vy,
-                intercept_eta,
-                out=scratch_h,
-                where=valid_intercept_mask,
-            )
-            _ = np.add(
-                aim_dy,
-                scratch_h,
-                out=aim_dy,
-                where=valid_intercept_mask,
-            )
+        _ = np.multiply(
+            asteroids_vx,
+            intercept_eta,
+            out=scratch_g,
+            where=valid_intercept_mask,
+        )
+        _ = np.add(
+            aim_dx,
+            scratch_g,
+            out=aim_dx,
+            where=valid_intercept_mask,
+        )
+        _ = np.multiply(
+            asteroids_vy,
+            intercept_eta,
+            out=scratch_h,
+            where=valid_intercept_mask,
+        )
+        _ = np.add(
+            aim_dy,
+            scratch_h,
+            out=aim_dy,
+            where=valid_intercept_mask,
+        )
 
         _ = np.arctan2(aim_dy, aim_dx, out=lead_bearings_degrees)
         lead_bearings_degrees *= _RAD_TO_DEG
@@ -1330,12 +1303,11 @@ class TargetingEngine:
             out=effective_time,
         )
         finite_eta_mask = np.isfinite(collision_eta, out=views.bool_scratch_a)
-        if np.any(finite_eta_mask):
-            np.copyto(
-                effective_time,
-                collision_eta,
-                where=finite_eta_mask,
-            )
+        np.copyto(
+            effective_time,
+            collision_eta,
+            where=finite_eta_mask,
+        )
 
         danger_time_norm = views.danger_time_norm
         _ = np.multiply(
@@ -1407,26 +1379,25 @@ class TargetingEngine:
         intercept_eta = kinematics.intercept_eta
         valid_eta = np.isfinite(intercept_eta, out=views.bool_scratch_a)
         in_bounds_intercept_feasibility_norm.fill(0.0)
-        if np.any(valid_eta):
-            _ = np.multiply(
-                intercept_eta,
-                self._inverse_max_intercept_seconds,
-                out=in_bounds_intercept_feasibility_norm,
-                where=valid_eta,
-            )
-            _ = np.clip(
-                in_bounds_intercept_feasibility_norm,
-                0.0,
-                1.0,
-                out=in_bounds_intercept_feasibility_norm,
-                where=valid_eta,
-            )
-            _ = np.subtract(
-                1.0,
-                in_bounds_intercept_feasibility_norm,
-                out=in_bounds_intercept_feasibility_norm,
-                where=valid_eta,
-            )
+        _ = np.multiply(
+            intercept_eta,
+            self._inverse_max_intercept_seconds,
+            out=in_bounds_intercept_feasibility_norm,
+            where=valid_eta,
+        )
+        _ = np.clip(
+            in_bounds_intercept_feasibility_norm,
+            0.0,
+            1.0,
+            out=in_bounds_intercept_feasibility_norm,
+            where=valid_eta,
+        )
+        _ = np.subtract(
+            1.0,
+            in_bounds_intercept_feasibility_norm,
+            out=in_bounds_intercept_feasibility_norm,
+            where=valid_eta,
+        )
 
         cluster_density_norm = views.cluster_density_norm
         _ = np.multiply(
