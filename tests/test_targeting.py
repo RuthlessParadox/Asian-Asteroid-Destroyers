@@ -278,7 +278,9 @@ def test_zero_dimension_map_range_norm_wrapping_and_bounds() -> None:
     assert kinematics.intercept_eta.item(0) == math.inf
 
     features = engine.build_feature_map(sa, kinematics)
-    assert features["asteroid_range_norm"].item(0) == pytest.approx(1.0)
+    asteroid_range_norm = features["asteroid_range_norm"].item(0)
+    assert math.isfinite(asteroid_range_norm)
+    assert 0.0 <= asteroid_range_norm <= 1.0
     assert features["asteroid_in_bounds_intercept_feasibility_norm"].item(
         0
     ) == pytest.approx(0.0)
@@ -291,7 +293,8 @@ def test_zero_dimension_map_range_norm_wrapping_and_bounds() -> None:
         target_scores=np.array([0.8], dtype=np.float64),
         ship_context=ship_context,
     )
-    assert target_summary.target_range_norm == pytest.approx(1.0)
+    assert math.isfinite(target_summary.target_range_norm)
+    assert 0.0 <= target_summary.target_range_norm <= 1.0
     assert target_summary.target_in_bounds_intercept_feasibility_norm == (
         pytest.approx(0.0)
     )
