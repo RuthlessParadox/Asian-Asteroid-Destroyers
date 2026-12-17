@@ -19,7 +19,6 @@ if TYPE_CHECKING:
         NodeRole,
         SubsystemNode,
     )
-    from asian_asteroid_destroyers.fuzzy import TSKInferenceEngine
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
     from asian_asteroid_destroyers.sa import SituationalAwareness
     from asian_asteroid_destroyers.targeting import (
@@ -148,15 +147,14 @@ class FuzzyDagExecutor:
 
     __slots__: tuple[str, ...] = (
         "_steps",
-        "_engines",
         "_settings",
         "_targeting_engine",
         "_max_per_asteroid_inputs",
         "_per_asteroid_slot_name_pairs",
         "_ship_slot_name_pairs",
         "_ship_role_slots",
-        "_summary_key_slots",
-        "_ship_context_slots",
+        "_summary_slot_base",
+        "_context_slot_base",
         "_needed_feature_keys",
         "_does_need_final_summaries",
         "_has_threat_role_node",
@@ -173,7 +171,6 @@ class FuzzyDagExecutor:
     )
 
     _steps: Final[tuple[_CompiledDagStep, ...]]
-    _engines: Final[tuple[TSKInferenceEngine, ...]]
     _settings: Final[KesslerGameSettings]
     _targeting_engine: Final[TargetingEngine]
 
@@ -181,8 +178,8 @@ class FuzzyDagExecutor:
     _per_asteroid_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
     _ship_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
     _ship_role_slots: Final[tuple[tuple[NodeRole, int], ...]]
-    _summary_key_slots: Final[tuple[tuple[str, int], ...]]
-    _ship_context_slots: Final[tuple[tuple[str, int], ...]]
+    _summary_slot_base: Final[int]
+    _context_slot_base: Final[int]
     _needed_feature_keys: Final[tuple[str, ...]]
     _does_need_final_summaries: Final[bool]
     _has_threat_role_node: Final[bool]
@@ -207,7 +204,6 @@ class FuzzyDagExecutor:
         self._settings = settings
         self._targeting_engine = TargetingEngine(settings=settings)
 
-        engines: list[TSKInferenceEngine] = []
         steps: list[_CompiledDagStep] = []
 
         per_asteroid_node_slots: dict[str, int] = {}
@@ -253,7 +249,6 @@ class FuzzyDagExecutor:
 
         for node in chromosome.nodes:
             engine = compile_subsystem(node.subsystem)
-            engines.append(engine)
             is_per_asteroid = node.scope == "per_asteroid"
             needs_summaries_here = False
 
@@ -426,15 +421,14 @@ class FuzzyDagExecutor:
                 )
 
         self._steps = tuple(steps)
-        self._engines = tuple(engines)
         self._max_per_asteroid_inputs = max_inputs
         self._per_asteroid_slot_name_pairs = tuple(
             enumerate(per_asteroid_slot_names)
         )
         self._ship_slot_name_pairs = tuple(enumerate(ship_slot_names))
         self._ship_role_slots = tuple(ship_role_to_slot.items())
-        self._summary_key_slots = tuple(summary_key_to_slot.items())
-        self._ship_context_slots = tuple(ship_context_key_to_slot.items())
+        self._summary_slot_base = summary_base_slot
+        self._context_slot_base = context_base_slot
         self._needed_feature_keys = tuple(needed_feature_keys)
         self._does_need_final_summaries = not summaries_already_built
         self._has_threat_role_node = has_threat_role_node
@@ -466,8 +460,11 @@ class FuzzyDagExecutor:
         ship_context = targeting_engine.build_ship_context(sa)
 
         scalar_slots = self._scalar_slot_values
-        for key, slot in self._ship_context_slots:
-            scalar_slots[slot] = getattr(ship_context, key)
+        context_base = self._context_slot_base
+        scalar_slots[context_base] = ship_context.ship_speed_norm
+        scalar_slots[context_base + 1] = ship_context.ship_turn_rate_norm
+        scalar_slots[context_base + 2] = ship_context.ammo_ratio_norm
+        scalar_slots[context_base + 3] = ship_context.asteroid_count_norm
 
         asteroid_count = sa.asteroid_sizes.size
         needed_keys = self._needed_feature_keys
@@ -485,8 +482,8 @@ class FuzzyDagExecutor:
 
         per_asteroid_slot_arrays = self._per_asteroid_slot_arrays
         ship_input_buffers = self._ship_input_buffers
-        has_threat_role = self._has_threat_role_node
-        has_target_role = self._has_target_role_node
+        aggregate = self._aggregate_per_asteroid
+        ensure_summaries = self._ensure_summaries_populated
 
         threat_summary: PrimaryThreatSummary | None = None
         target_summary: PrimaryTargetSummary | None = None
@@ -500,18 +497,14 @@ class FuzzyDagExecutor:
                     per_asteroid_node.needs_summaries_before
                     and threat_summary is None
                 ):
-                    if asteroid_count > 0:
-                        if not has_threat_role:
-                            threat_scores.fill(0.0)
-                        if not has_target_role:
-                            target_scores.fill(0.0)
-                    threat_summary, target_summary = self._populate_summaries(
+                    threat_summary, target_summary = ensure_summaries(
                         sa,
                         kinematics,
                         threat_scores,
                         target_scores,
                         ship_context,
                         scalar_slots,
+                        asteroid_count,
                     )
 
                 slot = per_asteroid_node.slot
@@ -556,25 +549,21 @@ class FuzzyDagExecutor:
                 assert ship_node is not None
 
                 if ship_node.needs_summaries_before and threat_summary is None:
-                    if asteroid_count > 0:
-                        if not has_threat_role:
-                            threat_scores.fill(0.0)
-                        if not has_target_role:
-                            target_scores.fill(0.0)
-                    threat_summary, target_summary = self._populate_summaries(
+                    threat_summary, target_summary = ensure_summaries(
                         sa,
                         kinematics,
                         threat_scores,
                         target_scores,
                         ship_context,
                         scalar_slots,
+                        asteroid_count,
                     )
 
                 input_vector = ship_input_buffers[ship_node.slot]
 
                 for index, spec in enumerate(ship_node.input_specs):
                     if spec.is_aggregated:
-                        input_vector[index] = self._aggregate_per_asteroid(
+                        input_vector[index] = aggregate(
                             slot=spec.aggregation_slot,
                             aggregation_kind=spec.aggregation_kind,
                             asteroid_count=asteroid_count,
@@ -585,25 +574,20 @@ class FuzzyDagExecutor:
                     else:
                         input_vector[index] = scalar_slots[spec.scalar_slot]
 
-                scalar_out = ship_node.infer(
+                scalar_slots[ship_node.slot] = ship_node.infer(
                     input_vector,
                     ship_node.fallback_default,
                 )
-                scalar_slots[ship_node.slot] = scalar_out
 
         if threat_summary is None and self._does_need_final_summaries:
-            if asteroid_count > 0:
-                if not has_threat_role:
-                    threat_scores.fill(0.0)
-                if not has_target_role:
-                    target_scores.fill(0.0)
-            threat_summary, target_summary = self._populate_summaries(
+            threat_summary, target_summary = ensure_summaries(
                 sa,
                 kinematics,
                 threat_scores,
                 target_scores,
                 ship_context,
                 scalar_slots,
+                asteroid_count,
             )
 
         assert threat_summary is not None
@@ -632,6 +616,47 @@ class FuzzyDagExecutor:
             threat_summary=threat_summary,
             target_summary=target_summary,
         )
+
+    def _ensure_summaries_populated(
+        self,
+        sa: SituationalAwareness,
+        kinematics: AsteroidKinematicsBatch,
+        threat_scores: npt.NDArray[np.float64],
+        target_scores: npt.NDArray[np.float64],
+        ship_context: ShipContextSnapshot,
+        scalar_slots: list[float],
+        asteroid_count: int,
+    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary]:
+        if asteroid_count > 0:
+            if not self._has_threat_role_node:
+                threat_scores.fill(0.0)
+            if not self._has_target_role_node:
+                target_scores.fill(0.0)
+        threat_summary, target_summary, ship_features = (
+            self._targeting_engine.summarize(
+                sa=sa,
+                kinematics=kinematics,
+                threat_scores=threat_scores,
+                target_scores=target_scores,
+                ship_context=ship_context,
+            )
+        )
+        base = self._summary_slot_base
+        scalar_slots[base] = threat_summary.max_threat
+        scalar_slots[base + 1] = threat_summary.field_threat_norm
+        scalar_slots[base + 2] = threat_summary.threat_bearing_signed
+        scalar_slots[base + 3] = threat_summary.threat_danger_time_norm
+        scalar_slots[base + 4] = threat_summary.threat_evade_turn_signed
+        scalar_slots[base + 5] = target_summary.best_target_score
+        scalar_slots[base + 6] = target_summary.target_aim_error_norm
+        scalar_slots[base + 7] = ship_features["target_aim_error_signed"]
+        scalar_slots[base + 8] = target_summary.target_aim_align_unit
+        scalar_slots[base + 9] = target_summary.target_lead_error_signed
+        scalar_slots[base + 10] = target_summary.target_range_norm
+        scalar_slots[base + 11] = (
+            target_summary.target_in_bounds_intercept_feasibility_norm
+        )
+        return threat_summary, target_summary
 
     def _aggregate_per_asteroid(
         self,
@@ -731,25 +756,3 @@ class FuzzyDagExecutor:
             target_scores,
             current_batch[:asteroid_count, :max_inputs],
         )
-
-    def _populate_summaries(
-        self,
-        sa: SituationalAwareness,
-        kinematics: AsteroidKinematicsBatch,
-        threat_scores: npt.NDArray[np.float64],
-        target_scores: npt.NDArray[np.float64],
-        ship_context: ShipContextSnapshot,
-        scalar_slots: list[float],
-    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary]:
-        threat_summary, target_summary, ship_features = (
-            self._targeting_engine.summarize(
-                sa=sa,
-                kinematics=kinematics,
-                threat_scores=threat_scores,
-                target_scores=target_scores,
-                ship_context=ship_context,
-            )
-        )
-        for key, slot in self._summary_key_slots:
-            scalar_slots[slot] = ship_features[key]
-        return threat_summary, target_summary
