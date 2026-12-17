@@ -59,7 +59,8 @@ _SUMMARY_SHIP_KEYS: Final[tuple[str, ...]] = (
 )
 
 
-class _AggregationKind(IntEnum):
+class _InputKind(IntEnum):
+    SCALAR = auto()
     MAX = auto()
     MEAN = auto()
     TARGET = auto()
@@ -67,10 +68,8 @@ class _AggregationKind(IntEnum):
 
 
 class _ShipInputSpec(NamedTuple):
-    is_aggregated: bool
-    scalar_slot: int
-    aggregation_slot: int
-    aggregation_kind: _AggregationKind
+    kind: _InputKind
+    slot: int
     fallback: float
 
 
@@ -99,10 +98,15 @@ class _CompiledShipNode(NamedTuple):
     needs_summaries_before: bool
 
 
-class _CompiledDagStep(NamedTuple):
-    is_per_asteroid: bool
-    asteroid_node: _CompiledAsteroidNode | None
-    ship_node: _CompiledShipNode | None
+class _AsteroidStep(NamedTuple):
+    asteroid_node: _CompiledAsteroidNode
+
+
+class _ShipStep(NamedTuple):
+    ship_node: _CompiledShipNode
+
+
+_CompiledDagStep = _AsteroidStep | _ShipStep
 
 
 class DagExecutionResult(NamedTuple):
@@ -119,26 +123,26 @@ class DagExecutionResult(NamedTuple):
 def _parse_aggregated_key(
     key: str,
     per_asteroid_node_slots: dict[str, int],
-) -> tuple[int, _AggregationKind] | None:
+) -> tuple[int, _InputKind] | None:
     if "__" in key:
         base_name, suffix = key.split("__", 1)
         slot = per_asteroid_node_slots.get(base_name)
         if slot is None:
             return None
         if suffix == "max":
-            return slot, _AggregationKind.MAX
+            return slot, _InputKind.MAX
         if suffix == "mean":
-            return slot, _AggregationKind.MEAN
+            return slot, _InputKind.MEAN
         if suffix == "target":
-            return slot, _AggregationKind.TARGET
+            return slot, _InputKind.TARGET
         if suffix == "threat":
-            return slot, _AggregationKind.THREAT
+            return slot, _InputKind.THREAT
         raise KeyError(
             f"Unsupported per-asteroid aggregation '{suffix}' on '{key}'."
         )
     slot = per_asteroid_node_slots.get(key)
     if slot is not None:
-        return slot, _AggregationKind.MAX
+        return slot, _InputKind.MAX
     return None
 
 
@@ -316,13 +320,7 @@ class FuzzyDagExecutor:
                     needs_summaries_before=needs_summaries_here,
                     role=role,
                 )
-                steps.append(
-                    _CompiledDagStep(
-                        is_per_asteroid=True,
-                        asteroid_node=asteroid_compiled,
-                        ship_node=None,
-                    )
-                )
+                steps.append(_AsteroidStep(asteroid_node=asteroid_compiled))
             else:
                 input_specs: list[_ShipInputSpec] = []
                 fallback = node.fallback_default
@@ -336,19 +334,14 @@ class FuzzyDagExecutor:
                         aggregation_slot, aggregation_kind = aggregation
                         if (
                             aggregation_kind
-                            in (
-                                _AggregationKind.TARGET,
-                                _AggregationKind.THREAT,
-                            )
+                            in (_InputKind.TARGET, _InputKind.THREAT)
                             and not summaries_already_built
                         ):
                             needs_summaries_here = True
                         input_specs.append(
                             _ShipInputSpec(
-                                is_aggregated=True,
-                                scalar_slot=-1,
-                                aggregation_slot=aggregation_slot,
-                                aggregation_kind=aggregation_kind,
+                                kind=aggregation_kind,
+                                slot=aggregation_slot,
                                 fallback=fallback,
                             )
                         )
@@ -358,10 +351,8 @@ class FuzzyDagExecutor:
                     if ship_slot is not None:
                         input_specs.append(
                             _ShipInputSpec(
-                                is_aggregated=False,
-                                scalar_slot=ship_slot,
-                                aggregation_slot=-1,
-                                aggregation_kind=_AggregationKind.MAX,
+                                kind=_InputKind.SCALAR,
+                                slot=ship_slot,
                                 fallback=fallback,
                             )
                         )
@@ -371,10 +362,8 @@ class FuzzyDagExecutor:
                     if context_slot is not None:
                         input_specs.append(
                             _ShipInputSpec(
-                                is_aggregated=False,
-                                scalar_slot=context_slot,
-                                aggregation_slot=-1,
-                                aggregation_kind=_AggregationKind.MAX,
+                                kind=_InputKind.SCALAR,
+                                slot=context_slot,
                                 fallback=fallback,
                             )
                         )
@@ -384,10 +373,8 @@ class FuzzyDagExecutor:
                     if summary_slot is not None:
                         input_specs.append(
                             _ShipInputSpec(
-                                is_aggregated=False,
-                                scalar_slot=summary_slot,
-                                aggregation_slot=-1,
-                                aggregation_kind=_AggregationKind.MAX,
+                                kind=_InputKind.SCALAR,
+                                slot=summary_slot,
                                 fallback=fallback,
                             )
                         )
@@ -412,13 +399,7 @@ class FuzzyDagExecutor:
                     input_specs=tuple(input_specs),
                     needs_summaries_before=needs_summaries_here,
                 )
-                steps.append(
-                    _CompiledDagStep(
-                        is_per_asteroid=False,
-                        asteroid_node=None,
-                        ship_node=ship_compiled,
-                    )
-                )
+                steps.append(_ShipStep(ship_node=ship_compiled))
 
         self._steps = tuple(steps)
         self._max_per_asteroid_inputs = max_inputs
@@ -482,19 +463,19 @@ class FuzzyDagExecutor:
 
         per_asteroid_slot_arrays = self._per_asteroid_slot_arrays
         ship_input_buffers = self._ship_input_buffers
-        aggregate = self._aggregate_per_asteroid
         ensure_summaries = self._ensure_summaries_populated
 
         threat_summary: PrimaryThreatSummary | None = None
         target_summary: PrimaryTargetSummary | None = None
+        threat_index = -1
+        target_index = -1
 
         for step in self._steps:
-            if step.is_per_asteroid:
-                per_asteroid_node = step.asteroid_node
-                assert per_asteroid_node is not None
+            if isinstance(step, _AsteroidStep):
+                asteroid_node = step.asteroid_node
 
                 if (
-                    per_asteroid_node.needs_summaries_before
+                    asteroid_node.needs_summaries_before
                     and threat_summary is None
                 ):
                     threat_summary, target_summary = ensure_summaries(
@@ -506,47 +487,47 @@ class FuzzyDagExecutor:
                         scalar_slots,
                         asteroid_count,
                     )
+                    assert threat_summary is not None
+                    assert target_summary is not None
+                    threat_index = threat_summary.threat_index
+                    target_index = target_summary.target_index
 
-                slot = per_asteroid_node.slot
+                slot = asteroid_node.slot
                 if asteroid_count == 0:
                     per_asteroid_slot_arrays[slot] = _EMPTY_F64
                     continue
 
                 assert batch_buffer is not None
-                batch_view = batch_buffer[:, : per_asteroid_node.input_count]
+                batch_view = batch_buffer[:, : asteroid_node.input_count]
 
                 for (
                     column_index,
                     feature_index,
-                ) in per_asteroid_node.feature_sources:
+                ) in asteroid_node.feature_sources:
                     assert feature_arrays is not None
                     batch_view[:, column_index] = feature_arrays[feature_index]
 
-                for column_index, node_slot in per_asteroid_node.node_sources:
+                for column_index, node_slot in asteroid_node.node_sources:
                     node_array = per_asteroid_slot_arrays[node_slot]
                     assert node_array is not None
                     batch_view[:, column_index] = node_array
 
-                for (
-                    column_index,
-                    scalar_slot,
-                ) in per_asteroid_node.scalar_sources:
+                for column_index, scalar_slot in asteroid_node.scalar_sources:
                     batch_view[:, column_index] = scalar_slots[scalar_slot]
 
-                scores = per_asteroid_node.infer_batch(
+                scores = asteroid_node.infer_batch(
                     batch_view,
-                    per_asteroid_node.fallback_default,
+                    asteroid_node.fallback_default,
                 )
                 per_asteroid_slot_arrays[slot] = scores
 
-                role = per_asteroid_node.role
+                role = asteroid_node.role
                 if role == "threat":
                     threat_scores = scores
                 elif role == "target":
                     target_scores = scores
             else:
                 ship_node = step.ship_node
-                assert ship_node is not None
 
                 if ship_node.needs_summaries_before and threat_summary is None:
                     threat_summary, target_summary = ensure_summaries(
@@ -558,21 +539,42 @@ class FuzzyDagExecutor:
                         scalar_slots,
                         asteroid_count,
                     )
+                    assert threat_summary is not None
+                    assert target_summary is not None
+                    threat_index = threat_summary.threat_index
+                    target_index = target_summary.target_index
 
                 input_vector = ship_input_buffers[ship_node.slot]
 
                 for index, spec in enumerate(ship_node.input_specs):
-                    if spec.is_aggregated:
-                        input_vector[index] = aggregate(
-                            slot=spec.aggregation_slot,
-                            aggregation_kind=spec.aggregation_kind,
-                            asteroid_count=asteroid_count,
-                            threat_summary=threat_summary,
-                            target_summary=target_summary,
-                            fallback=spec.fallback,
-                        )
-                    else:
-                        input_vector[index] = scalar_slots[spec.scalar_slot]
+                    kind = spec.kind
+                    if kind == _InputKind.SCALAR:
+                        input_vector[index] = scalar_slots[spec.slot]
+                        continue
+
+                    if asteroid_count == 0:
+                        input_vector[index] = spec.fallback
+                        continue
+
+                    array = per_asteroid_slot_arrays[spec.slot]
+                    if array is None or array.size == 0:
+                        input_vector[index] = spec.fallback
+                        continue
+
+                    if kind == _InputKind.MAX:
+                        input_vector[index] = array.max().item()  # pyright: ignore[reportAny]
+                    elif kind == _InputKind.MEAN:
+                        input_vector[index] = array.mean().item()  # pyright: ignore[reportAny]
+                    elif kind == _InputKind.TARGET:
+                        if 0 <= target_index < array.size:
+                            input_vector[index] = array.item(target_index)
+                        else:
+                            input_vector[index] = spec.fallback
+                    elif kind == _InputKind.THREAT:
+                        if 0 <= threat_index < array.size:
+                            input_vector[index] = array.item(threat_index)
+                        else:
+                            input_vector[index] = spec.fallback
 
                 scalar_slots[ship_node.slot] = ship_node.infer(
                     input_vector,
@@ -657,43 +659,6 @@ class FuzzyDagExecutor:
             target_summary.target_in_bounds_intercept_feasibility_norm
         )
         return threat_summary, target_summary
-
-    def _aggregate_per_asteroid(
-        self,
-        *,
-        slot: int,
-        aggregation_kind: _AggregationKind,
-        asteroid_count: int,
-        threat_summary: PrimaryThreatSummary | None,
-        target_summary: PrimaryTargetSummary | None,
-        fallback: float,
-    ) -> float:
-        if asteroid_count == 0:
-            return fallback
-        array = self._per_asteroid_slot_arrays[slot]
-        if array is None or array.size == 0:
-            return fallback
-        if aggregation_kind == _AggregationKind.MAX:
-            return float(array.max())  # pyright: ignore[reportAny]
-        if aggregation_kind == _AggregationKind.MEAN:
-            return float(array.mean())  # pyright: ignore[reportAny]
-        if (
-            aggregation_kind == _AggregationKind.TARGET
-            and target_summary is not None
-        ):
-            index = target_summary.target_index
-            if 0 <= index < array.size:
-                return array.item(index)
-            return fallback
-        if (
-            aggregation_kind == _AggregationKind.THREAT
-            and threat_summary is not None
-        ):
-            index = threat_summary.threat_index
-            if 0 <= index < array.size:
-                return array.item(index)
-            return fallback
-        return float(array.max())  # pyright: ignore[reportAny]
 
     def _ensure_asteroid_buffers(
         self,
