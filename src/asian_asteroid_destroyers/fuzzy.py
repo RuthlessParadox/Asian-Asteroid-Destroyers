@@ -61,6 +61,10 @@ class TSKInferenceEngine:
         "_active_coefficient_matrix",
         "_active_offsets",
         "_scratch_1d",
+        "_scratch_rise",
+        "_scratch_fall",
+        "_firing_scratch",
+        "_consequent_scratch",
         "_weighted_scratch",
     )
 
@@ -81,6 +85,10 @@ class TSKInferenceEngine:
     _active_offsets: Final[npt.NDArray[np.float64]]
 
     _scratch_1d: npt.NDArray[np.float64]
+    _scratch_rise: npt.NDArray[np.float64]
+    _scratch_fall: npt.NDArray[np.float64]
+    _firing_scratch: npt.NDArray[np.float64]
+    _consequent_scratch: npt.NDArray[np.float64]
     _weighted_scratch: npt.NDArray[np.float64]
 
     def __init__(
@@ -121,6 +129,10 @@ class TSKInferenceEngine:
         ) = self._compile_rules()
 
         self._scratch_1d = np.empty(0, dtype=np.float64)
+        self._scratch_rise = np.empty(0, dtype=np.float64)
+        self._scratch_fall = np.empty(0, dtype=np.float64)
+        self._firing_scratch = np.empty((0, 0), dtype=np.float64)
+        self._consequent_scratch = np.empty((0, 0), dtype=np.float64)
         self._weighted_scratch = np.empty((0, 0), dtype=np.float64)
 
     @property
@@ -138,10 +150,11 @@ class TSKInferenceEngine:
     ) -> float:
         """Evaluates a single input vector of length `inputs_count`."""
         input_count = self._inputs_count
-        if len(inputs) != input_count:
+        actual_count = len(inputs)
+        if actual_count != input_count:
             raise ValueError(
                 f"Expected input sequence of length {input_count}, "
-                + f"got length {len(inputs)}."
+                + f"got length {actual_count}."
             )
         if self._rules_count == 0 or not self._compiled_rules:
             return fallback_default
@@ -167,7 +180,7 @@ class TSKInferenceEngine:
                     break
                 rise = (x - left) * inverse_left
                 fall = (right - x) * inverse_right
-                membership = min(rise, fall)
+                membership = rise if rise < fall else fall
                 if membership <= 0.0:
                     firing = 0.0
                     break
@@ -192,7 +205,8 @@ class TSKInferenceEngine:
                     break
                 rise = (x - left_base) * inverse_left
                 fall = (right_base - x) * inverse_right
-                membership = min(rise, 1.0, fall)
+                tent = rise if rise < fall else fall
+                membership = tent if tent < 1.0 else 1.0
                 if membership <= 0.0:
                     firing = 0.0
                     break
@@ -203,10 +217,10 @@ class TSKInferenceEngine:
                 continue
 
             strength = firing * antecedents.mask_value
-            consequent = rule.offset + sum(
-                coefficient * value
-                for coefficient, value in zip(rule.coefficients, inputs)
-            )
+            consequent = rule.offset
+            coefficients = rule.coefficients
+            for index in range(input_count):
+                consequent += coefficients[index] * inputs[index]
 
             weighted_sum += strength * consequent
             total_weight += strength
@@ -387,11 +401,11 @@ class TSKInferenceEngine:
         if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        firing_matrix = np.ones(
-            (batch_size, active_rule_count),
-            dtype=np.float64,
-        )
+        firing_matrix = self._get_firing_scratch(batch_size, active_rule_count)
+        firing_matrix.fill(1.0)
         clause_scratch = self._get_scratch_1d(batch_size)
+        rise_scratch = self._get_scratch_rise(batch_size)
+        fall_scratch = self._get_scratch_fall(batch_size)
 
         for rule_index, rule in enumerate(active_rules):
             antecedents = rule.antecedents
@@ -415,6 +429,8 @@ class TSKInferenceEngine:
                         inverse_left,
                         inverse_right,
                         destination,
+                        rise_scratch,
+                        fall_scratch,
                     )
                     initialized = True
                 else:
@@ -425,6 +441,8 @@ class TSKInferenceEngine:
                         inverse_left,
                         inverse_right,
                         clause_scratch,
+                        rise_scratch,
+                        fall_scratch,
                     )
                     destination *= clause_scratch
 
@@ -446,6 +464,8 @@ class TSKInferenceEngine:
                         inverse_left,
                         inverse_right,
                         destination,
+                        rise_scratch,
+                        fall_scratch,
                     )
                     initialized = True
                 else:
@@ -456,11 +476,10 @@ class TSKInferenceEngine:
                         inverse_left,
                         inverse_right,
                         clause_scratch,
+                        rise_scratch,
+                        fall_scratch,
                     )
                     destination *= clause_scratch
-
-            if not initialized:
-                destination.fill(1.0)
 
             mask_value = antecedents.mask_value
             if mask_value != 1.0:
@@ -475,10 +494,16 @@ class TSKInferenceEngine:
         if not np.any(active_mask):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        consequents = (
-            batch_array @ self._active_coefficient_matrix
-            + self._active_offsets[np.newaxis, :]
+        consequents = self._get_consequent_scratch(
+            batch_size,
+            active_rule_count,
         )
+        _ = np.matmul(
+            batch_array,
+            self._active_coefficient_matrix,
+            out=consequents,
+        )
+        consequents += self._active_offsets
 
         weighted_buffer = self._get_weighted_scratch(
             batch_size,
@@ -499,6 +524,42 @@ class TSKInferenceEngine:
         if self._scratch_1d.shape[0] < size:
             self._scratch_1d = np.empty(size, dtype=np.float64)
         return self._scratch_1d[:size]
+
+    def _get_scratch_rise(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_rise.shape[0] < size:
+            self._scratch_rise = np.empty(size, dtype=np.float64)
+        return self._scratch_rise[:size]
+
+    def _get_scratch_fall(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_fall.shape[0] < size:
+            self._scratch_fall = np.empty(size, dtype=np.float64)
+        return self._scratch_fall[:size]
+
+    def _get_firing_scratch(
+        self,
+        batch_size: int,
+        active_rules_count: int,
+    ) -> npt.NDArray[np.float64]:
+        rows, columns = self._firing_scratch.shape
+        if rows < batch_size or columns < active_rules_count:
+            self._firing_scratch = np.empty(
+                (max(rows, batch_size), max(columns, active_rules_count)),
+                dtype=np.float64,
+            )
+        return self._firing_scratch[:batch_size, :active_rules_count]
+
+    def _get_consequent_scratch(
+        self,
+        batch_size: int,
+        active_rules_count: int,
+    ) -> npt.NDArray[np.float64]:
+        rows, columns = self._consequent_scratch.shape
+        if rows < batch_size or columns < active_rules_count:
+            self._consequent_scratch = np.empty(
+                (max(rows, batch_size), max(columns, active_rules_count)),
+                dtype=np.float64,
+            )
+        return self._consequent_scratch[:batch_size, :active_rules_count]
 
     def _get_weighted_scratch(
         self,
@@ -521,10 +582,14 @@ class TSKInferenceEngine:
         inverse_left: float,
         inverse_right: float,
         output: npt.NDArray[np.float64],
+        rise_buffer: npt.NDArray[np.float64],
+        fall_buffer: npt.NDArray[np.float64],
     ) -> None:
-        rise_slope = (x_column - left) * inverse_left
-        fall_slope = (right - x_column) * inverse_right
-        _ = np.minimum(rise_slope, fall_slope, out=output)
+        _ = np.subtract(x_column, left, out=rise_buffer)
+        rise_buffer *= inverse_left
+        _ = np.subtract(right, x_column, out=fall_buffer)
+        fall_buffer *= inverse_right
+        _ = np.minimum(rise_buffer, fall_buffer, out=output)
         _ = np.clip(output, 0.0, 1.0, out=output)
 
     @staticmethod
@@ -535,9 +600,12 @@ class TSKInferenceEngine:
         inverse_left: float,
         inverse_right: float,
         output: npt.NDArray[np.float64],
+        rise_buffer: npt.NDArray[np.float64],
+        fall_buffer: npt.NDArray[np.float64],
     ) -> None:
-        rise_slope = (x_column - left_base) * inverse_left
-        fall_slope = (right_base - x_column) * inverse_right
-        _ = np.minimum(rise_slope, 1.0, out=output)
-        _ = np.minimum(output, fall_slope, out=output)
+        _ = np.subtract(x_column, left_base, out=rise_buffer)
+        rise_buffer *= inverse_left
+        _ = np.subtract(right_base, x_column, out=fall_buffer)
+        fall_buffer *= inverse_right
+        _ = np.minimum(rise_buffer, fall_buffer, out=output)
         _ = np.clip(output, 0.0, 1.0, out=output)
