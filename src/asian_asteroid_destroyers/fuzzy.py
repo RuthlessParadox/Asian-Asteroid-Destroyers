@@ -51,13 +51,6 @@ def _consequent_dot(
     inputs: Sequence[float],
 ) -> float:
     coefficient_count = len(coefficients)
-    if coefficient_count == 3:
-        return (
-            offset
-            + coefficients[0] * inputs[0]
-            + coefficients[1] * inputs[1]
-            + coefficients[2] * inputs[2]
-        )
     if coefficient_count == 4:
         return (
             offset
@@ -74,6 +67,13 @@ def _consequent_dot(
             + coefficients[2] * inputs[2]
             + coefficients[3] * inputs[3]
             + coefficients[4] * inputs[4]
+        )
+    if coefficient_count == 3:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
         )
     if coefficient_count == 2:
         return (
@@ -102,6 +102,7 @@ class TSKInferenceEngine:
         "_offsets",
         "_activation_masks",
         "_scalar_rules",
+        "_active_rules_count",
         "_batch_clause_groups",
         "_rule_mask_applications",
         "_active_coefficient_matrix",
@@ -127,6 +128,7 @@ class TSKInferenceEngine:
     _activation_masks: Final[npt.NDArray[np.float64]]
 
     _scalar_rules: Final[tuple[_CompiledScalarRule, ...]]
+    _active_rules_count: Final[int]
     _batch_clause_groups: Final[tuple[_BatchClauseGroup, ...]]
     _rule_mask_applications: Final[tuple[_RuleMaskApplication, ...]]
     _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
@@ -171,12 +173,14 @@ class TSKInferenceEngine:
         self._activation_masks = activation_masks
 
         (
-            self._scalar_rules,
+            scalar_rules,
             self._batch_clause_groups,
             self._rule_mask_applications,
             self._active_coefficient_matrix,
             self._active_offsets,
         ) = self._compile_rules()
+        self._scalar_rules = scalar_rules
+        self._active_rules_count = len(scalar_rules)
 
         self._scratch_clause = np.empty(0, dtype=np.float64)
         self._scratch_rise = np.empty(0, dtype=np.float64)
@@ -208,7 +212,7 @@ class TSKInferenceEngine:
             )
 
         scalar_rules = self._scalar_rules
-        if self._rules_count == 0 or not scalar_rules:
+        if not scalar_rules:
             return fallback_default
 
         weighted_sum = 0.0
@@ -271,7 +275,7 @@ class TSKInferenceEngine:
             )
 
         batch_size = batch_array.shape[0]
-        if batch_size == 0 or self._rules_count == 0 or not self._scalar_rules:
+        if batch_size == 0 or self._active_rules_count == 0:
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
         return self._infer_batch_unchecked(
@@ -458,8 +462,8 @@ class TSKInferenceEngine:
         batch_size: int,
         fallback_default: float = 0.0,
     ) -> npt.NDArray[np.float64]:
-        active_rule_count = len(self._scalar_rules)
-        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+        active_rule_count = self._active_rules_count
+        if batch_size == 0 or active_rule_count == 0:
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
         firing_matrix = self._get_firing_scratch(batch_size, active_rule_count)
@@ -468,6 +472,10 @@ class TSKInferenceEngine:
         clause_buffer = self._get_scratch_clause(batch_size)
         rise_buffer = self._get_scratch_rise(batch_size)
         fall_buffer = self._get_scratch_fall(batch_size)
+
+        subtract = np.subtract
+        minimum = np.minimum
+        maximum = np.maximum
 
         for (
             input_index,
@@ -479,21 +487,22 @@ class TSKInferenceEngine:
             rule_indices,
         ) in self._batch_clause_groups:
             x_column = batch_array[:, input_index]
-            _ = np.subtract(x_column, lower, out=rise_buffer)
+            _ = subtract(x_column, lower, out=rise_buffer)
             rise_buffer *= inverse_left
-            _ = np.subtract(upper, x_column, out=fall_buffer)
+            _ = subtract(upper, x_column, out=fall_buffer)
             fall_buffer *= inverse_right
-            _ = np.minimum(rise_buffer, fall_buffer, out=clause_buffer)
-            _ = np.maximum(clause_buffer, 0.0, out=clause_buffer)
-            _ = np.minimum(clause_buffer, 1.0, out=clause_buffer)
+            _ = minimum(rise_buffer, fall_buffer, out=clause_buffer)
+            _ = maximum(clause_buffer, 0.0, out=clause_buffer)
+            _ = minimum(clause_buffer, 1.0, out=clause_buffer)
 
             if rule_indices is None:
                 firing_matrix[:, single_rule_index] *= clause_buffer
             else:
                 firing_matrix[:, rule_indices] *= clause_buffer[:, None]
 
-        for rule_index, mask_value in self._rule_mask_applications:
-            firing_matrix[:, rule_index] *= mask_value
+        if self._rule_mask_applications:
+            for rule_index, mask_value in self._rule_mask_applications:
+                firing_matrix[:, rule_index] *= mask_value
 
         total_weights: npt.NDArray[  # pyright: ignore[reportAny]
             np.float64
