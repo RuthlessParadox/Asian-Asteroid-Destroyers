@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import numpy as np
@@ -250,7 +249,7 @@ class TSKInferenceEngine:
             weighted_sum += strength * consequent
             total_weight += strength
 
-        if total_weight == 0.0 or not math.isfinite(total_weight):
+        if total_weight == 0.0:
             return fallback_default
 
         return weighted_sum / total_weight
