@@ -31,6 +31,8 @@ _EPSILON_QUADRATIC_A: Final[float] = 1e-9
 _EPSILON_QUADRATIC_B: Final[float] = 1e-9
 _MIN_HIT_TIME: Final[float] = 1e-6
 _NON_COLLISION_ETA_OFFSET: Final[float] = 1.5
+_EVADE_HEAD_ON_DEADBAND_DEGREES: Final[float] = 15.0
+_EVADE_LATERAL_TURN_DEGREES: Final[float] = 90.0
 _TOP_THREAT_K: Final[int] = 5
 
 
@@ -634,12 +636,15 @@ class TargetingEngine:
         "_inverse_bullet_speed",
         "_bullet_speed_squared",
         "_inverse_danger_horizon",
+        "_non_collision_danger_time_offset",
         "_inverse_max_intercept_seconds",
         "_inverse_max_closest_point_of_approach_miss_distance",
         "_inverse_max_cluster_neighbors",
         "_inverse_max_asteroid_speed",
         "_inverse_max_ship_speed",
         "_inverse_max_turn_rate",
+        "_evade_turn_90_signed",
+        "_evade_turn_negative_90_signed",
         "_inverse_max_asteroid_count",
         "_inverse_max_ammo_ratio",
         "_cluster_radius_squared",
@@ -659,12 +664,15 @@ class TargetingEngine:
     _inverse_bullet_speed: Final[float]
     _bullet_speed_squared: Final[float]
     _inverse_danger_horizon: Final[float]
+    _non_collision_danger_time_offset: Final[float]
     _inverse_max_intercept_seconds: Final[float]
     _inverse_max_closest_point_of_approach_miss_distance: Final[float]
     _inverse_max_cluster_neighbors: Final[float]
     _inverse_max_asteroid_speed: Final[float]
     _inverse_max_ship_speed: Final[float]
     _inverse_max_turn_rate: Final[float]
+    _evade_turn_90_signed: Final[float]
+    _evade_turn_negative_90_signed: Final[float]
     _inverse_max_asteroid_count: Final[float]
     _inverse_max_ammo_ratio: Final[float]
     _cluster_radius_squared: Final[float]
@@ -691,10 +699,16 @@ class TargetingEngine:
         bullet_speed = max(settings.bullet_speed, _MIN_HIT_TIME)
         self._inverse_bullet_speed = 1.0 / bullet_speed
         self._bullet_speed_squared = bullet_speed * bullet_speed
-        self._inverse_danger_horizon = 1.0 / max(
+
+        inverse_danger_horizon = 1.0 / max(
             0.6 * settings.max_tti_seconds,
             _MIN_HIT_TIME,
         )
+        self._inverse_danger_horizon = inverse_danger_horizon
+        self._non_collision_danger_time_offset = (
+            _NON_COLLISION_ETA_OFFSET * inverse_danger_horizon
+        )
+
         self._inverse_max_intercept_seconds = 1.0 / max(
             settings.max_intercept_seconds,
             _MIN_HIT_TIME,
@@ -709,7 +723,20 @@ class TargetingEngine:
         )
         self._inverse_max_asteroid_speed = 1.0 / settings.max_asteroid_speed
         self._inverse_max_ship_speed = 1.0 / settings.max_ship_speed
-        self._inverse_max_turn_rate = 1.0 / settings.max_turn_rate
+
+        inverse_max_turn_rate = 1.0 / settings.max_turn_rate
+        self._inverse_max_turn_rate = inverse_max_turn_rate
+        self._evade_turn_90_signed = _clamp_float(
+            _EVADE_LATERAL_TURN_DEGREES * inverse_max_turn_rate,
+            -1.0,
+            1.0,
+        )
+        self._evade_turn_negative_90_signed = _clamp_float(
+            -_EVADE_LATERAL_TURN_DEGREES * inverse_max_turn_rate,
+            -1.0,
+            1.0,
+        )
+
         self._inverse_max_asteroid_count = 1.0 / settings.max_asteroid_count
         self._inverse_max_ammo_ratio = 1.0 / settings.max_ammo_ratio
 
@@ -1316,8 +1343,8 @@ class TargetingEngine:
             self._inverse_danger_horizon,
             out=danger_time_norm,
         )
-        _ = np.subtract(1.0, danger_time_norm, out=danger_time_norm)
         _ = np.clip(danger_time_norm, 0.0, 1.0, out=danger_time_norm)
+        _ = np.subtract(1.0, danger_time_norm, out=danger_time_norm)
 
         closing_speed_norm = views.closing_speed_norm
         _ = np.multiply(
@@ -1362,15 +1389,15 @@ class TargetingEngine:
             self._inverse_max_closest_point_of_approach_miss_distance,
             out=closest_point_of_approach_proximity_norm,
         )
-        _ = np.subtract(
-            1.0,
-            closest_point_of_approach_proximity_norm,
-            out=closest_point_of_approach_proximity_norm,
-        )
         _ = np.clip(
             closest_point_of_approach_proximity_norm,
             0.0,
             1.0,
+            out=closest_point_of_approach_proximity_norm,
+        )
+        _ = np.subtract(
+            1.0,
+            closest_point_of_approach_proximity_norm,
             out=closest_point_of_approach_proximity_norm,
         )
 
@@ -1387,16 +1414,16 @@ class TargetingEngine:
                 out=in_bounds_intercept_feasibility_norm,
                 where=valid_eta,
             )
-            _ = np.subtract(
-                1.0,
-                in_bounds_intercept_feasibility_norm,
-                out=in_bounds_intercept_feasibility_norm,
-                where=valid_eta,
-            )
             _ = np.clip(
                 in_bounds_intercept_feasibility_norm,
                 0.0,
                 1.0,
+                out=in_bounds_intercept_feasibility_norm,
+                where=valid_eta,
+            )
+            _ = np.subtract(
+                1.0,
+                in_bounds_intercept_feasibility_norm,
                 out=in_bounds_intercept_feasibility_norm,
                 where=valid_eta,
             )
@@ -1490,13 +1517,13 @@ class TargetingEngine:
                 top_buffer, asteroid_count - _TOP_THREAT_K
             )[asteroid_count - _TOP_THREAT_K :]
             field_threat_norm = _clamp_float(
-                float(np.mean(top_threats)),
+                float(np.mean(top_threats, dtype=np.float64)),
                 0.0,
                 1.0,
             )
         else:
             field_threat_norm = _clamp_float(
-                float(np.mean(threat_scores)),
+                float(np.mean(threat_scores, dtype=np.float64)),
                 0.0,
                 1.0,
             )
@@ -1510,30 +1537,42 @@ class TargetingEngine:
             -1.0,
             1.0,
         )
-        if abs(threat_relative_bearing) <= 15.0:
-            evade_degrees = -90.0 if threat_relative_bearing >= 0.0 else 90.0
+        if abs(threat_relative_bearing) <= _EVADE_HEAD_ON_DEADBAND_DEGREES:
+            threat_evade_turn_signed = (
+                self._evade_turn_negative_90_signed
+                if threat_relative_bearing >= 0.0
+                else self._evade_turn_90_signed
+            )
         else:
             evade_degrees = trim_angle(threat_relative_bearing + 180.0)
-        threat_evade_turn_signed = _clamp_float(
-            evade_degrees * inverse_max_turn_rate,
-            -1.0,
-            1.0,
-        )
+            threat_evade_turn_signed = _clamp_float(
+                evade_degrees * inverse_max_turn_rate,
+                -1.0,
+                1.0,
+            )
 
         threat_eta = kinematics.collision_eta.item(threat_index)
-        threat_effective_time = (
-            threat_eta
-            if math.isfinite(threat_eta)
-            else (
+        if math.isfinite(threat_eta):
+            threat_danger_time_norm = _clamp_float(
+                1.0 - (threat_eta * self._inverse_danger_horizon),
+                0.0,
+                1.0,
+            )
+        else:
+            closest_point_of_approach_time = (
                 kinematics.times_closest_point_of_approach.item(threat_index)
             )
-            + _NON_COLLISION_ETA_OFFSET
-        )
-        threat_danger_time_norm = _clamp_float(
-            1.0 - (threat_effective_time * self._inverse_danger_horizon),
-            0.0,
-            1.0,
-        )
+
+            threat_danger_time_norm = _clamp_float(
+                1.0
+                - (
+                    closest_point_of_approach_time
+                    * self._inverse_danger_horizon
+                    + self._non_collision_danger_time_offset
+                ),
+                0.0,
+                1.0,
+            )
 
         threat_summary = PrimaryThreatSummary(
             has_threat=True,
