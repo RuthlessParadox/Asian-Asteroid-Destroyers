@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import numpy as np
@@ -36,12 +37,58 @@ class _BatchClauseGroup(NamedTuple):
     upper: float
     inverse_left: float
     inverse_right: float
-    rule_indices: tuple[int, ...]
+    single_rule_index: int
+    rule_indices: npt.NDArray[np.intp] | None
 
 
 class _RuleMaskApplication(NamedTuple):
     rule_index: int
     mask_value: float
+
+
+def _consequent_dot(
+    offset: float,
+    coefficients: tuple[float, ...],
+    inputs: Sequence[float],
+) -> float:
+    coefficient_count = len(coefficients)
+    if coefficient_count == 3:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+        )
+    if coefficient_count == 4:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+            + coefficients[3] * inputs[3]
+        )
+    if coefficient_count == 5:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+            + coefficients[3] * inputs[3]
+            + coefficients[4] * inputs[4]
+        )
+    if coefficient_count == 2:
+        return (
+            offset + coefficients[0] * inputs[0] + coefficients[1] * inputs[1]
+        )
+    if coefficient_count == 1:
+        return offset + coefficients[0] * inputs[0]
+    if coefficient_count == 0:
+        return offset
+
+    total = offset
+    for index in range(coefficient_count):
+        total += coefficients[index] * inputs[index]
+    return total
 
 
 class TSKInferenceEngine:
@@ -63,6 +110,7 @@ class TSKInferenceEngine:
         "_scratch_clause",
         "_scratch_rise",
         "_scratch_fall",
+        "_scratch_out",
         "_firing_scratch",
         "_consequent_scratch",
     )
@@ -88,6 +136,7 @@ class TSKInferenceEngine:
     _scratch_clause: npt.NDArray[np.float64]
     _scratch_rise: npt.NDArray[np.float64]
     _scratch_fall: npt.NDArray[np.float64]
+    _scratch_out: npt.NDArray[np.float64]
     _firing_scratch: npt.NDArray[np.float64]
     _consequent_scratch: npt.NDArray[np.float64]
 
@@ -133,6 +182,7 @@ class TSKInferenceEngine:
         self._scratch_clause = np.empty(0, dtype=np.float64)
         self._scratch_rise = np.empty(0, dtype=np.float64)
         self._scratch_fall = np.empty(0, dtype=np.float64)
+        self._scratch_out = np.empty(0, dtype=np.float64)
         self._firing_scratch = np.empty((0, 0), dtype=np.float64)
         self._consequent_scratch = np.empty((0, 0), dtype=np.float64)
 
@@ -196,14 +246,11 @@ class TSKInferenceEngine:
                 continue
 
             strength = firing * mask_value
-            consequent = offset + sum(
-                coefficient * value
-                for coefficient, value in zip(coefficients, inputs)
-            )
+            consequent = _consequent_dot(offset, coefficients, inputs)
             weighted_sum += strength * consequent
             total_weight += strength
 
-        if total_weight == 0.0:
+        if total_weight == 0.0 or not math.isfinite(total_weight):
             return fallback_default
 
         return weighted_sum / total_weight
@@ -359,17 +406,32 @@ class TSKInferenceEngine:
             active_offsets_list.append(rule_offset)
             active_rule_index += 1
 
-        batch_clause_groups = tuple(
-            _BatchClauseGroup(
-                input_index=key[0],
-                lower=key[1],
-                upper=key[2],
-                inverse_left=key[3],
-                inverse_right=key[4],
-                rule_indices=tuple(rule_indices),
-            )
-            for key, rule_indices in clause_to_rules.items()
-        )
+        batch_clause_groups: list[_BatchClauseGroup] = []
+        for key, rule_indices in clause_to_rules.items():
+            if len(rule_indices) == 1:
+                batch_clause_groups.append(
+                    _BatchClauseGroup(
+                        input_index=key[0],
+                        lower=key[1],
+                        upper=key[2],
+                        inverse_left=key[3],
+                        inverse_right=key[4],
+                        single_rule_index=rule_indices[0],
+                        rule_indices=None,
+                    )
+                )
+            else:
+                batch_clause_groups.append(
+                    _BatchClauseGroup(
+                        input_index=key[0],
+                        lower=key[1],
+                        upper=key[2],
+                        inverse_left=key[3],
+                        inverse_right=key[4],
+                        single_rule_index=-1,
+                        rule_indices=np.asarray(rule_indices, dtype=np.intp),
+                    )
+                )
 
         if active_coefficient_rows:
             active_coefficient_matrix = np.ascontiguousarray(
@@ -385,7 +447,7 @@ class TSKInferenceEngine:
 
         return (
             tuple(scalar_rules),
-            batch_clause_groups,
+            tuple(batch_clause_groups),
             tuple(mask_applications),
             active_coefficient_matrix,
             active_offsets,
@@ -414,6 +476,7 @@ class TSKInferenceEngine:
             upper,
             inverse_left,
             inverse_right,
+            single_rule_index,
             rule_indices,
         ) in self._batch_clause_groups:
             x_column = batch_array[:, input_index]
@@ -422,10 +485,13 @@ class TSKInferenceEngine:
             _ = np.subtract(upper, x_column, out=fall_buffer)
             fall_buffer *= inverse_right
             _ = np.minimum(rise_buffer, fall_buffer, out=clause_buffer)
-            _ = np.clip(clause_buffer, 0.0, 1.0, out=clause_buffer)
+            _ = np.maximum(clause_buffer, 0.0, out=clause_buffer)
+            _ = np.minimum(clause_buffer, 1.0, out=clause_buffer)
 
-            for rule_index in rule_indices:
-                firing_matrix[:, rule_index] *= clause_buffer
+            if rule_indices is None:
+                firing_matrix[:, single_rule_index] *= clause_buffer
+            else:
+                firing_matrix[:, rule_indices] *= clause_buffer[:, None]
 
         for rule_index, mask_value in self._rule_mask_applications:
             firing_matrix[:, rule_index] *= mask_value
@@ -454,12 +520,16 @@ class TSKInferenceEngine:
         weighted_sums: npt.NDArray[  # pyright: ignore[reportAny]
             np.float64
         ] = np.sum(consequents, axis=1)
-        safe_weights = np.where(active_mask, total_weights, 1.0)
-        return np.where(
-            active_mask,
-            weighted_sums / safe_weights,
-            fallback_default,
+
+        out = self._get_scratch_out(batch_size)
+        out.fill(fallback_default)
+        _ = np.divide(
+            weighted_sums,
+            total_weights,
+            out=out,
+            where=active_mask,
         )
+        return out
 
     def _get_scratch_clause(self, size: int) -> npt.NDArray[np.float64]:
         if self._scratch_clause.shape[0] < size:
@@ -475,6 +545,11 @@ class TSKInferenceEngine:
         if self._scratch_fall.shape[0] < size:
             self._scratch_fall = np.empty(size, dtype=np.float64)
         return self._scratch_fall[:size]
+
+    def _get_scratch_out(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_out.shape[0] < size:
+            self._scratch_out = np.empty(size, dtype=np.float64)
+        return self._scratch_out[:size]
 
     def _get_firing_scratch(
         self,
