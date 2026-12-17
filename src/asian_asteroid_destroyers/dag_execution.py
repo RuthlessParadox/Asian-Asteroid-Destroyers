@@ -10,6 +10,8 @@ from asian_asteroid_destroyers.game_settings import DEFAULT_GAME_SETTINGS
 from asian_asteroid_destroyers.targeting import TargetingEngine
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     import numpy.typing as npt
 
     from asian_asteroid_destroyers.chromosomes import (
@@ -17,7 +19,6 @@ if TYPE_CHECKING:
         NodeRole,
         SubsystemNode,
     )
-    from asian_asteroid_destroyers.fuzzy import TSKInferenceEngine
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
     from asian_asteroid_destroyers.sa import SituationalAwareness
     from asian_asteroid_destroyers.targeting import (
@@ -35,62 +36,77 @@ _SHIP_CONTROL_ROLES: Final[frozenset[NodeRole]] = frozenset(
     {"thrust", "turn_rate", "fire", "mine"}
 )
 
-_SHIP_CONTEXT_KEY_TO_SLOT: Final[dict[str, int]] = {
-    "ship_speed_norm": 0,
-    "ship_turn_rate_norm": 1,
-    "ammo_ratio_norm": 2,
-    "asteroid_count_norm": 3,
-}
+_SHIP_CONTEXT_KEYS: Final[tuple[str, ...]] = (
+    "ship_speed_norm",
+    "ship_turn_rate_norm",
+    "ammo_ratio_norm",
+    "asteroid_count_norm",
+)
 
-_SUMMARY_SHIP_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "max_threat",
-        "field_threat_norm",
-        "threat_bearing_signed",
-        "threat_danger_time_norm",
-        "threat_evade_turn_signed",
-        "best_target_score",
-        "target_aim_error_norm",
-        "target_aim_error_signed",
-        "target_aim_align_unit",
-        "target_lead_error_signed",
-        "target_range_norm",
-        "target_in_bounds_intercept_feasibility_norm",
-    }
+_SUMMARY_SHIP_KEYS: Final[tuple[str, ...]] = (
+    "max_threat",
+    "field_threat_norm",
+    "threat_bearing_signed",
+    "threat_danger_time_norm",
+    "threat_evade_turn_signed",
+    "best_target_score",
+    "target_aim_error_norm",
+    "target_aim_error_signed",
+    "target_aim_align_unit",
+    "target_lead_error_signed",
+    "target_range_norm",
+    "target_in_bounds_intercept_feasibility_norm",
 )
 
 
 class _InputKind(IntEnum):
-    PER_ASTEROID_FEATURE = auto()
-    PER_ASTEROID_NODE = auto()
-    SHIP_CONTEXT = auto()
-    SUMMARY_SHIP = auto()
-    PER_ASTEROID_AGGREGATED_TO_SHIP = auto()
-    SHIP_NODE = auto()
-
-
-class _AggregationKind(IntEnum):
+    SCALAR = auto()
     MAX = auto()
     MEAN = auto()
     TARGET = auto()
     THREAT = auto()
 
 
-class _ResolvedInput(NamedTuple):
+class _ShipInputSpec(NamedTuple):
     kind: _InputKind
-    key: str
     slot: int
-    aggregation_kind: _AggregationKind | None = None
+    fallback: float
 
 
-class _CompiledDagNode(NamedTuple):
+class _CompiledAsteroidNode(NamedTuple):
     node: SubsystemNode
-    engine: TSKInferenceEngine
-    inputs: tuple[_ResolvedInput, ...]
+    infer_batch: Callable[
+        [npt.NDArray[np.float64], float],
+        npt.NDArray[np.float64],
+    ]
+    fallback_default: float
     slot: int
-    does_require_summaries_before: bool
-    has_summary_input: bool
-    has_aggregated_input: bool
+    input_count: int
+    feature_sources: tuple[tuple[int, int], ...]
+    node_sources: tuple[tuple[int, int], ...]
+    scalar_sources: tuple[tuple[int, int], ...]
+    needs_summaries_before: bool
+    role: NodeRole | None
+
+
+class _CompiledShipNode(NamedTuple):
+    node: SubsystemNode
+    infer: Callable[[Sequence[float], float], float]
+    fallback_default: float
+    slot: int
+    input_specs: tuple[_ShipInputSpec, ...]
+    needs_summaries_before: bool
+
+
+class _AsteroidStep(NamedTuple):
+    asteroid_node: _CompiledAsteroidNode
+
+
+class _ShipStep(NamedTuple):
+    ship_node: _CompiledShipNode
+
+
+_CompiledDagStep = _AsteroidStep | _ShipStep
 
 
 class DagExecutionResult(NamedTuple):
@@ -107,26 +123,26 @@ class DagExecutionResult(NamedTuple):
 def _parse_aggregated_key(
     key: str,
     per_asteroid_node_slots: dict[str, int],
-) -> tuple[int, _AggregationKind] | None:
+) -> tuple[int, _InputKind] | None:
     if "__" in key:
         base_name, suffix = key.split("__", 1)
         slot = per_asteroid_node_slots.get(base_name)
         if slot is None:
             return None
         if suffix == "max":
-            return slot, _AggregationKind.MAX
+            return slot, _InputKind.MAX
         if suffix == "mean":
-            return slot, _AggregationKind.MEAN
+            return slot, _InputKind.MEAN
         if suffix == "target":
-            return slot, _AggregationKind.TARGET
+            return slot, _InputKind.TARGET
         if suffix == "threat":
-            return slot, _AggregationKind.THREAT
+            return slot, _InputKind.THREAT
         raise KeyError(
             f"Unsupported per-asteroid aggregation '{suffix}' on '{key}'."
         )
     slot = per_asteroid_node_slots.get(key)
     if slot is not None:
-        return slot, _AggregationKind.MAX
+        return slot, _InputKind.MAX
     return None
 
 
@@ -134,47 +150,55 @@ class FuzzyDagExecutor:
     """Compiles and executes a topologically ordered `ControllerChromosome` DAG."""
 
     __slots__: tuple[str, ...] = (
-        "_nodes",
+        "_steps",
         "_settings",
         "_targeting_engine",
         "_max_per_asteroid_inputs",
-        "_per_asteroid_slot_names",
-        "_ship_slot_names",
-        "_ship_role_to_slot",
+        "_per_asteroid_slot_name_pairs",
+        "_ship_slot_name_pairs",
+        "_ship_role_slots",
+        "_summary_slot_base",
+        "_context_slot_base",
+        "_needed_feature_keys",
         "_does_need_final_summaries",
-        "_does_need_asteroid_features",
+        "_has_threat_role_node",
+        "_has_target_role_node",
         "_threat_buffer",
         "_target_buffer",
         "_batch_buffer",
         "_ship_input_buffers",
         "_per_asteroid_slot_arrays",
-        "_ship_slot_values",
+        "_scalar_slot_values",
         "_per_asteroid_outputs",
         "_ship_outputs",
-        "_node_output_map",
+        "_role_ship_outputs",
     )
 
-    _nodes: Final[tuple[_CompiledDagNode, ...]]
+    _steps: Final[tuple[_CompiledDagStep, ...]]
     _settings: Final[KesslerGameSettings]
     _targeting_engine: Final[TargetingEngine]
 
     _max_per_asteroid_inputs: Final[int]
-    _per_asteroid_slot_names: Final[tuple[str, ...]]
-    _ship_slot_names: Final[tuple[str, ...]]
-    _ship_role_to_slot: Final[dict[NodeRole, int]]
+    _per_asteroid_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
+    _ship_slot_name_pairs: Final[tuple[tuple[int, str], ...]]
+    _ship_role_slots: Final[tuple[tuple[NodeRole, int], ...]]
+    _summary_slot_base: Final[int]
+    _context_slot_base: Final[int]
+    _needed_feature_keys: Final[tuple[str, ...]]
     _does_need_final_summaries: Final[bool]
-    _does_need_asteroid_features: Final[bool]
+    _has_threat_role_node: Final[bool]
+    _has_target_role_node: Final[bool]
 
     _threat_buffer: npt.NDArray[np.float64]
     _target_buffer: npt.NDArray[np.float64]
     _batch_buffer: npt.NDArray[np.float64] | None
-    _ship_input_buffers: Final[dict[int, list[float]]]
+    _ship_input_buffers: Final[list[list[float]]]
 
     _per_asteroid_slot_arrays: Final[list[npt.NDArray[np.float64] | None]]
-    _ship_slot_values: Final[list[float]]
+    _scalar_slot_values: Final[list[float]]
     _per_asteroid_outputs: Final[dict[str, npt.NDArray[np.float64]]]
     _ship_outputs: Final[dict[str, float]]
-    _node_output_map: Final[dict[str, npt.NDArray[np.float64]]]
+    _role_ship_outputs: Final[dict[NodeRole, float]]
 
     def __init__(
         self,
@@ -184,185 +208,227 @@ class FuzzyDagExecutor:
         self._settings = settings
         self._targeting_engine = TargetingEngine(settings=settings)
 
-        compiled_nodes_list: list[_CompiledDagNode] = []
+        steps: list[_CompiledDagStep] = []
 
         per_asteroid_node_slots: dict[str, int] = {}
         ship_node_slots: dict[str, int] = {}
         ship_role_to_slot: dict[NodeRole, int] = {}
         per_asteroid_slot_names: list[str] = []
         ship_slot_names: list[str] = []
-        ship_input_buffers: dict[int, list[float]] = {}
+        ship_input_buffers: list[list[float]] = []
+
+        feature_key_to_slot: dict[str, int] = {}
+        needed_feature_keys: list[str] = []
 
         max_inputs = 0
         summaries_already_built = False
-        needs_asteroid_features = False
+        has_threat_role_node = False
+        has_target_role_node = False
+
+        ship_nodes_count = 0
+        for node in chromosome.nodes:
+            if node.scope != "per_asteroid":
+                slot = len(ship_slot_names)
+                ship_slot_names.append(node.name)
+                ship_node_slots[node.name] = slot
+                ship_input_buffers.append([0.0] * len(node.input_keys))
+                role = node.role
+                if role in _SHIP_CONTROL_ROLES:
+                    assert role is not None
+                    ship_role_to_slot[role] = slot
+                ship_nodes_count += 1
+
+        summary_base_slot = ship_nodes_count
+        context_base_slot = summary_base_slot + len(_SUMMARY_SHIP_KEYS)
+        total_scalar_slots = context_base_slot + len(_SHIP_CONTEXT_KEYS)
+
+        summary_key_to_slot: dict[str, int] = {
+            summary_key: summary_base_slot + index
+            for index, summary_key in enumerate(_SUMMARY_SHIP_KEYS)
+        }
+        ship_context_key_to_slot: dict[str, int] = {
+            context_key: context_base_slot + index
+            for index, context_key in enumerate(_SHIP_CONTEXT_KEYS)
+        }
 
         for node in chromosome.nodes:
             engine = compile_subsystem(node.subsystem)
-
-            resolved_inputs: list[_ResolvedInput] = []
+            is_per_asteroid = node.scope == "per_asteroid"
             needs_summaries_here = False
-            has_summary_input = False
-            has_aggregated_input = False
 
-            for key in node.input_keys:
-                if node.scope == "per_asteroid":
-                    if key in per_asteroid_node_slots:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.PER_ASTEROID_NODE,
-                                key=key,
-                                slot=per_asteroid_node_slots[key],
-                            )
-                        )
-                    elif key in ship_node_slots:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SHIP_NODE,
-                                key=key,
-                                slot=ship_node_slots[key],
-                            )
-                        )
-                    elif key in _SHIP_CONTEXT_KEY_TO_SLOT:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SHIP_CONTEXT,
-                                key=key,
-                                slot=_SHIP_CONTEXT_KEY_TO_SLOT[key],
-                            )
-                        )
-                    elif key in _SUMMARY_SHIP_KEYS:
-                        has_summary_input = True
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SUMMARY_SHIP,
-                                key=key,
-                                slot=-1,
-                            )
-                        )
+            if is_per_asteroid:
+                feature_sources: list[tuple[int, int]] = []
+                node_sources: list[tuple[int, int]] = []
+                scalar_sources: list[tuple[int, int]] = []
+
+                for column_index, key in enumerate(node.input_keys):
+                    per_asteroid_slot = per_asteroid_node_slots.get(key)
+                    if per_asteroid_slot is not None:
+                        node_sources.append((column_index, per_asteroid_slot))
+                        continue
+
+                    ship_slot = ship_node_slots.get(key)
+                    if ship_slot is not None:
+                        scalar_sources.append((column_index, ship_slot))
+                        continue
+
+                    context_slot = ship_context_key_to_slot.get(key)
+                    if context_slot is not None:
+                        scalar_sources.append((column_index, context_slot))
+                        continue
+
+                    summary_slot = summary_key_to_slot.get(key)
+                    if summary_slot is not None:
+                        scalar_sources.append((column_index, summary_slot))
                         if not summaries_already_built:
                             needs_summaries_here = True
-                    else:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.PER_ASTEROID_FEATURE,
-                                key=key,
-                                slot=-1,
-                            )
-                        )
-                        needs_asteroid_features = True
-                else:
+                        continue
+
+                    feature_slot = feature_key_to_slot.get(key)
+                    if feature_slot is None:
+                        feature_slot = len(needed_feature_keys)
+                        feature_key_to_slot[key] = feature_slot
+                        needed_feature_keys.append(key)
+                    feature_sources.append((column_index, feature_slot))
+
+                if needs_summaries_here:
+                    summaries_already_built = True
+
+                input_count = len(node.input_keys)
+                if input_count > max_inputs:
+                    max_inputs = input_count
+
+                slot = len(per_asteroid_slot_names)
+                per_asteroid_slot_names.append(node.name)
+                per_asteroid_node_slots[node.name] = slot
+
+                role = node.role
+                if role == "threat":
+                    has_threat_role_node = True
+                elif role == "target":
+                    has_target_role_node = True
+
+                asteroid_compiled = _CompiledAsteroidNode(
+                    node=node,
+                    infer_batch=engine.infer_batch,
+                    fallback_default=node.fallback_default,
+                    slot=slot,
+                    input_count=input_count,
+                    feature_sources=tuple(feature_sources),
+                    node_sources=tuple(node_sources),
+                    scalar_sources=tuple(scalar_sources),
+                    needs_summaries_before=needs_summaries_here,
+                    role=role,
+                )
+                steps.append(_AsteroidStep(asteroid_node=asteroid_compiled))
+            else:
+                input_specs: list[_ShipInputSpec] = []
+                fallback = node.fallback_default
+
+                for key in node.input_keys:
                     aggregation = _parse_aggregated_key(
                         key,
                         per_asteroid_node_slots,
                     )
                     if aggregation is not None:
-                        has_aggregated_input = True
                         aggregation_slot, aggregation_kind = aggregation
                         if (
                             aggregation_kind
-                            in (
-                                _AggregationKind.TARGET,
-                                _AggregationKind.THREAT,
-                            )
+                            in (_InputKind.TARGET, _InputKind.THREAT)
                             and not summaries_already_built
                         ):
                             needs_summaries_here = True
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.PER_ASTEROID_AGGREGATED_TO_SHIP,
-                                key=key,
+                        input_specs.append(
+                            _ShipInputSpec(
+                                kind=aggregation_kind,
                                 slot=aggregation_slot,
-                                aggregation_kind=aggregation_kind,
+                                fallback=fallback,
                             )
                         )
-                    elif key in ship_node_slots:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SHIP_NODE,
-                                key=key,
-                                slot=ship_node_slots[key],
+                        continue
+
+                    ship_slot = ship_node_slots.get(key)
+                    if ship_slot is not None:
+                        input_specs.append(
+                            _ShipInputSpec(
+                                kind=_InputKind.SCALAR,
+                                slot=ship_slot,
+                                fallback=fallback,
                             )
                         )
-                    elif key in _SHIP_CONTEXT_KEY_TO_SLOT:
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SHIP_CONTEXT,
-                                key=key,
-                                slot=_SHIP_CONTEXT_KEY_TO_SLOT[key],
+                        continue
+
+                    context_slot = ship_context_key_to_slot.get(key)
+                    if context_slot is not None:
+                        input_specs.append(
+                            _ShipInputSpec(
+                                kind=_InputKind.SCALAR,
+                                slot=context_slot,
+                                fallback=fallback,
                             )
                         )
-                    elif key in _SUMMARY_SHIP_KEYS:
-                        has_summary_input = True
-                        resolved_inputs.append(
-                            _ResolvedInput(
-                                kind=_InputKind.SUMMARY_SHIP,
-                                key=key,
-                                slot=-1,
+                        continue
+
+                    summary_slot = summary_key_to_slot.get(key)
+                    if summary_slot is not None:
+                        input_specs.append(
+                            _ShipInputSpec(
+                                kind=_InputKind.SCALAR,
+                                slot=summary_slot,
+                                fallback=fallback,
                             )
                         )
                         if not summaries_already_built:
                             needs_summaries_here = True
-                    else:
-                        raise KeyError(
-                            f"Ship node '{node.name}' requested unsupported "
-                            + f"input key '{key}' for scope='ship'."
-                        )
+                        continue
 
-            if needs_summaries_here:
-                summaries_already_built = True
+                    raise KeyError(
+                        f"Ship node '{node.name}' requested unsupported "
+                        + f"input key '{key}' for scope='ship'."
+                    )
 
-            if node.scope == "per_asteroid":
-                input_count = len(node.input_keys)
-                if input_count > max_inputs:
-                    max_inputs = input_count
-                slot = len(per_asteroid_slot_names)
-                per_asteroid_slot_names.append(node.name)
-                per_asteroid_node_slots[node.name] = slot
-            else:
-                slot = len(ship_slot_names)
-                ship_slot_names.append(node.name)
-                ship_node_slots[node.name] = slot
-                ship_input_buffers[slot] = [0.0] * len(node.input_keys)
-                role = node.role
-                if role in _SHIP_CONTROL_ROLES:
-                    assert role is not None
-                    ship_role_to_slot[role] = slot
+                if needs_summaries_here:
+                    summaries_already_built = True
 
-            compiled_nodes_list.append(
-                _CompiledDagNode(
+                slot = ship_node_slots[node.name]
+                ship_compiled = _CompiledShipNode(
                     node=node,
-                    engine=engine,
-                    inputs=tuple(resolved_inputs),
+                    infer=engine.infer,
+                    fallback_default=fallback,
                     slot=slot,
-                    does_require_summaries_before=needs_summaries_here,
-                    has_summary_input=has_summary_input,
-                    has_aggregated_input=has_aggregated_input,
+                    input_specs=tuple(input_specs),
+                    needs_summaries_before=needs_summaries_here,
                 )
-            )
+                steps.append(_ShipStep(ship_node=ship_compiled))
 
-        self._nodes = tuple(compiled_nodes_list)
+        self._steps = tuple(steps)
         self._max_per_asteroid_inputs = max_inputs
-        per_asteroid_names_tuple = tuple(per_asteroid_slot_names)
-        ship_names_tuple = tuple(ship_slot_names)
-        self._per_asteroid_slot_names = per_asteroid_names_tuple
-        self._ship_slot_names = ship_names_tuple
-        self._ship_role_to_slot = ship_role_to_slot
+        self._per_asteroid_slot_name_pairs = tuple(
+            enumerate(per_asteroid_slot_names)
+        )
+        self._ship_slot_name_pairs = tuple(enumerate(ship_slot_names))
+        self._ship_role_slots = tuple(ship_role_to_slot.items())
+        self._summary_slot_base = summary_base_slot
+        self._context_slot_base = context_base_slot
+        self._needed_feature_keys = tuple(needed_feature_keys)
         self._does_need_final_summaries = not summaries_already_built
-        self._does_need_asteroid_features = needs_asteroid_features
+        self._has_threat_role_node = has_threat_role_node
+        self._has_target_role_node = has_target_role_node
 
         self._ship_input_buffers = ship_input_buffers
         self._threat_buffer = _EMPTY_F64
         self._target_buffer = _EMPTY_F64
         self._batch_buffer = None
 
-        self._per_asteroid_slot_arrays = [None] * len(per_asteroid_names_tuple)
-        self._ship_slot_values = [0.0] * len(ship_names_tuple)
+        self._per_asteroid_slot_arrays = [None] * len(per_asteroid_slot_names)
+        self._scalar_slot_values = [0.0] * total_scalar_slots
         self._per_asteroid_outputs = {
-            name: _EMPTY_F64 for name in per_asteroid_names_tuple
+            name: _EMPTY_F64 for name in per_asteroid_slot_names
         }
-        self._ship_outputs = dict.fromkeys(ship_names_tuple, 0.0)
-        self._node_output_map = {}
+        self._ship_outputs = dict.fromkeys(ship_slot_names, 0.0)
+        self._role_ship_outputs = (  # type: ignore[bad-assignment]
+            dict.fromkeys(ship_role_to_slot, 0.0)
+        )
 
     @property
     def settings(self) -> KesslerGameSettings:
@@ -373,259 +439,226 @@ class FuzzyDagExecutor:
         targeting_engine = self._targeting_engine
         kinematics = targeting_engine.compute_kinematics(sa)
         ship_context = targeting_engine.build_ship_context(sa)
-        ship_context_values: tuple[float, float, float, float] = (
-            ship_context.ship_speed_norm,
-            ship_context.ship_turn_rate_norm,
-            ship_context.ammo_ratio_norm,
-            ship_context.asteroid_count_norm,
-        )
+
+        scalar_slots = self._scalar_slot_values
+        context_base = self._context_slot_base
+        scalar_slots[context_base] = ship_context.ship_speed_norm
+        scalar_slots[context_base + 1] = ship_context.ship_turn_rate_norm
+        scalar_slots[context_base + 2] = ship_context.ammo_ratio_norm
+        scalar_slots[context_base + 3] = ship_context.asteroid_count_norm
 
         asteroid_count = sa.asteroid_sizes.size
-        per_asteroid_map: dict[str, npt.NDArray[np.float64]] | None
-        if asteroid_count == 0:
-            per_asteroid_map = None
-        else:
-            node_output_map = self._node_output_map
-            node_output_map.clear()
-            if self._does_need_asteroid_features:
-                node_output_map.update(
-                    targeting_engine.build_feature_map(sa, kinematics)
-                )
-            per_asteroid_map = node_output_map
+        needed_keys = self._needed_feature_keys
+        feature_arrays: list[npt.NDArray[np.float64]] | None = None
+        if asteroid_count > 0 and needed_keys:
+            full_feature_map = targeting_engine.build_feature_map(
+                sa,
+                kinematics,
+            )
+            feature_arrays = [full_feature_map[key] for key in needed_keys]
 
         threat_scores, target_scores, batch_buffer = (
             self._ensure_asteroid_buffers(asteroid_count)
         )
 
         per_asteroid_slot_arrays = self._per_asteroid_slot_arrays
-        ship_slot_values = self._ship_slot_values
+        ship_input_buffers = self._ship_input_buffers
+        ensure_summaries = self._ensure_summaries_populated
 
-        summaries: (
-            tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]
-            | None
-        ) = None
+        threat_summary: PrimaryThreatSummary | None = None
+        target_summary: PrimaryTargetSummary | None = None
+        threat_index = -1
+        target_index = -1
 
-        for compiled in self._nodes:
-            node = compiled.node
-            engine = compiled.engine
-            node_name = node.name
-            slot = compiled.slot
+        for step in self._steps:
+            if isinstance(step, _AsteroidStep):
+                asteroid_node = step.asteroid_node
 
-            if compiled.does_require_summaries_before and summaries is None:
-                summaries = self._build_summaries(
-                    sa,
-                    kinematics,
-                    threat_scores,
-                    target_scores,
-                    ship_context,
-                )
-
-            if node.scope == "per_asteroid":
-                if asteroid_count == 0:
-                    per_asteroid_slot_arrays[slot] = _EMPTY_F64
-                    continue
-
-                assert batch_buffer is not None
-                resolved_inputs = compiled.inputs
-                input_count = len(resolved_inputs)
-                batch_view = batch_buffer[:, :input_count]
-
-                summary_ship_map: dict[str, float] | None = None
-                if compiled.has_summary_input:
-                    if summaries is None:
-                        summaries = self._build_summaries(
-                            sa,
-                            kinematics,
-                            threat_scores,
-                            target_scores,
-                            ship_context,
-                        )
-                    assert summaries is not None
-                    summary_ship_map = summaries[2]
-
-                for column_index, item in enumerate(resolved_inputs):
-                    kind = item.kind
-                    if kind == _InputKind.PER_ASTEROID_FEATURE:
-                        if per_asteroid_map is None:
-                            raise KeyError(
-                                f"Per-asteroid node '{node_name}' requested "
-                                + f"feature '{item.key}' with no features."
-                            )
-                        feature_array = per_asteroid_map.get(item.key)
-                        if feature_array is None:
-                            raise KeyError(
-                                f"Per-asteroid node '{node_name}' requested "
-                                + f"unknown input key '{item.key}'."
-                            )
-                        batch_view[:, column_index] = feature_array
-                    elif kind == _InputKind.PER_ASTEROID_NODE:
-                        node_array = per_asteroid_slot_arrays[item.slot]
-                        assert node_array is not None
-                        batch_view[:, column_index] = node_array
-                    elif kind == _InputKind.SHIP_CONTEXT:
-                        batch_view[:, column_index] = ship_context_values[
-                            item.slot
-                        ]
-                    elif kind == _InputKind.SUMMARY_SHIP:
-                        assert summary_ship_map is not None
-                        summary_value = summary_ship_map.get(item.key)
-                        if summary_value is None:
-                            raise KeyError(
-                                f"Per-asteroid node '{node_name}' requested "
-                                + f"unknown summary key '{item.key}'."
-                            )
-                        batch_view[:, column_index] = summary_value
-                    elif kind == _InputKind.SHIP_NODE:
-                        batch_view[:, column_index] = ship_slot_values[
-                            item.slot
-                        ]
-                    elif kind == _InputKind.PER_ASTEROID_AGGREGATED_TO_SHIP:
-                        raise KeyError(
-                            f"Per-asteroid node '{node_name}' cannot consume "
-                            + f"ship-aggregated input '{item.key}'."
-                        )
-
-                scores = engine.infer_batch(
-                    batch_view,
-                    fallback_default=node.fallback_default,
-                )
-                per_asteroid_slot_arrays[slot] = scores
-                if per_asteroid_map is not None:
-                    per_asteroid_map[node_name] = scores
-
-                if node.role == "threat":
-                    threat_scores = scores
-                elif node.role == "target":
-                    target_scores = scores
-
-            else:
                 if (
-                    compiled.has_summary_input or compiled.has_aggregated_input
-                ) and summaries is None:
-                    summaries = self._build_summaries(
+                    asteroid_node.needs_summaries_before
+                    and threat_summary is None
+                ):
+                    threat_summary, target_summary = ensure_summaries(
                         sa,
                         kinematics,
                         threat_scores,
                         target_scores,
                         ship_context,
+                        scalar_slots,
+                        asteroid_count,
                     )
+                    assert threat_summary is not None
+                    assert target_summary is not None
+                    threat_index = threat_summary.threat_index
+                    target_index = target_summary.target_index
 
-                active_ship_features = (
-                    summaries[2] if summaries is not None else None
+                slot = asteroid_node.slot
+                if asteroid_count == 0:
+                    per_asteroid_slot_arrays[slot] = _EMPTY_F64
+                    continue
+
+                assert batch_buffer is not None
+                batch_view = batch_buffer[:, : asteroid_node.input_count]
+
+                for (
+                    column_index,
+                    feature_index,
+                ) in asteroid_node.feature_sources:
+                    assert feature_arrays is not None
+                    batch_view[:, column_index] = feature_arrays[feature_index]
+
+                for column_index, node_slot in asteroid_node.node_sources:
+                    node_array = per_asteroid_slot_arrays[node_slot]
+                    assert node_array is not None
+                    batch_view[:, column_index] = node_array
+
+                for column_index, scalar_slot in asteroid_node.scalar_sources:
+                    batch_view[:, column_index] = scalar_slots[scalar_slot]
+
+                scores = asteroid_node.infer_batch(
+                    batch_view,
+                    asteroid_node.fallback_default,
                 )
-                input_vector = self._ship_input_buffers[slot]
+                per_asteroid_slot_arrays[slot] = scores
 
-                for index, item in enumerate(compiled.inputs):
-                    kind = item.kind
-                    if kind == _InputKind.SHIP_NODE:
-                        input_vector[index] = ship_slot_values[item.slot]
-                    elif kind == _InputKind.SHIP_CONTEXT:
-                        input_vector[index] = ship_context_values[item.slot]
-                    elif kind == _InputKind.SUMMARY_SHIP:
-                        assert active_ship_features is not None
-                        value = active_ship_features.get(item.key)
-                        if value is None:
-                            raise KeyError(
-                                f"Ship node '{node_name}' requested unknown "
-                                + f"input key '{item.key}'."
-                            )
-                        input_vector[index] = value
-                    elif kind == _InputKind.PER_ASTEROID_AGGREGATED_TO_SHIP:
-                        input_vector[index] = self._aggregate_per_asteroid(
-                            slot=item.slot,
-                            aggregation_kind=item.aggregation_kind,
-                            asteroid_count=asteroid_count,
-                            summaries=summaries,
-                            fallback=node.fallback_default,
-                        )
-                    else:
-                        raise KeyError(
-                            f"Ship node '{node_name}' requested unsupported "
-                            + f"input key '{item.key}' for scope='ship'."
-                        )
+                role = asteroid_node.role
+                if role == "threat":
+                    threat_scores = scores
+                elif role == "target":
+                    target_scores = scores
+            else:
+                ship_node = step.ship_node
 
-                scalar_out = engine.infer(
+                if ship_node.needs_summaries_before and threat_summary is None:
+                    threat_summary, target_summary = ensure_summaries(
+                        sa,
+                        kinematics,
+                        threat_scores,
+                        target_scores,
+                        ship_context,
+                        scalar_slots,
+                        asteroid_count,
+                    )
+                    assert threat_summary is not None
+                    assert target_summary is not None
+                    threat_index = threat_summary.threat_index
+                    target_index = target_summary.target_index
+
+                input_vector = ship_input_buffers[ship_node.slot]
+
+                for index, spec in enumerate(ship_node.input_specs):
+                    kind = spec.kind
+                    if kind == _InputKind.SCALAR:
+                        input_vector[index] = scalar_slots[spec.slot]
+                        continue
+
+                    if asteroid_count == 0:
+                        input_vector[index] = spec.fallback
+                        continue
+
+                    array = per_asteroid_slot_arrays[spec.slot]
+                    if array is None or array.size == 0:
+                        input_vector[index] = spec.fallback
+                        continue
+
+                    if kind == _InputKind.MAX:
+                        input_vector[index] = array.max().item()  # pyright: ignore[reportAny]
+                    elif kind == _InputKind.MEAN:
+                        input_vector[index] = array.mean().item()  # pyright: ignore[reportAny]
+                    elif kind == _InputKind.TARGET:
+                        if 0 <= target_index < array.size:
+                            input_vector[index] = array.item(target_index)
+                        else:
+                            input_vector[index] = spec.fallback
+                    elif kind == _InputKind.THREAT:
+                        if 0 <= threat_index < array.size:
+                            input_vector[index] = array.item(threat_index)
+                        else:
+                            input_vector[index] = spec.fallback
+
+                scalar_slots[ship_node.slot] = ship_node.infer(
                     input_vector,
-                    fallback_default=node.fallback_default,
+                    ship_node.fallback_default,
                 )
-                ship_slot_values[slot] = scalar_out
-                if active_ship_features is not None:
-                    active_ship_features[node_name] = scalar_out
 
-        if summaries is None and self._does_need_final_summaries:
-            summaries = self._build_summaries(
+        if threat_summary is None and self._does_need_final_summaries:
+            threat_summary, target_summary = ensure_summaries(
                 sa,
                 kinematics,
                 threat_scores,
                 target_scores,
                 ship_context,
+                scalar_slots,
+                asteroid_count,
             )
 
-        assert summaries is not None
+        assert threat_summary is not None
+        assert target_summary is not None
 
         per_asteroid_outputs = self._per_asteroid_outputs
-        for slot_index, name in enumerate(self._per_asteroid_slot_names):
+        for slot_index, name in self._per_asteroid_slot_name_pairs:
             array = per_asteroid_slot_arrays[slot_index]
             per_asteroid_outputs[name] = (
                 array if array is not None else _EMPTY_F64
             )
 
         ship_outputs = self._ship_outputs
-        for slot_index, name in enumerate(self._ship_slot_names):
-            ship_outputs[name] = ship_slot_values[slot_index]
+        for slot_index, name in self._ship_slot_name_pairs:
+            ship_outputs[name] = scalar_slots[slot_index]
 
-        role_outputs: dict[NodeRole, float] = {
-            role: ship_slot_values[role_slot]
-            for role, role_slot in self._ship_role_to_slot.items()
-        }
+        role_outputs = self._role_ship_outputs
+        for role, role_slot in self._ship_role_slots:
+            role_outputs[role] = scalar_slots[role_slot]
 
         return DagExecutionResult(
             ship_outputs=ship_outputs,
             role_ship_outputs=role_outputs,
             per_asteroid_outputs=per_asteroid_outputs,
             kinematics=kinematics,
-            threat_summary=summaries[0],
-            target_summary=summaries[1],
+            threat_summary=threat_summary,
+            target_summary=target_summary,
         )
 
-    def _aggregate_per_asteroid(
+    def _ensure_summaries_populated(
         self,
-        *,
-        slot: int,
-        aggregation_kind: _AggregationKind | None,
+        sa: SituationalAwareness,
+        kinematics: AsteroidKinematicsBatch,
+        threat_scores: npt.NDArray[np.float64],
+        target_scores: npt.NDArray[np.float64],
+        ship_context: ShipContextSnapshot,
+        scalar_slots: list[float],
         asteroid_count: int,
-        summaries: tuple[
-            PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]
-        ]
-        | None,
-        fallback: float,
-    ) -> float:
-        if asteroid_count == 0 or aggregation_kind is None:
-            return fallback
-        array = self._per_asteroid_slot_arrays[slot]
-        if array is None or array.size == 0:
-            return fallback
-        if aggregation_kind == _AggregationKind.MAX:
-            return float(np.max(array))
-        if aggregation_kind == _AggregationKind.MEAN:
-            return float(np.mean(array))
-        if (
-            aggregation_kind == _AggregationKind.TARGET
-            and summaries is not None
-        ):
-            index = summaries[1].target_index
-            if 0 <= index < array.size:
-                return array.item(index)
-            return fallback
-        if (
-            aggregation_kind == _AggregationKind.THREAT
-            and summaries is not None
-        ):
-            index = summaries[0].threat_index
-            if 0 <= index < array.size:
-                return array.item(index)
-            return fallback
-        return float(np.max(array))
+    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary]:
+        if asteroid_count > 0:
+            if not self._has_threat_role_node:
+                threat_scores.fill(0.0)
+            if not self._has_target_role_node:
+                target_scores.fill(0.0)
+        threat_summary, target_summary, ship_features = (
+            self._targeting_engine.summarize(
+                sa=sa,
+                kinematics=kinematics,
+                threat_scores=threat_scores,
+                target_scores=target_scores,
+                ship_context=ship_context,
+            )
+        )
+        base = self._summary_slot_base
+        scalar_slots[base] = threat_summary.max_threat
+        scalar_slots[base + 1] = threat_summary.field_threat_norm
+        scalar_slots[base + 2] = threat_summary.threat_bearing_signed
+        scalar_slots[base + 3] = threat_summary.threat_danger_time_norm
+        scalar_slots[base + 4] = threat_summary.threat_evade_turn_signed
+        scalar_slots[base + 5] = target_summary.best_target_score
+        scalar_slots[base + 6] = target_summary.target_aim_error_norm
+        scalar_slots[base + 7] = ship_features["target_aim_error_signed"]
+        scalar_slots[base + 8] = target_summary.target_aim_align_unit
+        scalar_slots[base + 9] = target_summary.target_lead_error_signed
+        scalar_slots[base + 10] = target_summary.target_range_norm
+        scalar_slots[base + 11] = (
+            target_summary.target_in_bounds_intercept_feasibility_norm
+        )
+        return threat_summary, target_summary
 
     def _ensure_asteroid_buffers(
         self,
@@ -647,12 +680,10 @@ class FuzzyDagExecutor:
 
         threat_scores = self._threat_buffer[:asteroid_count]
         target_scores = self._target_buffer[:asteroid_count]
-        threat_scores.fill(0.0)
-        target_scores.fill(0.0)
 
         max_inputs = self._max_per_asteroid_inputs
+        current_batch = self._batch_buffer
         if max_inputs <= 0:
-            current_batch = self._batch_buffer
             if (
                 current_batch is None
                 or current_batch.shape[0] < asteroid_count
@@ -669,7 +700,6 @@ class FuzzyDagExecutor:
                 current_batch[:asteroid_count, :0],
             )
 
-        current_batch = self._batch_buffer
         if (
             current_batch is None
             or current_batch.shape[0] < asteroid_count
@@ -690,20 +720,4 @@ class FuzzyDagExecutor:
             threat_scores,
             target_scores,
             current_batch[:asteroid_count, :max_inputs],
-        )
-
-    def _build_summaries(
-        self,
-        sa: SituationalAwareness,
-        kinematics: AsteroidKinematicsBatch,
-        threat_scores: npt.NDArray[np.float64],
-        target_scores: npt.NDArray[np.float64],
-        ship_context: ShipContextSnapshot,
-    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
-        return self._targeting_engine.summarize(
-            sa=sa,
-            kinematics=kinematics,
-            threat_scores=threat_scores,
-            target_scores=target_scores,
-            ship_context=ship_context,
         )

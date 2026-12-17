@@ -739,7 +739,7 @@ def test_output_containers_are_reused_across_executions() -> None:
 
     assert result_2.per_asteroid_outputs is result_1.per_asteroid_outputs
     assert result_2.ship_outputs is result_1.ship_outputs
-    assert result_2.role_ship_outputs is not result_1.role_ship_outputs
+    assert result_2.role_ship_outputs is result_1.role_ship_outputs
     _assert_finite_1d_f64(result_2.per_asteroid_outputs["asteroid_threat"], 1)
     assert np.allclose(result_2.per_asteroid_outputs["asteroid_threat"], 0.5)
 
