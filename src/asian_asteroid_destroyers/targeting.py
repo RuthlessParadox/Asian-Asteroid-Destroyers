@@ -212,7 +212,7 @@ class _TargetingWorkspace:
         "_pair_scratch_a",
         "_pair_scratch_b",
         "_pair_scratch_c",
-        "_pair_bool_scratch",
+        "_pair_bool_scratch_a",
         "_pair_bool_scratch_b",
         "_pair_bool_scratch_c",
         "_effective_time",
@@ -262,7 +262,7 @@ class _TargetingWorkspace:
     _pair_scratch_a: npt.NDArray[np.float64]
     _pair_scratch_b: npt.NDArray[np.float64]
     _pair_scratch_c: npt.NDArray[np.float64]
-    _pair_bool_scratch: npt.NDArray[np.bool]
+    _pair_bool_scratch_a: npt.NDArray[np.bool]
     _pair_bool_scratch_b: npt.NDArray[np.bool]
     _pair_bool_scratch_c: npt.NDArray[np.bool]
 
@@ -316,7 +316,7 @@ class _TargetingWorkspace:
         self._pair_scratch_a = np.empty((cap, cap), dtype=np.float64)
         self._pair_scratch_b = np.empty((cap, cap), dtype=np.float64)
         self._pair_scratch_c = np.empty((cap, cap), dtype=np.float64)
-        self._pair_bool_scratch = np.empty((cap, cap), dtype=bool)
+        self._pair_bool_scratch_a = np.empty((cap, cap), dtype=bool)
         self._pair_bool_scratch_b = np.empty((cap, cap), dtype=bool)
         self._pair_bool_scratch_c = np.empty((cap, cap), dtype=bool)
 
@@ -424,7 +424,7 @@ class _TargetingWorkspace:
         self._pair_scratch_a = np.empty((new_cap, new_cap), dtype=np.float64)
         self._pair_scratch_b = np.empty((new_cap, new_cap), dtype=np.float64)
         self._pair_scratch_c = np.empty((new_cap, new_cap), dtype=np.float64)
-        self._pair_bool_scratch = np.empty((new_cap, new_cap), dtype=bool)
+        self._pair_bool_scratch_a = np.empty((new_cap, new_cap), dtype=bool)
         self._pair_bool_scratch_b = np.empty((new_cap, new_cap), dtype=bool)
         self._pair_bool_scratch_c = np.empty((new_cap, new_cap), dtype=bool)
 
@@ -474,7 +474,7 @@ class _TargetingWorkspace:
             pair_dx=self._pair_scratch_a[:count, :count],
             pair_dy=self._pair_scratch_b[:count, :count],
             pair_abs=self._pair_scratch_c[:count, :count],
-            pair_mask=self._pair_bool_scratch[:count, :count],
+            pair_mask=self._pair_bool_scratch_a[:count, :count],
             pair_position_mask=self._pair_bool_scratch_b[:count, :count],
             pair_negative_mask=self._pair_bool_scratch_c[:count, :count],
         )
