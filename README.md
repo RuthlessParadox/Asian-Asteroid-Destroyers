@@ -55,26 +55,29 @@ uv run scripts/evolve.py --resume "example_run"
 
 ```text
 Asian-Asteroid-Destroyers/
-├── src/
-│   ├── asian_asteroid_destroyers/
-│   │   ├── evokit/                  # Core evolutionary algorithm logic
-│   │   ├── controllers/             # Kessler controllers
-│   │   ├── infrastructure/          # Infrastructure necessary to run training
-│   │   ├── config/                  # Argument parsing
-│   │   ├── geometry/                # Geometric utilities
-│   │   ├── evaluation.py            # Evaluator for evolutionary training
-│   │   ├── chromosomes.py           # Fuzzy chromosome and related functionality
-│   │   ├── fuzzy.py                 # Fuzzy library
-│   │   ├── sa.py                    # Situational awareness for controllers
-│   │   ├── scenarios.py             # Loading scenarios from JSONs
-├── scripts/                         # Scripts to run from the terminal
 ├── assets/
-│   ├── scenarios/                   # JSONs containing lists of scenarios
-├── tests/                           # Unit and integration tests
-├── typings/                         # Type stubs for basedpyright
-├── pyproject.toml                   # Dependencies, build settings, and tool config
-├── LICENSE                          # MIT License
-└── README.md
+│   └── scenarios/
+├── scripts/
+├── src/
+│   └── asian_asteroid_destroyers/
+│       ├── chromosomes/
+│       ├── config/
+│       ├── controllers/
+│       ├── evokit/
+│       ├── geometry/
+│       ├── infrastructure/
+│       ├── json_io/
+│       ├── plotting/
+│       ├── scenarios/
+│       ├── telemetry/
+│       ├── dag_execution.py
+│       ├── evaluation.py
+│       ├── fuzzy.py
+│       ├── game_settings.py
+│       ├── sa.py
+│       └── targeting.py
+├── tests/                         
+├── pyproject.toml                 
 ```
 
 ## License
