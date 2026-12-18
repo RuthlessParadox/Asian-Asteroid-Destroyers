@@ -12,8 +12,8 @@ if TYPE_CHECKING:
     from kesslergame.state_models import GameState, ShipState, ShipView
 
 __all__ = [
-    "OpponentShipView",
     "AgentShip",
+    "OpponentShipView",
     "SituationalAwareness",
 ]
 
