@@ -15,35 +15,79 @@ __all__ = ["TSKInferenceEngine"]
 _EPSILON: Final[float] = 1e-10
 
 
-class _TriangularClause(NamedTuple):
+class _ScalarClause(NamedTuple):
     input_index: int
-    left: float
-    center: float
-    right: float
+    lower: float
+    upper: float
     inverse_left: float
     inverse_right: float
 
 
-class _TrapezoidalClause(NamedTuple):
-    input_index: int
-    left_base: float
-    left_peak: float
-    right_peak: float
-    right_base: float
-    inverse_left: float
-    inverse_right: float
-
-
-class _CompiledAntecedents(NamedTuple):
+class _CompiledScalarRule(NamedTuple):
     mask_value: float
-    triangular_clauses: tuple[_TriangularClause, ...]
-    trapezoidal_clauses: tuple[_TrapezoidalClause, ...]
-
-
-class _CompiledRule(NamedTuple):
-    antecedents: _CompiledAntecedents
+    clauses: tuple[_ScalarClause, ...]
     coefficients: tuple[float, ...]
     offset: float
+
+
+class _BatchClauseGroup(NamedTuple):
+    input_index: int
+    lower: float
+    upper: float
+    inverse_left: float
+    inverse_right: float
+    single_rule_index: int
+    rule_indices: npt.NDArray[np.intp] | None
+
+
+class _RuleMaskApplication(NamedTuple):
+    rule_index: int
+    mask_value: float
+
+
+def _consequent_dot(
+    offset: float,
+    coefficients: tuple[float, ...],
+    inputs: Sequence[float],
+) -> float:
+    coefficient_count = len(coefficients)
+    if coefficient_count == 4:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+            + coefficients[3] * inputs[3]
+        )
+    if coefficient_count == 5:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+            + coefficients[3] * inputs[3]
+            + coefficients[4] * inputs[4]
+        )
+    if coefficient_count == 3:
+        return (
+            offset
+            + coefficients[0] * inputs[0]
+            + coefficients[1] * inputs[1]
+            + coefficients[2] * inputs[2]
+        )
+    if coefficient_count == 2:
+        return (
+            offset + coefficients[0] * inputs[0] + coefficients[1] * inputs[1]
+        )
+    if coefficient_count == 1:
+        return offset + coefficients[0] * inputs[0]
+    if coefficient_count == 0:
+        return offset
+
+    total = offset
+    for index in range(coefficient_count):
+        total += coefficients[index] * inputs[index]
+    return total
 
 
 class TSKInferenceEngine:
@@ -57,11 +101,18 @@ class TSKInferenceEngine:
         "_coefficients",
         "_offsets",
         "_activation_masks",
-        "_compiled_rules",
+        "_scalar_rules",
+        "_active_rules_count",
+        "_batch_clause_groups",
+        "_rule_mask_applications",
         "_active_coefficient_matrix",
         "_active_offsets",
-        "_scratch_1d",
-        "_weighted_scratch",
+        "_scratch_clause",
+        "_scratch_rise",
+        "_scratch_fall",
+        "_scratch_out",
+        "_firing_scratch",
+        "_consequent_scratch",
     )
 
     _rules_count: Final[int]
@@ -76,12 +127,19 @@ class TSKInferenceEngine:
     _offsets: Final[npt.NDArray[np.float64]]
     _activation_masks: Final[npt.NDArray[np.float64]]
 
-    _compiled_rules: Final[tuple[_CompiledRule, ...]]
+    _scalar_rules: Final[tuple[_CompiledScalarRule, ...]]
+    _active_rules_count: Final[int]
+    _batch_clause_groups: Final[tuple[_BatchClauseGroup, ...]]
+    _rule_mask_applications: Final[tuple[_RuleMaskApplication, ...]]
     _active_coefficient_matrix: Final[npt.NDArray[np.float64]]
     _active_offsets: Final[npt.NDArray[np.float64]]
 
-    _scratch_1d: npt.NDArray[np.float64]
-    _weighted_scratch: npt.NDArray[np.float64]
+    _scratch_clause: npt.NDArray[np.float64]
+    _scratch_rise: npt.NDArray[np.float64]
+    _scratch_fall: npt.NDArray[np.float64]
+    _scratch_out: npt.NDArray[np.float64]
+    _firing_scratch: npt.NDArray[np.float64]
+    _consequent_scratch: npt.NDArray[np.float64]
 
     def __init__(
         self,
@@ -115,13 +173,21 @@ class TSKInferenceEngine:
         self._activation_masks = activation_masks
 
         (
-            self._compiled_rules,
+            scalar_rules,
+            self._batch_clause_groups,
+            self._rule_mask_applications,
             self._active_coefficient_matrix,
             self._active_offsets,
         ) = self._compile_rules()
+        self._scalar_rules = scalar_rules
+        self._active_rules_count = len(scalar_rules)
 
-        self._scratch_1d = np.empty(0, dtype=np.float64)
-        self._weighted_scratch = np.empty((0, 0), dtype=np.float64)
+        self._scratch_clause = np.empty(0, dtype=np.float64)
+        self._scratch_rise = np.empty(0, dtype=np.float64)
+        self._scratch_fall = np.empty(0, dtype=np.float64)
+        self._scratch_out = np.empty(0, dtype=np.float64)
+        self._firing_scratch = np.empty((0, 0), dtype=np.float64)
+        self._consequent_scratch = np.empty((0, 0), dtype=np.float64)
 
     @property
     def rules_count(self) -> int:
@@ -138,36 +204,41 @@ class TSKInferenceEngine:
     ) -> float:
         """Evaluates a single input vector of length `inputs_count`."""
         input_count = self._inputs_count
-        if len(inputs) != input_count:
+        actual_count = len(inputs)
+        if actual_count != input_count:
             raise ValueError(
                 f"Expected input sequence of length {input_count}, "
-                + f"got length {len(inputs)}."
+                + f"got length {actual_count}."
             )
-        if self._rules_count == 0 or not self._compiled_rules:
+
+        scalar_rules = self._scalar_rules
+        if not scalar_rules:
             return fallback_default
 
         weighted_sum = 0.0
         total_weight = 0.0
 
-        for rule in self._compiled_rules:
-            antecedents = rule.antecedents
+        for (
+            mask_value,
+            clauses,
+            coefficients,
+            offset,
+        ) in scalar_rules:
             firing = 1.0
-
             for (
                 input_index,
-                left,
-                _center,
-                right,
+                lower,
+                upper,
                 inverse_left,
                 inverse_right,
-            ) in antecedents.triangular_clauses:
+            ) in clauses:
                 x = inputs[input_index]
-                if x <= left or x >= right:
+                if x <= lower or x >= upper:
                     firing = 0.0
                     break
-                rise = (x - left) * inverse_left
-                fall = (right - x) * inverse_right
-                membership = min(rise, fall)
+                rise = (x - lower) * inverse_left
+                fall = (upper - x) * inverse_right
+                membership = rise if rise < fall else fall
                 if membership <= 0.0:
                     firing = 0.0
                     break
@@ -177,37 +248,8 @@ class TSKInferenceEngine:
             if firing == 0.0:
                 continue
 
-            for (
-                input_index,
-                left_base,
-                _left_peak,
-                _right_peak,
-                right_base,
-                inverse_left,
-                inverse_right,
-            ) in antecedents.trapezoidal_clauses:
-                x = inputs[input_index]
-                if x <= left_base or x >= right_base:
-                    firing = 0.0
-                    break
-                rise = (x - left_base) * inverse_left
-                fall = (right_base - x) * inverse_right
-                membership = min(rise, 1.0, fall)
-                if membership <= 0.0:
-                    firing = 0.0
-                    break
-                if membership < 1.0:
-                    firing *= membership
-
-            if firing == 0.0:
-                continue
-
-            strength = firing * antecedents.mask_value
-            consequent = rule.offset + sum(
-                coefficient * value
-                for coefficient, value in zip(rule.coefficients, inputs)
-            )
-
+            strength = firing * mask_value
+            consequent = _consequent_dot(offset, coefficients, inputs)
             weighted_sum += strength * consequent
             total_weight += strength
 
@@ -233,11 +275,7 @@ class TSKInferenceEngine:
             )
 
         batch_size = batch_array.shape[0]
-        if (
-            batch_size == 0
-            or self._rules_count == 0
-            or not self._compiled_rules
-        ):
+        if batch_size == 0 or self._active_rules_count == 0:
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
         return self._infer_batch_unchecked(
@@ -256,11 +294,18 @@ class TSKInferenceEngine:
     def _compile_rules(
         self,
     ) -> tuple[
-        tuple[_CompiledRule, ...],
+        tuple[_CompiledScalarRule, ...],
+        tuple[_BatchClauseGroup, ...],
+        tuple[_RuleMaskApplication, ...],
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
     ]:
-        compiled_rules: list[_CompiledRule] = []
+        scalar_rules: list[_CompiledScalarRule] = []
+        clause_to_rules: dict[
+            tuple[int, float, float, float, float],
+            list[int],
+        ] = {}
+        mask_applications: list[_RuleMaskApplication] = []
         active_coefficient_rows: list[list[float]] = []
         active_offsets_list: list[float] = []
 
@@ -286,14 +331,13 @@ class TSKInferenceEngine:
             self._activation_masks.tolist()
         )
 
+        active_rule_index = 0
         for rule_index in range(self._rules_count):
             mask_value = masks_list[rule_index]
             if mask_value == 0.0:
                 continue
 
-            triangular_clauses: list[_TriangularClause] = []
-            trapezoidal_clauses: list[_TrapezoidalClause] = []
-
+            clauses: list[_ScalarClause] = []
             rule_map = antecedent_map_rows[rule_index]
             rule_active = antecedent_active_rows[rule_index]
 
@@ -307,60 +351,90 @@ class TSKInferenceEngine:
                 param = membership_function_params[membership_function_index]
 
                 if membership_function_type == 0:
-                    left = param[0]
+                    lower = param[0]
                     center = param[1]
-                    right = param[2]
-                    triangular_clauses.append(
-                        _TriangularClause(
-                            input_index=input_index,
-                            left=left,
-                            center=center,
-                            right=right,
-                            inverse_left=(1.0 / max(center - left, _EPSILON)),
-                            inverse_right=(
-                                1.0 / max(right - center, _EPSILON)
-                            ),
-                        )
-                    )
+                    upper = param[2]
+                    inverse_left = 1.0 / max(center - lower, _EPSILON)
+                    inverse_right = 1.0 / max(upper - center, _EPSILON)
                 elif membership_function_type == 1:
-                    left_base = param[0]
+                    lower = param[0]
                     left_peak = param[1]
                     right_peak = param[2]
-                    right_base = param[3]
-                    trapezoidal_clauses.append(
-                        _TrapezoidalClause(
-                            input_index=input_index,
-                            left_base=left_base,
-                            left_peak=left_peak,
-                            right_peak=right_peak,
-                            right_base=right_base,
-                            inverse_left=(
-                                1.0 / max(left_peak - left_base, _EPSILON)
-                            ),
-                            inverse_right=(
-                                1.0 / max(right_base - right_peak, _EPSILON)
-                            ),
-                        )
-                    )
+                    upper = param[3]
+                    inverse_left = 1.0 / max(left_peak - lower, _EPSILON)
+                    inverse_right = 1.0 / max(upper - right_peak, _EPSILON)
                 else:
                     raise ValueError("unknown membership function type")
+
+                clause_key = (
+                    input_index,
+                    lower,
+                    upper,
+                    inverse_left,
+                    inverse_right,
+                )
+                clauses.append(
+                    _ScalarClause(
+                        input_index=input_index,
+                        lower=lower,
+                        upper=upper,
+                        inverse_left=inverse_left,
+                        inverse_right=inverse_right,
+                    )
+                )
+                clause_to_rules.setdefault(clause_key, []).append(
+                    active_rule_index
+                )
 
             rule_coefficients = coefficient_rows[rule_index]
             rule_offset = offsets_list[rule_index]
 
-            compiled_rules.append(
-                _CompiledRule(
-                    antecedents=_CompiledAntecedents(
-                        mask_value=mask_value,
-                        triangular_clauses=tuple(triangular_clauses),
-                        trapezoidal_clauses=tuple(trapezoidal_clauses),
-                    ),
+            scalar_rules.append(
+                _CompiledScalarRule(
+                    mask_value=mask_value,
+                    clauses=tuple(clauses),
                     coefficients=tuple(rule_coefficients),
                     offset=rule_offset,
                 )
             )
+            if mask_value != 1.0:
+                mask_applications.append(
+                    _RuleMaskApplication(
+                        rule_index=active_rule_index,
+                        mask_value=mask_value,
+                    )
+                )
+
             active_coefficient_rows.append(rule_coefficients)
             active_offsets_list.append(rule_offset)
+            active_rule_index += 1
+
+        batch_clause_groups: list[_BatchClauseGroup] = []
+        for key, rule_indices in clause_to_rules.items():
+            if len(rule_indices) == 1:
+                batch_clause_groups.append(
+                    _BatchClauseGroup(
+                        input_index=key[0],
+                        lower=key[1],
+                        upper=key[2],
+                        inverse_left=key[3],
+                        inverse_right=key[4],
+                        single_rule_index=rule_indices[0],
+                        rule_indices=None,
+                    )
+                )
+            else:
+                batch_clause_groups.append(
+                    _BatchClauseGroup(
+                        input_index=key[0],
+                        lower=key[1],
+                        upper=key[2],
+                        inverse_left=key[3],
+                        inverse_right=key[4],
+                        single_rule_index=-1,
+                        rule_indices=np.asarray(rule_indices, dtype=np.intp),
+                    )
+                )
 
         if active_coefficient_rows:
             active_coefficient_matrix = np.ascontiguousarray(
@@ -374,7 +448,13 @@ class TSKInferenceEngine:
             )
             active_offsets = np.empty(0, dtype=np.float64)
 
-        return tuple(compiled_rules), active_coefficient_matrix, active_offsets
+        return (
+            tuple(scalar_rules),
+            tuple(batch_clause_groups),
+            tuple(mask_applications),
+            active_coefficient_matrix,
+            active_offsets,
+        )
 
     def _infer_batch_unchecked(
         self,
@@ -382,89 +462,47 @@ class TSKInferenceEngine:
         batch_size: int,
         fallback_default: float = 0.0,
     ) -> npt.NDArray[np.float64]:
-        active_rules = self._compiled_rules
-        active_rule_count = len(active_rules)
-        if batch_size == 0 or self._rules_count == 0 or active_rule_count == 0:
+        active_rule_count = self._active_rules_count
+        if batch_size == 0 or active_rule_count == 0:
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        firing_matrix = np.ones(
-            (batch_size, active_rule_count),
-            dtype=np.float64,
-        )
-        clause_scratch = self._get_scratch_1d(batch_size)
+        firing_matrix = self._get_firing_scratch(batch_size, active_rule_count)
+        firing_matrix.fill(1.0)
 
-        for rule_index, rule in enumerate(active_rules):
-            antecedents = rule.antecedents
-            destination = firing_matrix[:, rule_index]
-            initialized = False
+        clause_buffer = self._get_scratch_clause(batch_size)
+        rise_buffer = self._get_scratch_rise(batch_size)
+        fall_buffer = self._get_scratch_fall(batch_size)
 
-            for (
-                input_index,
-                left,
-                _center,
-                right,
-                inverse_left,
-                inverse_right,
-            ) in antecedents.triangular_clauses:
-                x_column = batch_array[:, input_index]
-                if not initialized:
-                    self._evaluate_triangular_into_output(
-                        x_column,
-                        left,
-                        right,
-                        inverse_left,
-                        inverse_right,
-                        destination,
-                    )
-                    initialized = True
-                else:
-                    self._evaluate_triangular_into_output(
-                        x_column,
-                        left,
-                        right,
-                        inverse_left,
-                        inverse_right,
-                        clause_scratch,
-                    )
-                    destination *= clause_scratch
+        subtract = np.subtract
+        minimum = np.minimum
+        maximum = np.maximum
 
-            for (
-                input_index,
-                left_base,
-                _left_peak,
-                _right_peak,
-                right_base,
-                inverse_left,
-                inverse_right,
-            ) in antecedents.trapezoidal_clauses:
-                x_column = batch_array[:, input_index]
-                if not initialized:
-                    self._evaluate_trapezoidal_into_output(
-                        x_column,
-                        left_base,
-                        right_base,
-                        inverse_left,
-                        inverse_right,
-                        destination,
-                    )
-                    initialized = True
-                else:
-                    self._evaluate_trapezoidal_into_output(
-                        x_column,
-                        left_base,
-                        right_base,
-                        inverse_left,
-                        inverse_right,
-                        clause_scratch,
-                    )
-                    destination *= clause_scratch
+        for (
+            input_index,
+            lower,
+            upper,
+            inverse_left,
+            inverse_right,
+            single_rule_index,
+            rule_indices,
+        ) in self._batch_clause_groups:
+            x_column = batch_array[:, input_index]
+            _ = subtract(x_column, lower, out=rise_buffer)
+            rise_buffer *= inverse_left
+            _ = subtract(upper, x_column, out=fall_buffer)
+            fall_buffer *= inverse_right
+            _ = minimum(rise_buffer, fall_buffer, out=clause_buffer)
+            _ = maximum(clause_buffer, 0.0, out=clause_buffer)
+            _ = minimum(clause_buffer, 1.0, out=clause_buffer)
 
-            if not initialized:
-                destination.fill(1.0)
+            if rule_indices is None:
+                firing_matrix[:, single_rule_index] *= clause_buffer
+            else:
+                firing_matrix[:, rule_indices] *= clause_buffer[:, None]
 
-            mask_value = antecedents.mask_value
-            if mask_value != 1.0:
-                destination *= mask_value
+        if self._rule_mask_applications:
+            for rule_index, mask_value in self._rule_mask_applications:
+                firing_matrix[:, rule_index] *= mask_value
 
         total_weights: npt.NDArray[  # pyright: ignore[reportAny]
             np.float64
@@ -475,69 +513,74 @@ class TSKInferenceEngine:
         if not np.any(active_mask):
             return np.full(batch_size, fallback_default, dtype=np.float64)
 
-        consequents = (
-            batch_array @ self._active_coefficient_matrix
-            + self._active_offsets[np.newaxis, :]
-        )
-
-        weighted_buffer = self._get_weighted_scratch(
+        consequents = self._get_consequent_scratch(
             batch_size,
             active_rule_count,
         )
-        _ = np.multiply(firing_matrix, consequents, out=weighted_buffer)
+        _ = np.matmul(
+            batch_array,
+            self._active_coefficient_matrix,
+            out=consequents,
+        )
+        consequents += self._active_offsets
+        consequents *= firing_matrix
+
         weighted_sums: npt.NDArray[  # pyright: ignore[reportAny]
             np.float64
-        ] = np.sum(weighted_buffer, axis=1)
-        safe_weights = np.where(active_mask, total_weights, 1.0)
-        return np.where(
-            active_mask,
-            weighted_sums / safe_weights,
-            fallback_default,
+        ] = np.sum(consequents, axis=1)
+
+        out = self._get_scratch_out(batch_size)
+        out.fill(fallback_default)
+        _ = np.divide(
+            weighted_sums,
+            total_weights,
+            out=out,
+            where=active_mask,
         )
+        return out
 
-    def _get_scratch_1d(self, size: int) -> npt.NDArray[np.float64]:
-        if self._scratch_1d.shape[0] < size:
-            self._scratch_1d = np.empty(size, dtype=np.float64)
-        return self._scratch_1d[:size]
+    def _get_scratch_clause(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_clause.shape[0] < size:
+            self._scratch_clause = np.empty(size, dtype=np.float64)
+        return self._scratch_clause[:size]
 
-    def _get_weighted_scratch(
+    def _get_scratch_rise(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_rise.shape[0] < size:
+            self._scratch_rise = np.empty(size, dtype=np.float64)
+        return self._scratch_rise[:size]
+
+    def _get_scratch_fall(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_fall.shape[0] < size:
+            self._scratch_fall = np.empty(size, dtype=np.float64)
+        return self._scratch_fall[:size]
+
+    def _get_scratch_out(self, size: int) -> npt.NDArray[np.float64]:
+        if self._scratch_out.shape[0] < size:
+            self._scratch_out = np.empty(size, dtype=np.float64)
+        return self._scratch_out[:size]
+
+    def _get_firing_scratch(
         self,
         batch_size: int,
         active_rules_count: int,
     ) -> npt.NDArray[np.float64]:
-        rows, columns = self._weighted_scratch.shape
+        rows, columns = self._firing_scratch.shape
         if rows < batch_size or columns < active_rules_count:
-            self._weighted_scratch = np.empty(
+            self._firing_scratch = np.empty(
                 (max(rows, batch_size), max(columns, active_rules_count)),
                 dtype=np.float64,
             )
-        return self._weighted_scratch[:batch_size, :active_rules_count]
+        return self._firing_scratch[:batch_size, :active_rules_count]
 
-    @staticmethod
-    def _evaluate_triangular_into_output(
-        x_column: npt.NDArray[np.float64],
-        left: float,
-        right: float,
-        inverse_left: float,
-        inverse_right: float,
-        output: npt.NDArray[np.float64],
-    ) -> None:
-        rise_slope = (x_column - left) * inverse_left
-        fall_slope = (right - x_column) * inverse_right
-        _ = np.minimum(rise_slope, fall_slope, out=output)
-        _ = np.clip(output, 0.0, 1.0, out=output)
-
-    @staticmethod
-    def _evaluate_trapezoidal_into_output(
-        x_column: npt.NDArray[np.float64],
-        left_base: float,
-        right_base: float,
-        inverse_left: float,
-        inverse_right: float,
-        output: npt.NDArray[np.float64],
-    ) -> None:
-        rise_slope = (x_column - left_base) * inverse_left
-        fall_slope = (right_base - x_column) * inverse_right
-        _ = np.minimum(rise_slope, 1.0, out=output)
-        _ = np.minimum(output, fall_slope, out=output)
-        _ = np.clip(output, 0.0, 1.0, out=output)
+    def _get_consequent_scratch(
+        self,
+        batch_size: int,
+        active_rules_count: int,
+    ) -> npt.NDArray[np.float64]:
+        rows, columns = self._consequent_scratch.shape
+        if rows < batch_size or columns < active_rules_count:
+            self._consequent_scratch = np.empty(
+                (max(rows, batch_size), max(columns, active_rules_count)),
+                dtype=np.float64,
+            )
+        return self._consequent_scratch[:batch_size, :active_rules_count]
