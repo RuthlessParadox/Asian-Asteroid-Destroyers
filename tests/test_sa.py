@@ -37,12 +37,6 @@ _RADIUS_VALUE = st.floats(
     allow_nan=False,
     allow_infinity=False,
 )
-_ANGLE_DEGREES = st.floats(
-    min_value=-360.0,
-    max_value=360.0,
-    allow_nan=False,
-    allow_infinity=False,
-)
 
 
 def _make_ship_data(
@@ -209,6 +203,9 @@ class TestSituationalAwareness:
         assert sa.map_diagonal_length == 0.0
         assert sa.size_ratio_threshold == 2.0
         assert sa.red_ships == []
+        assert sa.asteroid_count == 0
+        assert sa.bullet_count == 0
+        assert sa.mine_count == 0
         assert sa.asteroid_positions.shape == (0, 2)
         assert sa.asteroid_velocities.shape == (0, 2)
         assert sa.asteroid_sizes.shape == (0,)
@@ -217,11 +214,12 @@ class TestSituationalAwareness:
         assert sa.bullet_velocities.shape == (0, 2)
         assert sa.bullet_headings.shape == (0,)
         assert sa.mine_positions.shape == (0, 2)
+        assert sa.mine_masses.shape == (0,)
         assert sa.mine_fuse_times.shape == (0,)
         assert sa.mine_remaining_times.shape == (0,)
-        assert len(sa.agent_ship.asteroids) == 0
-        assert len(sa.agent_ship.bullets) == 0
-        assert len(sa.agent_ship.mines) == 0
+        assert sa.agent_ship.asteroid_count == 0
+        assert sa.agent_ship.bullet_count == 0
+        assert sa.agent_ship.mine_count == 0
 
     def test_growth_and_shrinkage_avoids_stale_tail_entities(self) -> None:
         sa = SituationalAwareness(initial_capacity=1)
@@ -244,6 +242,7 @@ class TestSituationalAwareness:
         grown_mines = [
             _make_mine_data(
                 position=(float(i), float(i)),
+                mass=2.0 + float(i),
                 fuse_time=5.0 + float(i),
                 remaining_time=2.0 + float(i),
             )
@@ -266,12 +265,21 @@ class TestSituationalAwareness:
         assert sa.map_diagonal_length == pytest.approx(
             math.hypot(600.0, 800.0)
         )
+        assert sa.asteroid_count == 6
+        assert sa.bullet_count == 5
+        assert sa.mine_count == 4
         assert sa.asteroid_positions.shape == (6, 2)
         assert sa.bullet_headings.shape == (5,)
-        assert sa.mine_fuse_times.shape == (4,)
-        assert len(sa.agent_ship.asteroids) == 6
-        assert len(sa.agent_ship.bullets) == 5
-        assert len(sa.agent_ship.mines) == 4
+        assert sa.mine_masses.tolist() == pytest.approx([2.0, 3.0, 4.0, 5.0])
+        assert sa.mine_fuse_times.tolist() == pytest.approx(
+            [5.0, 6.0, 7.0, 8.0]
+        )
+        assert sa.mine_remaining_times.tolist() == pytest.approx(
+            [2.0, 3.0, 4.0, 5.0]
+        )
+        assert sa.agent_ship.asteroid_count == 6
+        assert sa.agent_ship.bullet_count == 5
+        assert sa.agent_ship.mine_count == 4
 
         shrunk_game_state = _make_game_state(
             ships=[ship_data],
@@ -293,15 +301,18 @@ class TestSituationalAwareness:
         assert sa.map_diagonal_length == pytest.approx(
             math.hypot(600.0, 800.0)
         )
+        assert sa.asteroid_count == 1
+        assert sa.bullet_count == 0
+        assert sa.mine_count == 0
         assert sa.asteroid_positions.shape == (1, 2)
         assert sa.asteroid_positions[0, 0] == pytest.approx(123.0)
         assert sa.asteroid_positions[0, 1] == pytest.approx(45.0)
         assert sa.asteroid_sizes.tolist() == [2]
         assert sa.bullet_headings.shape == (0,)
-        assert sa.mine_fuse_times.shape == (0,)
-        assert len(sa.agent_ship.asteroids) == 1
-        assert len(sa.agent_ship.bullets) == 0
-        assert len(sa.agent_ship.mines) == 0
+        assert sa.mine_positions.shape == (0, 2)
+        assert sa.agent_ship.asteroid_count == 1
+        assert sa.agent_ship.bullet_count == 0
+        assert sa.agent_ship.mine_count == 0
 
     def test_red_ships_filters_own_ship_and_clears_when_alone(self) -> None:
         sa = SituationalAwareness()
@@ -357,86 +368,6 @@ class TestSituationalAwareness:
         assert sa.red_ships == []
 
 
-class TestVirtualViewSequenceAndViews:
-    def test_sequence_indexing_iteration_and_bounds(self) -> None:
-        sa = SituationalAwareness()
-        ship_data = _make_ship_data(position=(0.0, 0.0))
-        ship_state = ShipState(ship_data)
-        asteroids = [
-            _make_asteroid_data(
-                position=(10.0, 0.0),
-                velocity=(0.0, 10.0),
-                size=1,
-                radius=5.0,
-            ),
-            _make_asteroid_data(
-                position=(0.0, 20.0),
-                velocity=(-5.0, 0.0),
-                size=3,
-                radius=15.0,
-            ),
-        ]
-        bullets = [
-            _make_bullet_data(position=(5.0, 0.0), heading=0.0),
-        ]
-        mines = [
-            _make_mine_data(
-                position=(0.0, 10.0),
-                fuse_time=4.0,
-                remaining_time=1.5,
-            ),
-        ]
-
-        sa.update(
-            ship_state,
-            _make_game_state(
-                ships=[ship_data],
-                asteroids=asteroids,
-                bullets=bullets,
-                mines=mines,
-            ),
-        )
-
-        asteroid_sequence = sa.agent_ship.asteroids
-        assert len(asteroid_sequence) == 2
-        assert asteroid_sequence[0].index == 0
-        assert asteroid_sequence[0].position == pytest.approx((10.0, 0.0))
-        assert asteroid_sequence[0].velocity == pytest.approx((0.0, 10.0))
-        assert asteroid_sequence[0].size == 1
-        assert asteroid_sequence[0].radius == pytest.approx(5.0)
-        assert asteroid_sequence[0].distance == pytest.approx(10.0)
-        assert asteroid_sequence[0].bearing == pytest.approx(0.0)
-        assert asteroid_sequence[0].speed == pytest.approx(10.0)
-        assert asteroid_sequence[0].heading == pytest.approx(90.0)
-
-        assert asteroid_sequence[-1].index == 1
-        assert asteroid_sequence[-1].position == pytest.approx((0.0, 20.0))
-        assert asteroid_sequence[-1].bearing == pytest.approx(90.0)
-
-        iterated = list(asteroid_sequence)
-        assert [item.index for item in iterated] == [0, 1]
-
-        with pytest.raises(IndexError):
-            _ = asteroid_sequence[2]
-        with pytest.raises(IndexError):
-            _ = asteroid_sequence[-3]
-
-        bullet_view = sa.agent_ship.bullets[0]
-        assert bullet_view.index == 0
-        assert bullet_view.position == pytest.approx((5.0, 0.0))
-        assert bullet_view.heading == pytest.approx(0.0)
-        assert bullet_view.distance == pytest.approx(5.0)
-        assert bullet_view.bearing == pytest.approx(0.0)
-
-        mine_view = sa.agent_ship.mines[0]
-        assert mine_view.index == 0
-        assert mine_view.position == pytest.approx((0.0, 10.0))
-        assert mine_view.fuse_time == pytest.approx(4.0)
-        assert mine_view.remaining_time == pytest.approx(1.5)
-        assert mine_view.distance == pytest.approx(10.0)
-        assert mine_view.bearing == pytest.approx(90.0)
-
-
 class TestAgentShip:
     def test_turn_rate_and_acceleration_across_frames_and_wrap(self) -> None:
         sa = SituationalAwareness()
@@ -474,8 +405,7 @@ class TestAgentShip:
             ship_state,
             _make_game_state(ships=[ship_with_20_bullets], asteroids=[]),
         )
-        ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
-        assert math.isinf(ratio) and ratio > 0
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == math.inf
 
         asteroids = [
             _make_asteroid_data(size=1),
@@ -510,70 +440,100 @@ class TestAgentShip:
                 asteroids=asteroids,
             ),
         )
-        unlimited_ratio = sa.agent_ship.bullet_asteroid_equivalent_ratio
-        assert math.isinf(unlimited_ratio) and unlimited_ratio > 0
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == math.inf
 
-    def test_within_radius_and_nearest_n_queries(self) -> None:
+    def test_within_radius_and_nearest_n_indices(self) -> None:
         sa = SituationalAwareness()
         ship_data = _make_ship_data(position=(0.0, 0.0))
         ship_state = ShipState(ship_data)
 
         asteroids = [
-            _make_asteroid_data(position=(30.0, 0.0), size=1),  # dist 30
-            _make_asteroid_data(position=(10.0, 0.0), size=2),  # dist 10
-            _make_asteroid_data(position=(0.0, 20.0), size=3),  # dist 20
+            _make_asteroid_data(position=(30.0, 0.0), size=1),
+            _make_asteroid_data(position=(10.0, 0.0), size=2),
+            _make_asteroid_data(position=(0.0, 20.0), size=3),
         ]
         sa.update(
             ship_state,
             _make_game_state(ships=[ship_data], asteroids=asteroids),
         )
 
-        within_20 = sa.agent_ship.within_radius(20.0)
-        assert [asteroid.distance for asteroid in within_20] == pytest.approx(
-            [10.0]
+        within_20 = sa.agent_ship.within_radius_indices(20.0)
+        assert within_20.tolist() == [1]
+
+        assert sa.agent_ship.nearest_n_asteroid_indices(0).size == 0
+        assert sa.agent_ship.nearest_n_asteroid_indices(-2).size == 0
+
+        nearest_two = sa.agent_ship.nearest_n_asteroid_indices(2)
+        assert nearest_two.tolist() == [1, 2]
+        assert sa.agent_ship.distances[nearest_two].tolist() == pytest.approx(
+            [10.0, 20.0]
         )
 
-        assert sa.agent_ship.nearest_n_asteroids(0) == []
-        assert sa.agent_ship.nearest_n_asteroids(-2) == []
+        nearest_all = sa.agent_ship.nearest_n_asteroid_indices(10)
+        assert nearest_all.tolist() == [1, 2, 0]
 
-        nearest_two = sa.agent_ship.nearest_n_asteroids(2)
-        assert [
-            asteroid.distance for asteroid in nearest_two
-        ] == pytest.approx([10.0, 20.0])
+    def test_top_k_growth_preserves_copied_indices(self) -> None:
+        sa = SituationalAwareness()
+        ship_data = _make_ship_data(position=(0.0, 0.0))
+        ship_state = ShipState(ship_data)
 
-        nearest_all = sa.agent_ship.nearest_n_asteroids(10)
-        assert [
-            asteroid.distance for asteroid in nearest_all
-        ] == pytest.approx([10.0, 20.0, 30.0])
+        asteroids = [
+            _make_asteroid_data(position=(40.0, 0.0)),
+            _make_asteroid_data(position=(10.0, 0.0)),
+            _make_asteroid_data(position=(30.0, 0.0)),
+            _make_asteroid_data(position=(20.0, 0.0)),
+        ]
+        sa.update(
+            ship_state,
+            _make_game_state(ships=[ship_data], asteroids=asteroids),
+        )
 
-    def test_toroidal_wrapping_queries(self) -> None:
+        first = sa.agent_ship.nearest_n_asteroid_indices(1)
+        assert first.tolist() == [1]
+        retained_copy = first.copy()
+
+        third = sa.agent_ship.nearest_n_asteroid_indices(3)
+        assert third.tolist() == [1, 3, 2]
+        assert retained_copy.tolist() == [1]
+
+    def test_toroidal_wrapping_queries_and_half_map_boundary(self) -> None:
         sa = SituationalAwareness()
         ship_data = _make_ship_data(position=(20.0, 200.0))
         ship_state = ShipState(ship_data)
 
-        wrapped_asteroid = _make_asteroid_data(
-            position=(990.0, 200.0),
-            radius=5.0,
-        )
+        asteroids = [
+            _make_asteroid_data(position=(990.0, 200.0), radius=5.0),
+            _make_asteroid_data(position=(520.0, 200.0), radius=5.0),
+        ]
         sa.update(
             ship_state,
             _make_game_state(
                 ships=[ship_data],
-                asteroids=[wrapped_asteroid],
+                asteroids=asteroids,
                 map_size=(1000, 800),
             ),
         )
 
-        view = sa.agent_ship.asteroids[0]
-        assert view.distance == pytest.approx(970.0)
-        assert view.position_wrap == pytest.approx((-10.0, 200.0))
-        assert view.distance_wrap == pytest.approx(30.0)
-        assert view.bearing_wrap == pytest.approx(180.0)
-        assert len(sa.agent_ship.within_radius(50.0)) == 0
-        assert len(sa.agent_ship.within_radius_wrapper(50.0)) == 1
-        assert len(sa.agent_ship.nearest_n_asteroids_wrapped(1)) == 1
+        assert sa.agent_ship.distances[0] == pytest.approx(970.0)
+        assert sa.agent_ship.positions_wrap[  # pyright: ignore[reportAny]
+            0
+        ].tolist() == pytest.approx([-10.0, 200.0])
+        assert sa.agent_ship.positions_wrap[  # pyright: ignore[reportAny]
+            1
+        ].tolist() == pytest.approx([520.0, 200.0])
+        assert sa.agent_ship.distances_wrap[0] == pytest.approx(30.0)
+        assert sa.agent_ship.bearings_wrap[0] == pytest.approx(180.0)
+        assert sa.agent_ship.within_radius_indices(50.0).size == 0
+        assert sa.agent_ship.within_radius_wrapped_indices(50.0).tolist() == [
+            0
+        ]
+        assert sa.agent_ship.nearest_n_asteroid_wrapped_indices(
+            1
+        ).tolist() == [0]
 
-    def test_tti_and_soonest_impact_n_asteroids(self) -> None:
+    def test_tti_and_soonest_impact_n_asteroid_indices_edge_cases(
+        self,
+    ) -> None:
         sa = SituationalAwareness()
         ship_data = _make_ship_data(
             position=(0.0, 0.0),
@@ -581,6 +541,32 @@ class TestAgentShip:
             radius=10.0,
         )
         ship_state = ShipState(ship_data)
+
+        sa.update(
+            ship_state,
+            _make_game_state(ships=[ship_data], asteroids=[]),
+        )
+        assert sa.agent_ship.ttis.size == 0
+        assert sa.agent_ship.soonest_impact_n_asteroid_indices(3).size == 0
+
+        receding = [
+            _make_asteroid_data(
+                position=(100.0, 0.0),
+                velocity=(20.0, 0.0),
+                radius=10.0,
+            ),
+            _make_asteroid_data(
+                position=(0.0, 120.0),
+                velocity=(0.0, 30.0),
+                radius=10.0,
+            ),
+        ]
+        sa.update(
+            ship_state,
+            _make_game_state(ships=[ship_data], asteroids=receding),
+        )
+        assert np.all(np.isnan(sa.agent_ship.ttis))
+        assert sa.agent_ship.soonest_impact_n_asteroid_indices(2).size == 0
 
         asteroids = [
             _make_asteroid_data(
@@ -609,15 +595,19 @@ class TestAgentShip:
             _make_game_state(ships=[ship_data], asteroids=asteroids),
         )
 
-        views = sa.agent_ship.asteroids
-        assert views[0].tti == pytest.approx(100.0 / 30.0)
-        assert views[1].tti == pytest.approx(0.0)
-        assert views[2].tti is None
-        assert views[3].tti == pytest.approx(3.0)
+        ttis = sa.agent_ship.ttis
+        assert ttis.item(0) == pytest.approx(100.0 / 30.0)
+        assert ttis.item(1) == pytest.approx(0.0)
+        assert math.isnan(ttis.item(2))
+        assert ttis.item(3) == pytest.approx(3.0)
 
-        soonest_two = sa.agent_ship.soonest_impact_n_asteroids(2)
-        assert [item.tti for item in soonest_two] == pytest.approx([0.0, 3.0])
-        assert sa.agent_ship.soonest_impact_n_asteroids(0) == []
+        soonest_two = sa.agent_ship.soonest_impact_n_asteroid_indices(2)
+        assert soonest_two.tolist() == [1, 3]
+        assert ttis[soonest_two].tolist() == pytest.approx([0.0, 3.0])
+        assert sa.agent_ship.soonest_impact_n_asteroid_indices(0).size == 0
+
+        soonest_all_valid = sa.agent_ship.soonest_impact_n_asteroid_indices(10)
+        assert soonest_all_valid.tolist() == [1, 3, 0]
 
     def test_caches_invalidate_on_subsequent_update(self) -> None:
         sa = SituationalAwareness()
@@ -628,19 +618,27 @@ class TestAgentShip:
             ships=[ship_data],
             asteroids=[
                 _make_asteroid_data(
-                    position=(100.0, 0.0),
+                    position=(990.0, 0.0),
                     velocity=(-10.0, 0.0),
                     radius=5.0,
                 )
             ],
             bullets=[_make_bullet_data(position=(10.0, 0.0))],
             mines=[_make_mine_data(position=(20.0, 0.0))],
+            map_size=(1000, 800),
             time=1.0,
         )
         sa.update(ship_state, first_state)
-        assert sa.agent_ship.distances.tolist() == pytest.approx([100.0])
+        assert sa.agent_ship.distances.tolist() == pytest.approx([990.0])
+        assert sa.agent_ship.positions_wrap[  # pyright: ignore[reportAny]
+            0
+        ].tolist() == pytest.approx([-10.0, 0.0])
+        assert sa.agent_ship.distances_wrap.tolist() == pytest.approx([10.0])
+        assert sa.agent_ship.bearings_wrap.tolist() == pytest.approx([180.0])
         assert sa.agent_ship.bullet_distances.tolist() == pytest.approx([10.0])
+        assert sa.agent_ship.bullet_bearings.tolist() == pytest.approx([0.0])
         assert sa.agent_ship.mine_distances.tolist() == pytest.approx([20.0])
+        assert sa.agent_ship.mine_bearings.tolist() == pytest.approx([0.0])
 
         second_state = _make_game_state(
             ships=[ship_data],
@@ -653,13 +651,21 @@ class TestAgentShip:
             ],
             bullets=[_make_bullet_data(position=(0.0, 25.0))],
             mines=[_make_mine_data(position=(0.0, 35.0))],
+            map_size=(1000, 800),
             time=2.0,
         )
         sa.update(ship_state, second_state)
         assert sa.agent_ship.distances.tolist() == pytest.approx([50.0])
         assert sa.agent_ship.bearings.tolist() == pytest.approx([90.0])
+        assert sa.agent_ship.positions_wrap[  # pyright: ignore[reportAny]
+            0
+        ].tolist() == pytest.approx([0.0, 50.0])
+        assert sa.agent_ship.distances_wrap.tolist() == pytest.approx([50.0])
+        assert sa.agent_ship.bearings_wrap.tolist() == pytest.approx([90.0])
         assert sa.agent_ship.bullet_distances.tolist() == pytest.approx([25.0])
+        assert sa.agent_ship.bullet_bearings.tolist() == pytest.approx([90.0])
         assert sa.agent_ship.mine_distances.tolist() == pytest.approx([35.0])
+        assert sa.agent_ship.mine_bearings.tolist() == pytest.approx([90.0])
 
 
 @settings(max_examples=35)
@@ -721,25 +727,44 @@ def test_spatial_query_invariants(
         ),
     )
 
-    dists = sa.agent_ship.distances
-    assert dists.shape == (len(asteroids),)
-    assert bool(np.all(dists >= 0.0))
+    distances = sa.agent_ship.distances
+    assert distances.shape == (len(asteroids),)
+    assert np.all(distances >= 0.0)
 
-    in_radius = sa.agent_ship.within_radius(search_radius)
-    assert all(view.distance < search_radius for view in in_radius)
+    in_radius_indices = sa.agent_ship.within_radius_indices(search_radius)
+    assert np.all(distances[in_radius_indices] < search_radius)
 
-    nearest = sa.agent_ship.nearest_n_asteroids(n_limit)
+    nearest_indices = sa.agent_ship.nearest_n_asteroid_indices(n_limit)
     expected_length = 0 if n_limit <= 0 else min(n_limit, len(asteroids))
-    assert len(nearest) == expected_length
-    nearest_distances = [view.distance for view in nearest]
+    assert nearest_indices.size == expected_length
+    nearest_distances: list[float] = (  # pyright: ignore[reportAny]
+        distances[nearest_indices].tolist()
+    )
     assert nearest_distances == sorted(nearest_distances)
 
-    soonest = sa.agent_ship.soonest_impact_n_asteroids(n_limit)
-    assert len(soonest) <= max(0, n_limit)
-    soonest_ttis: list[float] = []
-    for view in soonest:
-        tti = view.tti
-        assert tti is not None
-        assert tti >= 0.0
-        soonest_ttis.append(tti)
+    distances_wrap = sa.agent_ship.distances_wrap
+    assert distances_wrap.shape == (len(asteroids),)
+    assert np.all(distances_wrap >= 0.0)
+
+    in_radius_wrap_indices = sa.agent_ship.within_radius_wrapped_indices(
+        search_radius
+    )
+    assert np.all(distances_wrap[in_radius_wrap_indices] < search_radius)
+
+    nearest_wrap_indices = sa.agent_ship.nearest_n_asteroid_wrapped_indices(
+        n_limit
+    )
+    assert nearest_wrap_indices.size == expected_length
+    nearest_wrap_distances: list[float] = (  # pyright: ignore[reportAny]
+        distances_wrap[nearest_wrap_indices].tolist()
+    )
+    assert nearest_wrap_distances == sorted(nearest_wrap_distances)
+
+    soonest_indices = sa.agent_ship.soonest_impact_n_asteroid_indices(n_limit)
+    assert soonest_indices.size <= max(0, n_limit)
+    ttis = sa.agent_ship.ttis
+    soonest_ttis: list[float] = (  # pyright: ignore[reportAny]
+        ttis[soonest_indices].tolist()
+    )
+    assert all(math.isfinite(tti) and tti >= 0.0 for tti in soonest_ttis)
     assert soonest_ttis == sorted(soonest_ttis)
