@@ -11,3 +11,15 @@ from .schema import (
     load_scenario_suite_schema as load_scenario_suite_schema,
     parse_scenario_suite_schema as parse_scenario_suite_schema,
 )
+
+__all__ = [
+    "AsteroidGroupSchema",
+    "ScenarioConfig",
+    "ScenarioEntrySchema",
+    "ScenarioSuiteSchema",
+    "ZoneSchema",
+    "build_scenario_suite",
+    "load_scenario_suite_from_path",
+    "load_scenario_suite_schema",
+    "parse_scenario_suite_schema",
+]

@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from typing import Final
 
 __all__ = [
-    "MIN_ASTEROID_SIZE",
-    "MAX_ASTEROID_SIZE",
-    "KesslerGameSettings",
     "DEFAULT_GAME_SETTINGS",
+    "MAX_ASTEROID_SIZE",
+    "MIN_ASTEROID_SIZE",
+    "KesslerGameSettings",
 ]
 
 MIN_ASTEROID_SIZE: Final[int] = 1
