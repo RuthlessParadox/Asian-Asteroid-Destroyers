@@ -20,7 +20,12 @@ __all__ = [
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128
 _MIN_SPEED_SQUARED: Final[float] = 1e-12
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
+_RAD_TO_DEG: Final[float] = 180.0 / math.pi
 _EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
+_EMPTY_2D_F64: Final[npt.NDArray[np.float64]] = np.empty(
+    (0, 2),
+    dtype=np.float64,
+)
 _EMPTY_INDEX: Final[npt.NDArray[np.intp]] = np.empty(0, dtype=np.intp)
 
 
@@ -129,14 +134,25 @@ class AgentShip:
         "last_speed",
         "_ship_position_vector",
         "_ship_velocity_vector",
+        "_delta_scratch",
+        "_wrap_positions_scratch",
+        "_wrap_delta_scratch",
+        "_wrap_abs_scratch",
+        "_wrap_greater_than_mask",
+        "_wrap_positive_mask",
+        "_wrap_negative_mask",
         "_tti_scratch_a",
         "_tti_scratch_b",
         "_tti_scratch_c",
         "_tti_scratch_d",
         "_tti_scratch_e",
         "_tti_scratch_f",
+        "_tti_scratch_g",
+        "_tti_scratch_h",
         "_tti_bool_a",
         "_tti_bool_b",
+        "_tti_bool_c",
+        "_tti_out_scratch",
         "_top_k_index_scratch",
         "_cache_distance",
         "_cache_bearing",
@@ -173,14 +189,26 @@ class AgentShip:
     _ship_position_vector: npt.NDArray[np.float64]
     _ship_velocity_vector: npt.NDArray[np.float64]
 
+    _delta_scratch: npt.NDArray[np.float64]
+    _wrap_positions_scratch: npt.NDArray[np.float64]
+    _wrap_delta_scratch: npt.NDArray[np.float64]
+    _wrap_abs_scratch: npt.NDArray[np.float64]
+    _wrap_greater_than_mask: npt.NDArray[np.bool]
+    _wrap_positive_mask: npt.NDArray[np.bool]
+    _wrap_negative_mask: npt.NDArray[np.bool]
+
     _tti_scratch_a: npt.NDArray[np.float64]
     _tti_scratch_b: npt.NDArray[np.float64]
     _tti_scratch_c: npt.NDArray[np.float64]
     _tti_scratch_d: npt.NDArray[np.float64]
     _tti_scratch_e: npt.NDArray[np.float64]
     _tti_scratch_f: npt.NDArray[np.float64]
+    _tti_scratch_g: npt.NDArray[np.float64]
+    _tti_scratch_h: npt.NDArray[np.float64]
     _tti_bool_a: npt.NDArray[np.bool]
     _tti_bool_b: npt.NDArray[np.bool]
+    _tti_bool_c: npt.NDArray[np.bool]
+    _tti_out_scratch: npt.NDArray[np.float64]
     _top_k_index_scratch: npt.NDArray[np.intp]
 
     _cache_distance: npt.NDArray[np.float64] | None
@@ -220,14 +248,26 @@ class AgentShip:
         self._ship_position_vector = np.zeros(2, dtype=np.float64)
         self._ship_velocity_vector = np.zeros(2, dtype=np.float64)
 
+        self._delta_scratch = _EMPTY_2D_F64
+        self._wrap_positions_scratch = _EMPTY_2D_F64
+        self._wrap_delta_scratch = _EMPTY_2D_F64
+        self._wrap_abs_scratch = _EMPTY_2D_F64
+        self._wrap_greater_than_mask = np.empty((0, 2), dtype=bool)
+        self._wrap_positive_mask = np.empty((0, 2), dtype=bool)
+        self._wrap_negative_mask = np.empty((0, 2), dtype=bool)
+
         self._tti_scratch_a = _EMPTY_F64
         self._tti_scratch_b = _EMPTY_F64
         self._tti_scratch_c = _EMPTY_F64
         self._tti_scratch_d = _EMPTY_F64
         self._tti_scratch_e = _EMPTY_F64
         self._tti_scratch_f = _EMPTY_F64
+        self._tti_scratch_g = _EMPTY_F64
+        self._tti_scratch_h = _EMPTY_F64
         self._tti_bool_a = np.empty(0, dtype=bool)
         self._tti_bool_b = np.empty(0, dtype=bool)
+        self._tti_bool_c = np.empty(0, dtype=bool)
+        self._tti_out_scratch = _EMPTY_F64
         self._top_k_index_scratch = _EMPTY_INDEX
 
         self._invalidate_caches()
@@ -259,16 +299,14 @@ class AgentShip:
             sa = self._sa
             assert sa is not None
             positions = sa.asteroid_positions
-            if positions.shape[0] == 0:
-                cached = np.empty((0, 2), dtype=np.float64)
+            count = positions.shape[0]
+            if count == 0:
+                cached = _EMPTY_2D_F64
             else:
-                map_size = sa.map_size
-                half_map_size = sa.half_map_size
-                delta = positions - self._ship_position_vector
-                cached = np.where(
-                    np.abs(delta) > half_map_size,
-                    positions - np.sign(delta) * map_size,
-                    positions,
+                cached = self._compute_wrapped_positions(
+                    positions=positions,
+                    map_size=sa.map_size,
+                    half_map_size=sa.half_map_size,
                 )
             self._cache_position_wrap = cached
         return cached
@@ -375,11 +413,10 @@ class AgentShip:
             self.turn_rate = 0.0
             self.acceleration = 0.0
 
-        self.bullet_asteroid_equivalent_ratio = self._compute_bullet_ratio()
-
         self.asteroid_count = sa.asteroid_count
         self.bullet_count = sa.bullet_count
         self.mine_count = sa.mine_count
+        self.bullet_asteroid_equivalent_ratio = self._compute_bullet_ratio()
 
     def within_radius_indices(self, radius: float) -> npt.NDArray[np.intp]:
         asteroid_distances = self.distances
@@ -472,23 +509,78 @@ class AgentShip:
             new_cap = max(self._top_k_index_scratch.shape[0] * 2, count)
             self._top_k_index_scratch = np.empty(new_cap, dtype=np.intp)
 
+    def _ensure_delta_scratch(self, count: int) -> npt.NDArray[np.float64]:
+        if self._delta_scratch.shape[0] < count:
+            new_cap = max(self._delta_scratch.shape[0] * 2, count)
+            self._delta_scratch = np.empty((new_cap, 2), dtype=np.float64)
+        return self._delta_scratch[:count]
+
+    def _compute_wrapped_positions(
+        self,
+        positions: npt.NDArray[np.float64],
+        map_size: npt.NDArray[np.float64],
+        half_map_size: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        count = positions.shape[0]
+        if self._wrap_positions_scratch.shape[0] < count:
+            new_cap = max(self._wrap_positions_scratch.shape[0] * 2, count)
+            self._wrap_positions_scratch = np.empty(
+                (new_cap, 2),
+                dtype=np.float64,
+            )
+            self._wrap_delta_scratch = np.empty((new_cap, 2), dtype=np.float64)
+            self._wrap_abs_scratch = np.empty((new_cap, 2), dtype=np.float64)
+            self._wrap_greater_than_mask = np.empty((new_cap, 2), dtype=bool)
+            self._wrap_positive_mask = np.empty((new_cap, 2), dtype=bool)
+            self._wrap_negative_mask = np.empty((new_cap, 2), dtype=bool)
+
+        out = self._wrap_positions_scratch[:count]
+        delta = self._wrap_delta_scratch[:count]
+        abs_delta = self._wrap_abs_scratch[:count]
+        greater_than_mask = self._wrap_greater_than_mask[:count]
+        positive_mask = self._wrap_positive_mask[:count]
+        negative_mask = self._wrap_negative_mask[:count]
+
+        np.copyto(out, positions)
+        _ = np.subtract(positions, self._ship_position_vector, out=delta)
+        _ = np.abs(delta, out=abs_delta)
+        _ = np.greater(abs_delta, half_map_size, out=greater_than_mask)
+
+        if not np.any(greater_than_mask):
+            return out
+
+        _ = np.greater(delta, 0.0, out=positive_mask)
+        _ = np.logical_and(greater_than_mask, positive_mask, out=positive_mask)
+        _ = np.less(delta, 0.0, out=negative_mask)
+        _ = np.logical_and(greater_than_mask, negative_mask, out=negative_mask)
+
+        _ = np.subtract(out, map_size, out=out, where=positive_mask)
+        _ = np.add(out, map_size, out=out, where=negative_mask)
+        return out
+
     def _compute_distances(
         self,
         positions: npt.NDArray[np.float64],
     ) -> npt.NDArray[np.float64]:
-        if positions.shape[0] == 0:
+        count = positions.shape[0]
+        if count == 0:
             return _EMPTY_F64
-        delta = positions - self._ship_position_vector
+        delta = self._ensure_delta_scratch(count)
+        _ = np.subtract(positions, self._ship_position_vector, out=delta)
         return np.hypot(delta[:, 0], delta[:, 1])
 
     def _compute_bearings(
         self,
         positions: npt.NDArray[np.float64],
     ) -> npt.NDArray[np.float64]:
-        if positions.shape[0] == 0:
+        count = positions.shape[0]
+        if count == 0:
             return _EMPTY_F64
-        delta = positions - self._ship_position_vector
-        return np.degrees(np.arctan2(delta[:, 1], delta[:, 0]))
+        delta = self._ensure_delta_scratch(count)
+        _ = np.subtract(positions, self._ship_position_vector, out=delta)
+        angles = np.arctan2(delta[:, 1], delta[:, 0])
+        angles *= _RAD_TO_DEG
+        return angles
 
     def _compute_ttis(self) -> npt.NDArray[np.float64]:
         sa = self._sa
@@ -505,8 +597,12 @@ class AgentShip:
             self._tti_scratch_d = np.empty(new_cap, dtype=np.float64)
             self._tti_scratch_e = np.empty(new_cap, dtype=np.float64)
             self._tti_scratch_f = np.empty(new_cap, dtype=np.float64)
+            self._tti_scratch_g = np.empty(new_cap, dtype=np.float64)
+            self._tti_scratch_h = np.empty(new_cap, dtype=np.float64)
             self._tti_bool_a = np.empty(new_cap, dtype=bool)
             self._tti_bool_b = np.empty(new_cap, dtype=bool)
+            self._tti_bool_c = np.empty(new_cap, dtype=bool)
+            self._tti_out_scratch = np.empty(new_cap, dtype=np.float64)
 
         relative_x = self._tti_scratch_a[:asteroid_count]
         relative_y = self._tti_scratch_b[:asteroid_count]
@@ -514,23 +610,19 @@ class AgentShip:
         quadratic_b = self._tti_scratch_d[:asteroid_count]
         quadratic_c = self._tti_scratch_e[:asteroid_count]
         discriminant = self._tti_scratch_f[:asteroid_count]
+        sqrt_discriminant = self._tti_scratch_g[:asteroid_count]
+        inverse_2a = self._tti_scratch_h[:asteroid_count]
         mask_a = self._tti_bool_a[:asteroid_count]
         mask_b = self._tti_bool_b[:asteroid_count]
+        valid_quad = self._tti_bool_c[:asteroid_count]
+        out = self._tti_out_scratch[:asteroid_count]
 
         positions_wrap = self.positions_wrap
         velocities = sa.asteroid_velocities
-        ship_x: np.float64 = (  # pyright: ignore[reportAny]
-            self._ship_position_vector[0]
-        )
-        ship_y: np.float64 = (  # pyright: ignore[reportAny]
-            self._ship_position_vector[1]
-        )
-        ship_vx: np.float64 = (  # pyright: ignore[reportAny]
-            self._ship_velocity_vector[0]
-        )
-        ship_vy: np.float64 = (  # pyright: ignore[reportAny]
-            self._ship_velocity_vector[1]
-        )
+        ship_x = self.position[0]
+        ship_y = self.position[1]
+        ship_vx = self.velocity[0]
+        ship_vy = self.velocity[1]
 
         _ = np.subtract(positions_wrap[:, 0], ship_x, out=relative_x)
         _ = np.subtract(positions_wrap[:, 1], ship_y, out=relative_y)
@@ -556,55 +648,74 @@ class AgentShip:
         discriminant -= 4.0 * quadratic_a * quadratic_c
 
         _ = np.greater(quadratic_a, _MIN_SPEED_SQUARED, out=mask_b)
-        valid_quad = (~mask_a) & mask_b & (discriminant >= 0.0)
+        _ = np.greater_equal(discriminant, 0.0, out=valid_quad)
+        valid_quad &= ~mask_a
+        valid_quad &= mask_b
 
-        sqrt_discriminant = np.zeros(asteroid_count, dtype=np.float64)
-        inverse_2a = np.zeros(asteroid_count, dtype=np.float64)
-        _ = np.sqrt(discriminant, out=sqrt_discriminant, where=valid_quad)
-        _ = np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
+        sqrt_discriminant.fill(0.0)
+        inverse_2a.fill(0.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            _ = np.sqrt(discriminant, out=sqrt_discriminant, where=valid_quad)
+            _ = np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
 
-        negative_b = -quadratic_b
-        t_1 = (negative_b - sqrt_discriminant) * inverse_2a
-        t_2 = (negative_b + sqrt_discriminant) * inverse_2a
+        t_1 = relative_x
+        t_2 = relative_y
+        quadratic_b = np.negative(quadratic_b, out=quadratic_b)
+        _ = np.subtract(quadratic_b, sqrt_discriminant, out=t_1)
+        t_1 *= inverse_2a
+        _ = np.add(quadratic_b, sqrt_discriminant, out=t_2)
+        t_2 *= inverse_2a
 
-        t_1_positions = np.where(valid_quad & (t_1 >= 0.0), t_1, np.inf)
-        t_2_positions = np.where(valid_quad & (t_2 >= 0.0), t_2, np.inf)
-        earliest = np.minimum(t_1_positions, t_2_positions)
+        out.fill(np.nan)
+        out[mask_a] = 0.0
 
-        return np.where(
-            mask_a,
-            0.0,
-            np.where(np.isfinite(earliest), earliest, np.nan),
-        )
+        t1_ok = valid_quad & (t_1 >= 0.0)
+        t2_ok = valid_quad & (t_2 >= 0.0)
+        both_ok = t1_ok & t2_ok
+
+        _ = np.minimum(t_1, t_2, out=out, where=both_ok)
+        _ = np.copyto(out, t_1, where=t1_ok & ~both_ok)
+        _ = np.copyto(out, t_2, where=t2_ok & ~both_ok)
+        return out
 
     def _compute_bullet_ratio(self) -> float:
         bullets_remaining = self.bullets_remaining
         if bullets_remaining == -1:
             return math.inf
+        if bullets_remaining == 0:
+            return 0.0
+        if self.asteroid_count == 0:
+            return math.inf
 
         sa = self._sa
         assert sa is not None
         sizes = sa.asteroid_sizes
-        if sizes.size == 0:
-            return math.inf
 
-        counts = np.bincount(sizes, minlength=5)
+        count_1 = count_2 = count_3 = count_4 = 0
+        for size in sizes.tolist():  # pyright: ignore[reportAny]
+            size: int
+            if size == 1:
+                count_1 += 1
+            elif size == 2:
+                count_2 += 1
+            elif size == 3:
+                count_3 += 1
+            elif size == 4:
+                count_4 += 1
+
         shots_needed = (
-            counts.item(1) * _BULLET_SHOT_WEIGHTS[1]
-            + counts.item(2) * _BULLET_SHOT_WEIGHTS[2]
-            + counts.item(3) * _BULLET_SHOT_WEIGHTS[3]
-            + counts.item(4) * _BULLET_SHOT_WEIGHTS[4]
+            count_1 * _BULLET_SHOT_WEIGHTS[1]
+            + count_2 * _BULLET_SHOT_WEIGHTS[2]
+            + count_3 * _BULLET_SHOT_WEIGHTS[3]
+            + count_4 * _BULLET_SHOT_WEIGHTS[4]
         )
-        return (
-            bullets_remaining / shots_needed if shots_needed > 0 else math.inf
-        )
+        return bullets_remaining / shots_needed
 
 
 class SituationalAwareness:
     __slots__: tuple[str, ...] = (
         "time",
         "agent_ship",
-        "size_ratio_threshold",
         "red_ships",
         "map_diagonal_length",
         "asteroid_count",
@@ -627,7 +738,6 @@ class SituationalAwareness:
 
     time: float
     agent_ship: AgentShip
-    size_ratio_threshold: Final[float]
     red_ships: list[OpponentShipView]
     map_diagonal_length: float
 
@@ -659,7 +769,6 @@ class SituationalAwareness:
         cap = max(1, initial_capacity)
         self.time = 0.0
         self.agent_ship = AgentShip()
-        self.size_ratio_threshold = 2.0
         self.red_ships = []
         self.map_diagonal_length = 0.0
 

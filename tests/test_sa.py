@@ -201,7 +201,6 @@ class TestSituationalAwareness:
         assert sa.map_width == 0.0
         assert sa.map_height == 0.0
         assert sa.map_diagonal_length == 0.0
-        assert sa.size_ratio_threshold == 2.0
         assert sa.red_ships == []
         assert sa.asteroid_count == 0
         assert sa.bullet_count == 0
