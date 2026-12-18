@@ -11,7 +11,7 @@ from .recorder import Recorder
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from .types import Gene
+    from .individual import Gene
 
 
 class _IndividualSnapshot(TypedDict):

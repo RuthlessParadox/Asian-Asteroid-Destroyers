@@ -10,3 +10,14 @@ from .readers import (
     ParquetLazySeriesReader as ParquetLazySeriesReader,
     SeriesColumnSpec as SeriesColumnSpec,
 )
+
+__all__ = [
+    "IndexedSeriesSummary",
+    "LazySeriesReader",
+    "LazySummaryExtractor",
+    "NumericSeries",
+    "ParquetLazySeriesReader",
+    "PolarsSummaryExtractor",
+    "SeriesColumnSpec",
+    "SeriesSummary",
+]

@@ -11,3 +11,17 @@ from .decoding import (
     expect_str as expect_str,
 )
 from .files import load_json_file as load_json_file
+
+__all__ = [
+    "JsonObject",
+    "expect_bool",
+    "expect_float",
+    "expect_int",
+    "expect_list",
+    "expect_object",
+    "expect_optional_float",
+    "expect_pair_floats",
+    "expect_pair_ints",
+    "expect_str",
+    "load_json_file",
+]
