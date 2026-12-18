@@ -13,3 +13,19 @@ from .normalization import (
     norm_turn_rate_ship as norm_turn_rate_ship,
     norm_wrapped_distance as norm_wrapped_distance,
 )
+
+__all__ = [
+    "denorm_thrust",
+    "denorm_turn_rate",
+    "norm_ammo_ratio",
+    "norm_angle",
+    "norm_asteroid_count",
+    "norm_distance",
+    "norm_size",
+    "norm_speed_asteroid",
+    "norm_speed_ship",
+    "norm_tti",
+    "norm_turn_rate_ship",
+    "norm_wrapped_distance",
+    "trim_angle",
+]

@@ -23,3 +23,25 @@ from .types import (
     is_seaborn_palette as is_seaborn_palette,
     is_seaborn_style as is_seaborn_style,
 )
+
+__all__ = [
+    "ColorSpec",
+    "LineStyle",
+    "Marker",
+    "SeabornContext",
+    "SeabornPalette",
+    "SeabornStyle",
+    "apply_sequence_colors",
+    "configure_axes_labels_and_ticks",
+    "create_styled_axes",
+    "get_palette_colors",
+    "is_line_style",
+    "is_marker",
+    "is_seaborn_context",
+    "is_seaborn_palette",
+    "is_seaborn_style",
+    "place_outside_right_legend",
+    "plot_horizontal_reference",
+    "plot_line_series",
+    "save_and_close_figure",
+]

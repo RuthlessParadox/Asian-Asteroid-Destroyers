@@ -14,13 +14,13 @@ if TYPE_CHECKING:
     from kesslergame.state_models import GameState, ShipState, ShipView
 
 __all__ = [
-    "OpponentShipView",
-    "VirtualViewSequence",
+    "AgentShip",
     "AsteroidView",
     "BulletView",
     "MineView",
-    "AgentShip",
+    "OpponentShipView",
     "SituationalAwareness",
+    "VirtualViewSequence",
 ]
 
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128

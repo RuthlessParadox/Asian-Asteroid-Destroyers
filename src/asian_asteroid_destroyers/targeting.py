@@ -16,9 +16,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AsteroidKinematicsBatch",
-    "ShipContextSnapshot",
-    "PrimaryThreatSummary",
     "PrimaryTargetSummary",
+    "PrimaryThreatSummary",
+    "ShipContextSnapshot",
     "TargetingEngine",
 ]
 

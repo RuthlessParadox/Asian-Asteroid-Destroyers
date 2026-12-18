@@ -19,7 +19,8 @@ from .types import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .types import Individual, Population
+    from .individual import Individual
+    from .types import Population
 
 SlotName = Literal[
     "clone",
