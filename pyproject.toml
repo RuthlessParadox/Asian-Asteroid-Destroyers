@@ -45,6 +45,7 @@ extend-exclude = ["typings"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "TC", "FA", "PLC", "PLE", "PYI"]
+extend-select = ["RUF022"]
 ignore = ["E501", "TC006"]
 future-annotations = true
 
