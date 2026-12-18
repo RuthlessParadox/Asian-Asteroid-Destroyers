@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import numpy as np
 
 from asian_asteroid_destroyers.geometry import trim_angle
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import numpy.typing as npt
     from kesslergame.state_models import GameState, ShipState, ShipView
 
@@ -24,36 +22,6 @@ _MIN_SPEED_SQUARED: Final[float] = 1e-12
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
 _EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
 _EMPTY_INDEX: Final[npt.NDArray[np.intp]] = np.empty(0, dtype=np.intp)
-
-
-class _EntityWithPositionAndVelocity(Protocol):
-    @property
-    def position(self) -> tuple[float, float]: ...
-    @property
-    def velocity(self) -> tuple[float, float]: ...
-
-
-class _AsteroidLike(_EntityWithPositionAndVelocity, Protocol):
-    @property
-    def size(self) -> int: ...
-    @property
-    def radius(self) -> float: ...
-
-
-class _BulletLike(_EntityWithPositionAndVelocity, Protocol):
-    @property
-    def heading(self) -> float: ...
-
-
-class _MineLike(Protocol):
-    @property
-    def position(self) -> tuple[float, float]: ...
-    @property
-    def mass(self) -> float: ...
-    @property
-    def fuse_time(self) -> float: ...
-    @property
-    def remaining_time(self) -> float: ...
 
 
 class OpponentShipView(NamedTuple):
@@ -127,6 +95,15 @@ def _top_k_indices(
     selected = out[:k]
     _ = np.take(partition, order, out=selected)
     return selected
+
+
+def _require_raw_list(game_state: object, attribute_name: str) -> list[object]:
+    raw = getattr(game_state, attribute_name, None)
+    if not isinstance(raw, list):
+        raise TypeError(
+            f"Expected GameState.{attribute_name} to be a raw list buffer."
+        )
+    return raw  # pyright: ignore[reportUnknownVariableType]
 
 
 class AgentShip:
@@ -542,41 +519,49 @@ class AgentShip:
 
         positions_wrap = self.positions_wrap
         velocities = sa.asteroid_velocities
-        ship_x = self._ship_position_vector[0]
-        ship_y = self._ship_position_vector[1]
-        ship_vx = self._ship_velocity_vector[0]
-        ship_vy = self._ship_velocity_vector[1]
+        ship_x: np.float64 = (  # pyright: ignore[reportAny]
+            self._ship_position_vector[0]
+        )
+        ship_y: np.float64 = (  # pyright: ignore[reportAny]
+            self._ship_position_vector[1]
+        )
+        ship_vx: np.float64 = (  # pyright: ignore[reportAny]
+            self._ship_velocity_vector[0]
+        )
+        ship_vy: np.float64 = (  # pyright: ignore[reportAny]
+            self._ship_velocity_vector[1]
+        )
 
-        np.subtract(positions_wrap[:, 0], ship_x, out=relative_x)
-        np.subtract(positions_wrap[:, 1], ship_y, out=relative_y)
+        _ = np.subtract(positions_wrap[:, 0], ship_x, out=relative_x)
+        _ = np.subtract(positions_wrap[:, 1], ship_y, out=relative_y)
 
         relative_vx = velocities[:, 0] - ship_vx
         relative_vy = velocities[:, 1] - ship_vy
 
         radius_sums = sa.asteroid_radii + self.radius
-        np.multiply(relative_vx, relative_vx, out=quadratic_a)
+        _ = np.multiply(relative_vx, relative_vx, out=quadratic_a)
         quadratic_a += relative_vy * relative_vy
 
-        np.multiply(relative_x, relative_vx, out=quadratic_b)
+        _ = np.multiply(relative_x, relative_vx, out=quadratic_b)
         quadratic_b += relative_y * relative_vy
         quadratic_b *= 2.0
 
-        np.multiply(relative_x, relative_x, out=quadratic_c)
+        _ = np.multiply(relative_x, relative_x, out=quadratic_c)
         quadratic_c += relative_y * relative_y
         quadratic_c -= radius_sums * radius_sums
 
-        np.less_equal(quadratic_c, 0.0, out=mask_a)
+        _ = np.less_equal(quadratic_c, 0.0, out=mask_a)
 
-        np.multiply(quadratic_b, quadratic_b, out=discriminant)
+        _ = np.multiply(quadratic_b, quadratic_b, out=discriminant)
         discriminant -= 4.0 * quadratic_a * quadratic_c
 
-        np.greater(quadratic_a, _MIN_SPEED_SQUARED, out=mask_b)
+        _ = np.greater(quadratic_a, _MIN_SPEED_SQUARED, out=mask_b)
         valid_quad = (~mask_a) & mask_b & (discriminant >= 0.0)
 
         sqrt_discriminant = np.zeros(asteroid_count, dtype=np.float64)
         inverse_2a = np.zeros(asteroid_count, dtype=np.float64)
-        np.sqrt(discriminant, out=sqrt_discriminant, where=valid_quad)
-        np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
+        _ = np.sqrt(discriminant, out=sqrt_discriminant, where=valid_quad)
+        _ = np.divide(0.5, quadratic_a, out=inverse_2a, where=valid_quad)
 
         negative_b = -quadratic_b
         t_1 = (negative_b - sqrt_discriminant) * inverse_2a
@@ -586,12 +571,11 @@ class AgentShip:
         t_2_positions = np.where(valid_quad & (t_2 >= 0.0), t_2, np.inf)
         earliest = np.minimum(t_1_positions, t_2_positions)
 
-        result = np.where(
+        return np.where(
             mask_a,
             0.0,
             np.where(np.isfinite(earliest), earliest, np.nan),
         )
-        return result
 
     def _compute_bullet_ratio(self) -> float:
         bullets_remaining = self.bullets_remaining
@@ -771,41 +755,18 @@ class SituationalAwareness:
             self._half_map_size[1] = 0.5 * map_y
             self.map_diagonal_length = math.hypot(map_x, map_y)
 
-        # Fast path for KesslerGame's internal list-backed GameState buffers.
-        raw_asteroids = getattr(game_state, "_asteroid_data", None)
-        if isinstance(raw_asteroids, list):
-            self._ingest_raw_asteroids(raw_asteroids)
-        else:
-            self._ingest_asteroid_views(game_state.asteroids)
-
-        raw_bullets = getattr(game_state, "_bullet_data", None)
-        if isinstance(raw_bullets, list):
-            self._ingest_raw_bullets(raw_bullets)
-        else:
-            self._ingest_bullet_views(game_state.bullets)
-
-        raw_mines = getattr(game_state, "_mine_data", None)
-        if isinstance(raw_mines, list):
-            self._ingest_raw_mines(raw_mines)
-        else:
-            self._ingest_mine_views(game_state.mines)
+        self._ingest_raw_asteroids(
+            _require_raw_list(game_state, "_asteroid_data")
+        )
+        self._ingest_raw_bullets(_require_raw_list(game_state, "_bullet_data"))
+        self._ingest_raw_mines(_require_raw_list(game_state, "_mine_data"))
 
         self.agent_ship.update(game_state, ship_state, self)
 
-        raw_ships = getattr(game_state, "_ship_data", None)
-        ship_id = ship_state.id
-        if isinstance(raw_ships, list):
-            self._ingest_raw_ships(raw_ships, ship_id)
-        else:
-            ships = game_state.ships
-            if len(ships) <= 1:
-                self.red_ships.clear()
-            else:
-                self.red_ships = [
-                    OpponentShipView.from_view(ship)
-                    for ship in ships
-                    if ship.id != ship_id
-                ]
+        self._ingest_raw_ships(
+            _require_raw_list(game_state, "_ship_data"),
+            ship_state.id,
+        )
 
     def _ensure_asteroid_capacity(self, required_capacity: int) -> None:
         self._asteroid_positions = _grow_2d_float(
@@ -857,10 +818,7 @@ class SituationalAwareness:
             self._mine_remaining_times,
         )
 
-    def _ingest_raw_asteroids(
-        self,
-        raw_asteroids: list[list[float]],
-    ) -> None:
+    def _ingest_raw_asteroids(self, raw_asteroids: list[object]) -> None:
         count = len(raw_asteroids)
         self.asteroid_count = count
         if count == 0:
@@ -871,38 +829,17 @@ class SituationalAwareness:
         sizes = self._asteroid_sizes
         radii = self._asteroid_radii
         for i in range(count):
-            row = raw_asteroids[i]
-            positions[i, 0] = float(row[0])
-            positions[i, 1] = float(row[1])
-            velocities[i, 0] = float(row[2])
-            velocities[i, 1] = float(row[3])
-            sizes[i] = int(row[4])
-            radii[i] = float(row[6])
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_asteroids[i]
+            )
+            positions[i, 0] = row[0]
+            positions[i, 1] = row[1]
+            velocities[i, 0] = row[2]
+            velocities[i, 1] = row[3]
+            sizes[i] = row[4]
+            radii[i] = row[6]
 
-    def _ingest_asteroid_views(
-        self,
-        asteroids_view: Sequence[_AsteroidLike],
-    ) -> None:
-        count = len(asteroids_view)
-        self.asteroid_count = count
-        if count == 0:
-            return
-        self._ensure_asteroid_capacity(count)
-        positions = self._asteroid_positions
-        velocities = self._asteroid_velocities
-        sizes = self._asteroid_sizes
-        radii = self._asteroid_radii
-        for i, asteroid in enumerate(asteroids_view):
-            position = asteroid.position
-            velocity = asteroid.velocity
-            positions[i, 0] = position[0]
-            positions[i, 1] = position[1]
-            velocities[i, 0] = velocity[0]
-            velocities[i, 1] = velocity[1]
-            sizes[i] = asteroid.size
-            radii[i] = asteroid.radius
-
-    def _ingest_raw_bullets(self, raw_bullets: list[list[float]]) -> None:
+    def _ingest_raw_bullets(self, raw_bullets: list[object]) -> None:
         count = len(raw_bullets)
         self.bullet_count = count
         if count == 0:
@@ -912,35 +849,16 @@ class SituationalAwareness:
         velocities = self._bullet_velocities
         headings = self._bullet_headings
         for i in range(count):
-            row = raw_bullets[i]
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_bullets[i]
+            )
             positions[i, 0] = row[0]
             positions[i, 1] = row[1]
             velocities[i, 0] = row[2]
             velocities[i, 1] = row[3]
             headings[i] = row[6]
 
-    def _ingest_bullet_views(
-        self,
-        bullets_view: Sequence[_BulletLike],
-    ) -> None:
-        count = len(bullets_view)
-        self.bullet_count = count
-        if count == 0:
-            return
-        self._ensure_bullet_capacity(count)
-        positions = self._bullet_positions
-        velocities = self._bullet_velocities
-        headings = self._bullet_headings
-        for i, bullet in enumerate(bullets_view):
-            position = bullet.position
-            velocity = bullet.velocity
-            positions[i, 0] = position[0]
-            positions[i, 1] = position[1]
-            velocities[i, 0] = velocity[0]
-            velocities[i, 1] = velocity[1]
-            headings[i] = bullet.heading
-
-    def _ingest_raw_mines(self, raw_mines: list[list[float]]) -> None:
+    def _ingest_raw_mines(self, raw_mines: list[object]) -> None:
         count = len(raw_mines)
         self.mine_count = count
         if count == 0:
@@ -951,42 +869,29 @@ class SituationalAwareness:
         fuse_times = self._mine_fuse_times
         remaining_times = self._mine_remaining_times
         for i in range(count):
-            row = raw_mines[i]
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_mines[i]
+            )
             positions[i, 0] = row[0]
             positions[i, 1] = row[1]
             masses[i] = row[2]
             fuse_times[i] = row[3]
             remaining_times[i] = row[4]
 
-    def _ingest_mine_views(self, mines_view: Sequence[_MineLike]) -> None:
-        count = len(mines_view)
-        self.mine_count = count
-        if count == 0:
-            return
-        self._ensure_mine_capacity(count)
-        positions = self._mine_positions
-        masses = self._mine_masses
-        fuses = self._mine_fuse_times
-        remaining_times = self._mine_remaining_times
-        for i, mine in enumerate(mines_view):
-            position = mine.position
-            positions[i, 0] = position[0]
-            positions[i, 1] = position[1]
-            masses[i] = mine.mass
-            fuses[i] = mine.fuse_time
-            remaining_times[i] = mine.remaining_time
-
     def _ingest_raw_ships(
         self,
-        raw_ships: list[list[float | int | bool]],
+        raw_ships: list[object],
         ship_id: int,
     ) -> None:
         if len(raw_ships) <= 1:
             self.red_ships.clear()
             return
         red: list[OpponentShipView] = []
-        for row in raw_ships:
-            other_id: int = row[8]  # type: ignore[bad-assignment]
+        for row in raw_ships:  # pyright: ignore[reportAssignmentType]
+            row: list[float | bool]
+            other_id: int = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                row[8]
+            )
             if other_id == ship_id:
                 continue
             red.append(
@@ -994,7 +899,9 @@ class SituationalAwareness:
                     position=(row[0], row[1]),
                     velocity=(row[2], row[3]),
                     radius=row[7],
-                    lives=row[11],  # type: ignore[bad-argument-type]
+                    lives=(  # type: ignore[bad-argument-type]  # pyright: ignore[reportArgumentType]
+                        row[11]
+                    ),
                     speed=row[4],
                     heading=row[5],
                     id=other_id,
