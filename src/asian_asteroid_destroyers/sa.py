@@ -19,8 +19,10 @@ __all__ = [
 
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128
 _BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 18
+_ARRAY_INGEST_ASTEROID_THRESHOLD: Final[int] = 256
+_ARRAY_INGEST_BULLET_THRESHOLD: Final[int] = 256
+_ARRAY_INGEST_MINE_THRESHOLD: Final[int] = 256
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
-_EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
 
 
 class OpponentShipView(NamedTuple):
@@ -85,6 +87,61 @@ def _require_raw_list(game_state: object, attribute_name: str) -> list[object]:
             f"Expected GameState.{attribute_name} to be a raw list buffer."
         )
     return raw  # pyright: ignore[reportUnknownVariableType]
+
+
+def _ingest_asteroid_rows_loop(
+    raw_asteroids: list[object],
+    count: int,
+    positions: npt.NDArray[np.float64],
+    velocities: npt.NDArray[np.float64],
+    sizes: npt.NDArray[np.int8],
+    radii: npt.NDArray[np.float64],
+) -> None:
+    for i in range(count):
+        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+            raw_asteroids[i]
+        )
+        positions[i, 0] = row[0]
+        positions[i, 1] = row[1]
+        velocities[i, 0] = row[2]
+        velocities[i, 1] = row[3]
+        sizes[i] = row[4]
+        radii[i] = row[6]
+
+
+def _ingest_bullet_rows_loop(
+    raw_bullets: list[object],
+    count: int,
+    positions: npt.NDArray[np.float64],
+    velocities: npt.NDArray[np.float64],
+    headings: npt.NDArray[np.float64],
+) -> None:
+    for i in range(count):
+        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+            raw_bullets[i]
+        )
+        positions[i, 0] = row[0]
+        positions[i, 1] = row[1]
+        velocities[i, 0] = row[2]
+        velocities[i, 1] = row[3]
+        headings[i] = row[6]
+
+
+def _ingest_mine_rows_loop(
+    raw_mines: list[object],
+    count: int,
+    positions: npt.NDArray[np.float64],
+    fuse_times: npt.NDArray[np.float64],
+    remaining_times: npt.NDArray[np.float64],
+) -> None:
+    for i in range(count):
+        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+            raw_mines[i]
+        )
+        positions[i, 0] = row[0]
+        positions[i, 1] = row[1]
+        fuse_times[i] = row[3]
+        remaining_times[i] = row[4]
 
 
 class AgentShip:
@@ -454,16 +511,30 @@ class SituationalAwareness:
         if count == 0:
             return
         self._ensure_asteroid_capacity(count)
-        raw_array = np.asarray(raw_asteroids, dtype=np.float64)
-        self._asteroid_positions[:count, 0] = raw_array[:, 0]
-        self._asteroid_positions[:count, 1] = raw_array[:, 1]
-        self._asteroid_velocities[:count, 0] = raw_array[:, 2]
-        self._asteroid_velocities[:count, 1] = raw_array[:, 3]
-        self._asteroid_sizes[:count] = raw_array[:, 4].astype(
-            np.int8,
-            copy=False,
+
+        positions = self._asteroid_positions
+        velocities = self._asteroid_velocities
+        sizes = self._asteroid_sizes
+        radii = self._asteroid_radii
+
+        if count >= _ARRAY_INGEST_ASTEROID_THRESHOLD:
+            raw_array = np.asarray(raw_asteroids, dtype=np.float64)
+            positions[:count, 0] = raw_array[:, 0]
+            positions[:count, 1] = raw_array[:, 1]
+            velocities[:count, 0] = raw_array[:, 2]
+            velocities[:count, 1] = raw_array[:, 3]
+            sizes[:count] = raw_array[:, 4].astype(np.int8, copy=False)
+            radii[:count] = raw_array[:, 6]
+            return
+
+        _ingest_asteroid_rows_loop(
+            raw_asteroids,
+            count,
+            positions,
+            velocities,
+            sizes,
+            radii,
         )
-        self._asteroid_radii[:count] = raw_array[:, 6]
 
     def _ingest_raw_bullets(self, raw_bullets: list[object]) -> None:
         count = len(raw_bullets)
@@ -471,12 +542,27 @@ class SituationalAwareness:
         if count == 0:
             return
         self._ensure_bullet_capacity(count)
-        raw_array = np.asarray(raw_bullets, dtype=np.float64)
-        self._bullet_positions[:count, 0] = raw_array[:, 0]
-        self._bullet_positions[:count, 1] = raw_array[:, 1]
-        self._bullet_velocities[:count, 0] = raw_array[:, 2]
-        self._bullet_velocities[:count, 1] = raw_array[:, 3]
-        self._bullet_headings[:count] = raw_array[:, 6]
+
+        positions = self._bullet_positions
+        velocities = self._bullet_velocities
+        headings = self._bullet_headings
+
+        if count >= _ARRAY_INGEST_BULLET_THRESHOLD:
+            raw_array = np.asarray(raw_bullets, dtype=np.float64)
+            positions[:count, 0] = raw_array[:, 0]
+            positions[:count, 1] = raw_array[:, 1]
+            velocities[:count, 0] = raw_array[:, 2]
+            velocities[:count, 1] = raw_array[:, 3]
+            headings[:count] = raw_array[:, 6]
+            return
+
+        _ingest_bullet_rows_loop(
+            raw_bullets,
+            count,
+            positions,
+            velocities,
+            headings,
+        )
 
     def _ingest_raw_mines(self, raw_mines: list[object]) -> None:
         count = len(raw_mines)
@@ -484,21 +570,36 @@ class SituationalAwareness:
         if count == 0:
             return
         self._ensure_mine_capacity(count)
-        raw_array = np.asarray(raw_mines, dtype=np.float64)
-        self._mine_positions[:count, 0] = raw_array[:, 0]
-        self._mine_positions[:count, 1] = raw_array[:, 1]
-        self._mine_fuse_times[:count] = raw_array[:, 3]
-        self._mine_remaining_times[:count] = raw_array[:, 4]
+
+        positions = self._mine_positions
+        fuse_times = self._mine_fuse_times
+        remaining_times = self._mine_remaining_times
+
+        if count >= _ARRAY_INGEST_MINE_THRESHOLD:
+            raw_array = np.asarray(raw_mines, dtype=np.float64)
+            positions[:count, 0] = raw_array[:, 0]
+            positions[:count, 1] = raw_array[:, 1]
+            fuse_times[:count] = raw_array[:, 3]
+            remaining_times[:count] = raw_array[:, 4]
+            return
+
+        _ingest_mine_rows_loop(
+            raw_mines,
+            count,
+            positions,
+            fuse_times,
+            remaining_times,
+        )
 
     def _ingest_raw_ships(
         self,
         raw_ships: list[object],
         ship_id: int,
     ) -> None:
+        red = self.red_ships
+        red.clear()
         if len(raw_ships) <= 1:
-            self.red_ships.clear()
             return
-        red: list[OpponentShipView] = []
         for row in raw_ships:  # pyright: ignore[reportAssignmentType]
             row: list[float | bool]
             other_id: int = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
@@ -519,4 +620,3 @@ class SituationalAwareness:
                     id=other_id,
                 )
             )
-        self.red_ships = red
