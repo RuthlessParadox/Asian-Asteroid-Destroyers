@@ -1457,7 +1457,7 @@ class TargetingEngine:
                 1.0,
             ),
             asteroid_count_norm=_clamp_float(
-                sa.asteroid_sizes.size * self._inverse_max_asteroid_count,
+                sa.asteroid_count * self._inverse_max_asteroid_count,
                 0.0,
                 1.0,
             ),
