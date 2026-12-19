@@ -18,7 +18,7 @@ __all__ = [
 ]
 
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128
-_BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 32
+_BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 18
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
 _EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
 
