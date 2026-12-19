@@ -18,6 +18,7 @@ __all__ = [
 ]
 
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128
+_BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 32
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
 _EMPTY_F64: Final[npt.NDArray[np.float64]] = np.empty(0, dtype=np.float64)
 
@@ -213,7 +214,7 @@ class AgentShip:
         assert sa is not None
         sizes = sa.asteroid_sizes
 
-        if asteroid_count < 32:
+        if asteroid_count < _BINCOUNT_ASTEROID_THRESHOLD:
             count_1 = count_2 = count_3 = count_4 = 0
             for size in sizes.tolist():  # pyright: ignore[reportAny]
                 size: int
