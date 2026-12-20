@@ -239,7 +239,8 @@ class AgentShip:
 
         if asteroid_count < _BINCOUNT_ASTEROID_THRESHOLD:
             count_1 = count_2 = count_3 = count_4 = 0
-            for size in sizes.data.cast("b"):
+            for size in sizes.tolist():  # pyright: ignore[reportAny]
+                size: int
                 if size == 1:
                     count_1 += 1
                 elif size == 2:
