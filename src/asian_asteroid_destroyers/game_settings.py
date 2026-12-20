@@ -8,9 +8,11 @@ __all__ = [
     "DEFAULT_GAME_SETTINGS",
     "MAX_ASTEROID_SIZE",
     "MIN_ASTEROID_SIZE",
+    "SHIP_RADIUS",
     "KesslerGameSettings",
 ]
 
+SHIP_RADIUS: Final[float] = 20.0
 MIN_ASTEROID_SIZE: Final[int] = 1
 MAX_ASTEROID_SIZE: Final[int] = 4
 

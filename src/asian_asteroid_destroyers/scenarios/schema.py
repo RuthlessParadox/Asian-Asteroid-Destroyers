@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final, TypedDict
 from asian_asteroid_destroyers.game_settings import (
     MAX_ASTEROID_SIZE,
     MIN_ASTEROID_SIZE,
+    SHIP_RADIUS,
 )
 from asian_asteroid_destroyers.json_io import (
     expect_bool,
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
     from asian_asteroid_destroyers.json_io import JsonObject
 
-MIN_MIRROR_SPAWN_SEPARATION: Final[float] = 50.0
+MIN_MIRROR_SPAWN_SEPARATION: Final[float] = SHIP_RADIUS * 2.0 + 1.0
 
 
 class ZoneSchema(TypedDict):
