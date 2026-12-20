@@ -13,6 +13,7 @@ from asian_asteroid_destroyers.json_io import (
     expect_list,
     expect_object,
     expect_optional_float,
+    expect_optional_pair_floats,
     expect_pair_floats,
     expect_pair_ints,
     expect_str,
@@ -52,6 +53,8 @@ class ScenarioSuiteSchema(TypedDict):
     map_size: tuple[int, int]
     ship_spawn: tuple[float, float]
     ship_heading: float
+    opponent_spawn: NotRequired[tuple[float, float] | None]
+    opponent_heading: NotRequired[float | None]
     scenarios: list[ScenarioEntrySchema]
 
 
@@ -269,6 +272,14 @@ def parse_scenario_suite_schema(
         root_json_object["ship_heading"],
         f"{context}.ship_heading",
     )
+    opponent_spawn = expect_optional_pair_floats(
+        root_json_object.get("opponent_spawn"),
+        f"{context}.opponent_spawn",
+    )
+    opponent_heading = expect_optional_float(
+        root_json_object.get("opponent_heading"),
+        f"{context}.opponent_heading",
+    )
 
     raw_scenarios = expect_list(
         root_json_object["scenarios"],
@@ -287,12 +298,17 @@ def parse_scenario_suite_schema(
         for index, raw_scene in enumerate(raw_scenarios)
     ]
 
-    return {
+    result: ScenarioSuiteSchema = {
         "map_size": map_size,
         "ship_spawn": ship_spawn,
         "ship_heading": ship_heading,
         "scenarios": scenarios,
     }
+    if opponent_spawn is not None:
+        result["opponent_spawn"] = opponent_spawn
+    if opponent_heading is not None:
+        result["opponent_heading"] = opponent_heading
+    return result
 
 
 def load_scenario_suite_schema(
