@@ -68,7 +68,8 @@ class ScenarioSuiteSchema(TypedDict):
     map_size: tuple[int, int]
     ship_spawn: tuple[float, float]
     ship_heading: float
-    opponent_spawn: OpponentSpawnSchema
+    opponent_spawn: tuple[float, float]
+    opponent_heading: float
     scenarios: list[ScenarioEntrySchema]
 
 
@@ -129,10 +130,11 @@ def _validate_in_bounds(
 def _parse_opponent_spawn(
     raw_spawn: object,
     ship_spawn: tuple[float, float],
+    ship_heading: float,
     map_width: float,
     map_height: float,
     context: str,
-) -> OpponentSpawnSchema:
+) -> tuple[tuple[float, float], float]:
     spawn_object = expect_object(raw_spawn, context)
     _require_keys(spawn_object, ("mode",), context)
     mode = expect_str(spawn_object["mode"], f"{context}.mode")
@@ -152,7 +154,8 @@ def _parse_opponent_spawn(
                 + f"(separation={separation:.1f} < "
                 + f"{MIN_MIRROR_SPAWN_SEPARATION:.1f})."
             )
-        return {"mode": "mirror"}
+        mirrored_heading = (ship_heading + 180.0) % 360.0
+        return (mirrored_x, mirrored_y), mirrored_heading
 
     if mode == "manual":
         _reject_unexpected_keys(
@@ -176,11 +179,7 @@ def _parse_opponent_spawn(
                 f"Expected finite heading for {context}.heading, "
                 + f"got {heading}."
             )
-        return {
-            "mode": "manual",
-            "position": position,
-            "heading": heading,
-        }
+        return position, heading
 
     raise ValueError(
         f"Unsupported {context}.mode '{mode}'; expected 'mirror' or 'manual'."
@@ -399,9 +398,10 @@ def parse_scenario_suite_schema(
             + f"got {ship_heading}."
         )
 
-    opponent_spawn = _parse_opponent_spawn(
+    opponent_spawn, opponent_heading = _parse_opponent_spawn(
         root_json_object["opponent_spawn"],
         ship_spawn=ship_spawn,
+        ship_heading=ship_heading,
         map_width=map_width,
         map_height=map_height,
         context=f"{context}.opponent_spawn",
@@ -426,6 +426,7 @@ def parse_scenario_suite_schema(
         "ship_spawn": ship_spawn,
         "ship_heading": ship_heading,
         "opponent_spawn": opponent_spawn,
+        "opponent_heading": opponent_heading,
         "scenarios": scenarios,
     }
 
