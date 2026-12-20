@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict
+import math
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 from asian_asteroid_destroyers.game_settings import (
     MAX_ASTEROID_SIZE,
@@ -13,7 +14,6 @@ from asian_asteroid_destroyers.json_io import (
     expect_list,
     expect_object,
     expect_optional_float,
-    expect_optional_pair_floats,
     expect_pair_floats,
     expect_pair_ints,
     expect_str,
@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from typing_extensions import NotRequired
 
     from asian_asteroid_destroyers.json_io import JsonObject
+
+MIN_MIRROR_SPAWN_SEPARATION: Final[float] = 50.0
 
 
 class ZoneSchema(TypedDict):
@@ -49,12 +51,24 @@ class ScenarioEntrySchema(TypedDict):
     asteroid_groups: list[AsteroidGroupSchema]
 
 
+class MirrorOpponentSpawnSchema(TypedDict):
+    mode: Literal["mirror"]
+
+
+class ManualOpponentSpawnSchema(TypedDict):
+    mode: Literal["manual"]
+    position: tuple[float, float]
+    heading: float
+
+
+OpponentSpawnSchema = MirrorOpponentSpawnSchema | ManualOpponentSpawnSchema
+
+
 class ScenarioSuiteSchema(TypedDict):
     map_size: tuple[int, int]
     ship_spawn: tuple[float, float]
     ship_heading: float
-    opponent_spawn: NotRequired[tuple[float, float] | None]
-    opponent_heading: NotRequired[float | None]
+    opponent_spawn: OpponentSpawnSchema
     scenarios: list[ScenarioEntrySchema]
 
 
@@ -68,6 +82,19 @@ def _require_keys(
             raise ValueError(f"Missing required key '{key}' in {context}.")
 
 
+def _reject_unexpected_keys(
+    json_object: JsonObject,
+    allowed_keys: frozenset[str],
+    context: str,
+) -> None:
+    extra = sorted(set(json_object.keys()) - allowed_keys)
+    if extra:
+        raise ValueError(
+            f"Unexpected key(s) {extra} in {context}; "
+            + f"allowed keys: {sorted(allowed_keys)}."
+        )
+
+
 def _validate_ordered_pair(
     bounds: tuple[float, float],
     context: str,
@@ -78,6 +105,86 @@ def _validate_ordered_pair(
             f"Expected min <= max for {context}, got [{low}, {high}]."
         )
     return low, high
+
+
+def _validate_in_bounds(
+    position: tuple[float, float],
+    map_width: float,
+    map_height: float,
+    context: str,
+) -> tuple[float, float]:
+    x, y = position
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError(
+            f"Expected finite coordinates for {context}, got {position}."
+        )
+    if not (0.0 <= x <= map_width and 0.0 <= y <= map_height):
+        raise ValueError(
+            f"Expected {context} within [0.0, {map_width}] x "
+            + f"[0.0, {map_height}], got {position}."
+        )
+    return x, y
+
+
+def _parse_opponent_spawn(
+    raw_spawn: object,
+    ship_spawn: tuple[float, float],
+    map_width: float,
+    map_height: float,
+    context: str,
+) -> OpponentSpawnSchema:
+    spawn_object = expect_object(raw_spawn, context)
+    _require_keys(spawn_object, ("mode",), context)
+    mode = expect_str(spawn_object["mode"], f"{context}.mode")
+
+    if mode == "mirror":
+        _reject_unexpected_keys(spawn_object, frozenset({"mode"}), context)
+        mirrored_x = map_width - ship_spawn[0]
+        mirrored_y = map_height - ship_spawn[1]
+        separation = math.hypot(
+            mirrored_x - ship_spawn[0],
+            mirrored_y - ship_spawn[1],
+        )
+        if separation < MIN_MIRROR_SPAWN_SEPARATION:
+            raise ValueError(
+                f"Mirrored opponent spawn ({mirrored_x:.1f}, {mirrored_y:.1f}) "
+                + f"is too close to ship_spawn {ship_spawn} "
+                + f"(separation={separation:.1f} < "
+                + f"{MIN_MIRROR_SPAWN_SEPARATION:.1f})."
+            )
+        return {"mode": "mirror"}
+
+    if mode == "manual":
+        _reject_unexpected_keys(
+            spawn_object,
+            frozenset({"mode", "position", "heading"}),
+            context,
+        )
+        _require_keys(spawn_object, ("position", "heading"), context)
+        position = _validate_in_bounds(
+            expect_pair_floats(
+                spawn_object["position"],
+                f"{context}.position",
+            ),
+            map_width=map_width,
+            map_height=map_height,
+            context=f"{context}.position",
+        )
+        heading = expect_float(spawn_object["heading"], f"{context}.heading")
+        if not math.isfinite(heading):
+            raise ValueError(
+                f"Expected finite heading for {context}.heading, "
+                + f"got {heading}."
+            )
+        return {
+            "mode": "manual",
+            "position": position,
+            "heading": heading,
+        }
+
+    raise ValueError(
+        f"Unsupported {context}.mode '{mode}'; expected 'mirror' or 'manual'."
+    )
 
 
 def _parse_zone(
@@ -250,7 +357,13 @@ def parse_scenario_suite_schema(
     root_json_object = expect_object(raw_data, context)
     _require_keys(
         root_json_object,
-        ("map_size", "ship_spawn", "ship_heading", "scenarios"),
+        (
+            "map_size",
+            "ship_spawn",
+            "ship_heading",
+            "opponent_spawn",
+            "scenarios",
+        ),
         context,
     )
 
@@ -264,30 +377,40 @@ def parse_scenario_suite_schema(
             + f"got {map_size}."
         )
 
-    ship_spawn = expect_pair_floats(
-        root_json_object["ship_spawn"],
-        f"{context}.ship_spawn",
+    map_width = float(map_size[0])
+    map_height = float(map_size[1])
+
+    ship_spawn = _validate_in_bounds(
+        expect_pair_floats(
+            root_json_object["ship_spawn"],
+            f"{context}.ship_spawn",
+        ),
+        map_width=map_width,
+        map_height=map_height,
+        context=f"{context}.ship_spawn",
     )
     ship_heading = expect_float(
         root_json_object["ship_heading"],
         f"{context}.ship_heading",
     )
-    opponent_spawn = expect_optional_pair_floats(
-        root_json_object.get("opponent_spawn"),
-        f"{context}.opponent_spawn",
-    )
-    opponent_heading = expect_optional_float(
-        root_json_object.get("opponent_heading"),
-        f"{context}.opponent_heading",
+    if not math.isfinite(ship_heading):
+        raise ValueError(
+            f"Expected finite ship_heading for {context}.ship_heading, "
+            + f"got {ship_heading}."
+        )
+
+    opponent_spawn = _parse_opponent_spawn(
+        root_json_object["opponent_spawn"],
+        ship_spawn=ship_spawn,
+        map_width=map_width,
+        map_height=map_height,
+        context=f"{context}.opponent_spawn",
     )
 
     raw_scenarios = expect_list(
         root_json_object["scenarios"],
         f"{context}.scenarios",
     )
-    map_width = float(map_size[0])
-    map_height = float(map_size[1])
-
     scenarios: list[ScenarioEntrySchema] = [
         _parse_scenario_entry(
             raw_scene,
@@ -298,17 +421,13 @@ def parse_scenario_suite_schema(
         for index, raw_scene in enumerate(raw_scenarios)
     ]
 
-    result: ScenarioSuiteSchema = {
+    return {
         "map_size": map_size,
         "ship_spawn": ship_spawn,
         "ship_heading": ship_heading,
+        "opponent_spawn": opponent_spawn,
         "scenarios": scenarios,
     }
-    if opponent_spawn is not None:
-        result["opponent_spawn"] = opponent_spawn
-    if opponent_heading is not None:
-        result["opponent_heading"] = opponent_heading
-    return result
 
 
 def load_scenario_suite_schema(
