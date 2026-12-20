@@ -21,7 +21,7 @@ _INITIAL_ENTITY_CAPACITY: Final[int] = 128
 _BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 18
 _ARRAY_INGEST_ASTEROID_THRESHOLD: Final[int] = 18
 _ARRAY_INGEST_BULLET_THRESHOLD: Final[int] = 25
-_BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
+_BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int]] = (1, 4, 13, 40)
 
 
 class OpponentShipView(NamedTuple):
@@ -46,6 +46,12 @@ class OpponentShipView(NamedTuple):
         )
 
 
+def _next_capacity(required_capacity: int, current: int) -> int:
+    return (
+        current * 2 if current * 2 >= required_capacity else required_capacity
+    )
+
+
 def _alloc_2d_float(
     required_capacity: int,
     array: npt.NDArray[np.float64],
@@ -53,8 +59,9 @@ def _alloc_2d_float(
     current = array.shape[0]
     if required_capacity <= current:
         return array
-    new_capacity = max(current * 2, required_capacity)
-    return np.empty((new_capacity, 2), dtype=np.float64)
+    return np.empty(
+        (_next_capacity(required_capacity, current), 2), dtype=np.float64
+    )
 
 
 def _alloc_1d_float(
@@ -64,8 +71,9 @@ def _alloc_1d_float(
     current = array.shape[0]
     if required_capacity <= current:
         return array
-    new_capacity = max(current * 2, required_capacity)
-    return np.empty(new_capacity, dtype=np.float64)
+    return np.empty(
+        _next_capacity(required_capacity, current), dtype=np.float64
+    )
 
 
 def _alloc_1d_int8(
@@ -75,8 +83,7 @@ def _alloc_1d_int8(
     current = array.shape[0]
     if required_capacity <= current:
         return array
-    new_capacity = max(current * 2, required_capacity)
-    return np.empty(new_capacity, dtype=np.int8)
+    return np.empty(_next_capacity(required_capacity, current), dtype=np.int8)
 
 
 def _require_raw_list(game_state: object, attribute_name: str) -> list[object]:
@@ -110,6 +117,7 @@ class AgentShip:
         "last_speed",
         "_cached_bullet_ratio",
         "_bullet_ratio_dirty",
+        "_ratio_cache_key",
     )
 
     _time: float
@@ -132,6 +140,7 @@ class AgentShip:
     last_speed: float
     _cached_bullet_ratio: float
     _bullet_ratio_dirty: bool
+    _ratio_cache_key: tuple[int, int, int]
 
     def __init__(self) -> None:
         self._time = -1.0
@@ -156,6 +165,7 @@ class AgentShip:
         self.last_speed = 0.0
         self._cached_bullet_ratio = math.inf
         self._bullet_ratio_dirty = True
+        self._ratio_cache_key = (-1, -1, -1)
 
     @property
     def bullet_asteroid_equivalent_ratio(self) -> float:
@@ -171,35 +181,45 @@ class AgentShip:
         sa: SituationalAwareness,
     ) -> None:
         self._sa = sa
-        self._last_time = self._time
+        previous_time = self._time
+        previous_heading = self.heading
+        previous_speed = self.speed
+
+        self._last_time = previous_time
         self.last_position = self.position
-        self.last_heading = self.heading
-        self.last_speed = self.speed
+        self.last_heading = previous_heading
+        self.last_speed = previous_speed
 
-        ship_position = ship_state.position
-        ship_velocity = ship_state.velocity
-        self._time = game_state.time
-        self.position = ship_position
-        self.velocity = ship_velocity
+        now = game_state.time
+        heading = ship_state.heading
+        speed = ship_state.speed
 
+        self._time = now
+        self.position = ship_state.position
+        self.velocity = ship_state.velocity
         self.radius = ship_state.radius
         self.lives = ship_state.lives_remaining
-        self.speed = ship_state.speed
-        self.heading = ship_state.heading
+        self.speed = speed
+        self.heading = heading
         self.bullets_remaining = ship_state.bullets_remaining
 
-        dt = self._time - self._last_time
+        dt = now - previous_time
         if dt > 0.0:
-            self.turn_rate = trim_angle(self.heading - self.last_heading) / dt
-            self.acceleration = (self.speed - self.last_speed) / dt
+            self.turn_rate = trim_angle(heading - previous_heading) / dt
+            self.acceleration = (speed - previous_speed) / dt
         else:
             self.turn_rate = 0.0
             self.acceleration = 0.0
 
-        self.asteroid_count = sa.asteroid_count
+        asteroid_count = sa.asteroid_count
+        self.asteroid_count = asteroid_count
         self.bullet_count = sa.bullet_count
         self.mine_count = sa.mine_count
-        self._bullet_ratio_dirty = True
+
+        cache_key = (self.bullets_remaining, asteroid_count, sa.generation)
+        if cache_key != self._ratio_cache_key:
+            self._ratio_cache_key = cache_key
+            self._bullet_ratio_dirty = True
 
     def _compute_bullet_ratio(self) -> float:
         bullets_remaining = self.bullets_remaining
@@ -215,10 +235,11 @@ class AgentShip:
         assert sa is not None
         sizes = sa.asteroid_sizes
 
+        weight_1, weight_2, weight_3, weight_4 = _BULLET_SHOT_WEIGHTS
+
         if asteroid_count < _BINCOUNT_ASTEROID_THRESHOLD:
             count_1 = count_2 = count_3 = count_4 = 0
-            for size in sizes.tolist():  # pyright: ignore[reportAny]
-                size: int
+            for size in sizes.data.cast("b"):
                 if size == 1:
                     count_1 += 1
                 elif size == 2:
@@ -228,18 +249,18 @@ class AgentShip:
                 elif size == 4:
                     count_4 += 1
             shots_needed = (
-                count_1 * _BULLET_SHOT_WEIGHTS[1]
-                + count_2 * _BULLET_SHOT_WEIGHTS[2]
-                + count_3 * _BULLET_SHOT_WEIGHTS[3]
-                + count_4 * _BULLET_SHOT_WEIGHTS[4]
+                count_1 * weight_1
+                + count_2 * weight_2
+                + count_3 * weight_3
+                + count_4 * weight_4
             )
         else:
             counts = np.bincount(sizes, minlength=5)
             shots_needed = (
-                counts.item(1) * _BULLET_SHOT_WEIGHTS[1]
-                + counts.item(2) * _BULLET_SHOT_WEIGHTS[2]
-                + counts.item(3) * _BULLET_SHOT_WEIGHTS[3]
-                + counts.item(4) * _BULLET_SHOT_WEIGHTS[4]
+                counts.item(1) * weight_1
+                + counts.item(2) * weight_2
+                + counts.item(3) * weight_3
+                + counts.item(4) * weight_4
             )
 
         return bullets_remaining / shots_needed
@@ -248,6 +269,7 @@ class AgentShip:
 class SituationalAwareness:
     __slots__: tuple[str, ...] = (
         "time",
+        "generation",
         "agent_ship",
         "red_ships",
         "map_diagonal_length",
@@ -268,6 +290,7 @@ class SituationalAwareness:
     )
 
     time: float
+    generation: int
     agent_ship: AgentShip
     red_ships: list[OpponentShipView]
     map_diagonal_length: float
@@ -297,6 +320,7 @@ class SituationalAwareness:
     ) -> None:
         cap = max(1, initial_capacity)
         self.time = 0.0
+        self.generation = 0
         self.agent_ship = AgentShip()
         self.red_ships = []
         self.map_diagonal_length = 0.0
@@ -374,6 +398,7 @@ class SituationalAwareness:
 
     def update(self, ship_state: ShipState, game_state: GameState) -> None:
         self.time = game_state.time
+        self.generation += 1
 
         if self.map_diagonal_length == 0.0:
             map_x, map_y = game_state.map_size
@@ -527,6 +552,7 @@ class SituationalAwareness:
         red.clear()
         if len(raw_ships) <= 1:
             return
+        append = red.append
         for row in raw_ships:  # pyright: ignore[reportAssignmentType]
             row: list[float | bool]
             other_id: int = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
@@ -534,7 +560,7 @@ class SituationalAwareness:
             )
             if other_id == ship_id:
                 continue
-            red.append(
+            append(
                 OpponentShipView(
                     position=(row[0], row[1]),
                     velocity=(row[2], row[3]),
