@@ -86,6 +86,8 @@ def build_scenario_suite(config: ScenarioConfig) -> list[Scenario]:
     map_size = schema["map_size"]
     ship_spawn = schema["ship_spawn"]
     ship_heading = schema["ship_heading"]
+    opponent_spawn = schema["opponent_spawn"]
+    opponent_heading = schema["opponent_heading"]
 
     scenarios: list[Scenario] = []
     for scene_data in schema["scenarios"]:
@@ -115,7 +117,14 @@ def build_scenario_suite(config: ScenarioConfig) -> list[Scenario]:
                         "position": ship_spawn,
                         "angle": ship_heading,
                         "lives": 3,
-                    }
+                        "team": 0,
+                    },
+                    {
+                        "position": opponent_spawn,
+                        "angle": opponent_heading,
+                        "lives": 3,
+                        "team": 1,
+                    },
                 ],
                 map_size=map_size,
                 time_limit=scene_data["time_limit"],

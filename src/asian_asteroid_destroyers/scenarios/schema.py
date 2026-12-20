@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from asian_asteroid_destroyers.game_settings import (
     MAX_ASTEROID_SIZE,
@@ -49,19 +49,6 @@ class ScenarioEntrySchema(TypedDict):
     stop_if_no_ammo: bool
     ammo_limit_multiplier: NotRequired[float | None]
     asteroid_groups: list[AsteroidGroupSchema]
-
-
-class MirrorOpponentSpawnSchema(TypedDict):
-    mode: Literal["mirror"]
-
-
-class ManualOpponentSpawnSchema(TypedDict):
-    mode: Literal["manual"]
-    position: tuple[float, float]
-    heading: float
-
-
-OpponentSpawnSchema = MirrorOpponentSpawnSchema | ManualOpponentSpawnSchema
 
 
 class ScenarioSuiteSchema(TypedDict):

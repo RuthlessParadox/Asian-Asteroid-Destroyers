@@ -6,9 +6,6 @@ from .building import (
 from .schema import (
     MIN_MIRROR_SPAWN_SEPARATION as MIN_MIRROR_SPAWN_SEPARATION,
     AsteroidGroupSchema as AsteroidGroupSchema,
-    ManualOpponentSpawnSchema as ManualOpponentSpawnSchema,
-    MirrorOpponentSpawnSchema as MirrorOpponentSpawnSchema,
-    OpponentSpawnSchema as OpponentSpawnSchema,
     ScenarioEntrySchema as ScenarioEntrySchema,
     ScenarioSuiteSchema as ScenarioSuiteSchema,
     ZoneSchema as ZoneSchema,
@@ -19,9 +16,6 @@ from .schema import (
 __all__ = [
     "MIN_MIRROR_SPAWN_SEPARATION",
     "AsteroidGroupSchema",
-    "ManualOpponentSpawnSchema",
-    "MirrorOpponentSpawnSchema",
-    "OpponentSpawnSchema",
     "ScenarioConfig",
     "ScenarioEntrySchema",
     "ScenarioSuiteSchema",
