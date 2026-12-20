@@ -21,7 +21,6 @@ _INITIAL_ENTITY_CAPACITY: Final[int] = 128
 _BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 18
 _ARRAY_INGEST_ASTEROID_THRESHOLD: Final[int] = 18
 _ARRAY_INGEST_BULLET_THRESHOLD: Final[int] = 25
-_ARRAY_INGEST_MINE_THRESHOLD: Final[int] = 256
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int, int]] = (0, 1, 4, 13, 40)
 
 
@@ -131,7 +130,6 @@ def _ingest_mine_rows_loop(
     raw_mines: list[object],
     count: int,
     positions: npt.NDArray[np.float64],
-    fuse_times: npt.NDArray[np.float64],
     remaining_times: npt.NDArray[np.float64],
 ) -> None:
     for i in range(count):
@@ -140,7 +138,6 @@ def _ingest_mine_rows_loop(
         )
         positions[i, 0] = row[0]
         positions[i, 1] = row[1]
-        fuse_times[i] = row[3]
         remaining_times[i] = row[4]
 
 
@@ -320,7 +317,6 @@ class SituationalAwareness:
         "_bullet_velocities",
         "_bullet_headings",
         "_mine_positions",
-        "_mine_fuse_times",
         "_mine_remaining_times",
     )
 
@@ -346,7 +342,6 @@ class SituationalAwareness:
     _bullet_headings: npt.NDArray[np.float64]
 
     _mine_positions: npt.NDArray[np.float64]
-    _mine_fuse_times: npt.NDArray[np.float64]
     _mine_remaining_times: npt.NDArray[np.float64]
 
     def __init__(
@@ -376,7 +371,6 @@ class SituationalAwareness:
         self._bullet_headings = np.empty(cap, dtype=np.float64)
 
         self._mine_positions = np.empty((cap, 2), dtype=np.float64)
-        self._mine_fuse_times = np.empty(cap, dtype=np.float64)
         self._mine_remaining_times = np.empty(cap, dtype=np.float64)
 
     @property
@@ -426,10 +420,6 @@ class SituationalAwareness:
     @property
     def mine_positions(self) -> npt.NDArray[np.float64]:
         return self._mine_positions[: self.mine_count]
-
-    @property
-    def mine_fuse_times(self) -> npt.NDArray[np.float64]:
-        return self._mine_fuse_times[: self.mine_count]
 
     @property
     def mine_remaining_times(self) -> npt.NDArray[np.float64]:
@@ -495,10 +485,6 @@ class SituationalAwareness:
         self._mine_positions = _alloc_2d_float(
             required_capacity,
             self._mine_positions,
-        )
-        self._mine_fuse_times = _alloc_1d_float(
-            required_capacity,
-            self._mine_fuse_times,
         )
         self._mine_remaining_times = _alloc_1d_float(
             required_capacity,
@@ -572,22 +558,12 @@ class SituationalAwareness:
         self._ensure_mine_capacity(count)
 
         positions = self._mine_positions
-        fuse_times = self._mine_fuse_times
         remaining_times = self._mine_remaining_times
-
-        if count >= _ARRAY_INGEST_MINE_THRESHOLD:
-            raw_array = np.asarray(raw_mines, dtype=np.float64)
-            positions[:count, 0] = raw_array[:, 0]
-            positions[:count, 1] = raw_array[:, 1]
-            fuse_times[:count] = raw_array[:, 3]
-            remaining_times[:count] = raw_array[:, 4]
-            return
 
         _ingest_mine_rows_loop(
             raw_mines,
             count,
             positions,
-            fuse_times,
             remaining_times,
         )
 

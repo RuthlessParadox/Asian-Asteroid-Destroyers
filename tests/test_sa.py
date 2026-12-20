@@ -192,7 +192,6 @@ class TestSituationalAwareness:
         assert sa.bullet_velocities.shape == (0, 2)
         assert sa.bullet_headings.shape == (0,)
         assert sa.mine_positions.shape == (0, 2)
-        assert sa.mine_fuse_times.shape == (0,)
         assert sa.mine_remaining_times.shape == (0,)
         assert sa.agent_ship.asteroid_count == 0
         assert sa.agent_ship.bullet_count == 0
@@ -282,9 +281,6 @@ class TestSituationalAwareness:
             sa.mine_positions,
             [[0.0, 0.0], [1.0, 3.0], [2.0, 6.0], [3.0, 9.0]],
         )
-        assert sa.mine_fuse_times.tolist() == pytest.approx(
-            [5.0, 6.0, 7.0, 8.0]
-        )
         assert sa.mine_remaining_times.tolist() == pytest.approx(
             [2.0, 3.0, 4.0, 5.0]
         )
@@ -323,7 +319,6 @@ class TestSituationalAwareness:
         assert sa.asteroid_sizes.tolist() == [2]
         assert sa.bullet_headings.shape == (0,)
         assert sa.mine_positions.shape == (0, 2)
-        assert sa.mine_fuse_times.shape == (0,)
         assert sa.mine_remaining_times.shape == (0,)
         assert sa.agent_ship.asteroid_count == 1
         assert sa.agent_ship.bullet_count == 0
