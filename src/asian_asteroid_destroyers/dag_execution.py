@@ -447,7 +447,7 @@ class FuzzyDagExecutor:
         scalar_slots[context_base + 2] = ship_context.ammo_ratio_norm
         scalar_slots[context_base + 3] = ship_context.asteroid_count_norm
 
-        asteroid_count = sa.asteroid_sizes.size
+        asteroid_count = sa.asteroid_count
         needed_keys = self._needed_feature_keys
         feature_arrays: list[npt.NDArray[np.float64]] | None = None
         if asteroid_count > 0 and needed_keys:

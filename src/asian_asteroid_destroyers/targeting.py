@@ -288,7 +288,8 @@ class _TargetingWorkspace:
         self._closing_speeds = np.empty(cap, dtype=np.float64)
         self._times_closest_point_of_approach = np.empty(cap, dtype=np.float64)
         self._closest_point_of_approach_miss_distances = np.empty(
-            cap, dtype=np.float64
+            cap,
+            dtype=np.float64,
         )
         self._collision_eta = np.empty(cap, dtype=np.float64)
         self._path_align = np.empty(cap, dtype=np.float64)
@@ -320,10 +321,12 @@ class _TargetingWorkspace:
 
         self._effective_time = np.empty(cap, dtype=np.float64)
         self._closest_point_of_approach_proximity_norm = np.empty(
-            cap, dtype=np.float64
+            cap,
+            dtype=np.float64,
         )
         self._in_bounds_intercept_feasibility_norm = np.empty(
-            cap, dtype=np.float64
+            cap,
+            dtype=np.float64,
         )
         self._cluster_density_norm = np.empty(cap, dtype=np.float64)
 
@@ -761,8 +764,7 @@ class TargetingEngine:
         self,
         sa: SituationalAwareness,
     ) -> AsteroidKinematicsBatch:
-        asteroid_positions = sa.asteroid_positions
-        asteroid_count = asteroid_positions.shape[0]
+        asteroid_count = sa.asteroid_count
         if asteroid_count == 0:
             return _empty_kinematics_batch()
 
@@ -806,6 +808,7 @@ class TargetingEngine:
         ship_x, ship_y = ship.position
         ship_vx, ship_vy = ship.velocity
 
+        asteroid_positions = sa.asteroid_positions
         asteroid_velocities = sa.asteroid_velocities
         asteroids_x = asteroid_positions[:, 0]
         asteroids_y = asteroid_positions[:, 1]
@@ -1286,12 +1289,13 @@ class TargetingEngine:
         extra_per_asteroid_signals: dict[str, npt.NDArray[np.float64]]
         | None = None,
     ) -> dict[str, npt.NDArray[np.float64]]:
-        asteroid_count = sa.asteroid_sizes.size
+        asteroid_count = sa.asteroid_count
         if asteroid_count == 0:
             return _empty_feature_map(extra_per_asteroid_signals)
 
         _, _, _, _, _, inverse_max_wrapped_distance = self._update_map_cache(
-            sa.map_width, sa.map_height
+            sa.map_width,
+            sa.map_height,
         )
         views = self._workspace.feature_views(asteroid_count)
 
@@ -1453,7 +1457,7 @@ class TargetingEngine:
                 1.0,
             ),
             asteroid_count_norm=_clamp_float(
-                sa.asteroid_sizes.size * self._inverse_max_asteroid_count,
+                sa.asteroid_count * self._inverse_max_asteroid_count,
                 0.0,
                 1.0,
             ),
@@ -1467,12 +1471,13 @@ class TargetingEngine:
         target_scores: npt.NDArray[np.float64],
         ship_context: ShipContextSnapshot,
     ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
-        asteroid_count = sa.asteroid_sizes.size
+        asteroid_count = sa.asteroid_count
         if asteroid_count == 0:
             return _empty_summaries(ship_context)
 
         _, _, _, _, _, inverse_max_wrapped_distance = self._update_map_cache(
-            sa.map_width, sa.map_height
+            sa.map_width,
+            sa.map_height,
         )
         workspace = self._workspace
         ship_heading = sa.agent_ship.heading
