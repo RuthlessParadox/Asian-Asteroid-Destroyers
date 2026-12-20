@@ -88,21 +88,6 @@ def _require_raw_list(game_state: object, attribute_name: str) -> list[object]:
     return raw  # pyright: ignore[reportUnknownVariableType]
 
 
-def _ingest_mine_rows_loop(
-    raw_mines: list[object],
-    count: int,
-    positions: npt.NDArray[np.float64],
-    remaining_times: npt.NDArray[np.float64],
-) -> None:
-    for i in range(count):
-        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
-            raw_mines[i]
-        )
-        positions[i, 0] = row[0]
-        positions[i, 1] = row[1]
-        remaining_times[i] = row[4]
-
-
 class AgentShip:
     __slots__: tuple[str, ...] = (
         "_time",
@@ -524,14 +509,14 @@ class SituationalAwareness:
         self._ensure_mine_capacity(count)
 
         positions = self._mine_positions
-        remaining_times = self._mine_remaining_times
 
-        _ingest_mine_rows_loop(
-            raw_mines,
-            count,
-            positions,
-            remaining_times,
-        )
+        for i in range(count):
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_mines[i]
+            )
+            positions[i, 0] = row[0]
+            positions[i, 1] = row[1]
+            self._mine_remaining_times[i] = row[4]
 
     def _ingest_raw_ships(
         self,
