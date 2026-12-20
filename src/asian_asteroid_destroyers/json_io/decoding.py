@@ -66,6 +66,15 @@ def expect_pair_floats(value: object, context: str) -> tuple[float, float]:
     )
 
 
+def expect_optional_pair_floats(
+    value: object,
+    context: str,
+) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    return expect_optional_pair_floats(value, context)
+
+
 def expect_pair_ints(value: object, context: str) -> tuple[int, int]:
     items = expect_list(value, context)
     if len(items) != 2:
