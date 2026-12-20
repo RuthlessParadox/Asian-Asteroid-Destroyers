@@ -483,7 +483,7 @@ class SituationalAwareness:
             positions[:count, 1] = raw_array[:, 1]
             velocities[:count, 0] = raw_array[:, 2]
             velocities[:count, 1] = raw_array[:, 3]
-            sizes[:count] = raw_array[:, 4].astype(np.int8, copy=False)
+            sizes[:count] = raw_array[:, 4]
             radii[:count] = raw_array[:, 6]
             return
 
