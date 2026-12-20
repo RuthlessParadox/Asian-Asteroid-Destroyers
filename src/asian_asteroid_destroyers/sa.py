@@ -19,7 +19,7 @@ __all__ = [
 
 _INITIAL_ENTITY_CAPACITY: Final[int] = 128
 _BINCOUNT_ASTEROID_THRESHOLD: Final[int] = 18
-_ARRAY_INGEST_ASTEROID_THRESHOLD: Final[int] = 18
+_ARRAY_INGEST_ASTEROID_THRESHOLD: Final[int] = 15
 _ARRAY_INGEST_BULLET_THRESHOLD: Final[int] = 25
 _BULLET_SHOT_WEIGHTS: Final[tuple[int, int, int, int]] = (1, 4, 13, 40)
 

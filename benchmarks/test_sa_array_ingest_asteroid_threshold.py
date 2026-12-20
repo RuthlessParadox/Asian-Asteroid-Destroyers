@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from pytest_benchmark.fixture import BenchmarkFixture
 
 _BATCH_TICKS: Final[int] = 64
-_ASTEROID_COUNTS: Final[tuple[int, ...]] = (16, 17, 18)
+_ASTEROID_COUNTS: Final[tuple[int, ...]] = (13, 14, 15)
 
 
 def _make_raw_asteroid_batches(
@@ -81,7 +81,7 @@ def _ingest_array_batch(
         positions[:count, 1] = raw_array[:, 1]
         velocities[:count, 0] = raw_array[:, 2]
         velocities[:count, 1] = raw_array[:, 3]
-        sizes[:count] = raw_array[:, 4].astype(np.int8, copy=False)
+        sizes[:count] = raw_array[:, 4]
         radii[:count] = raw_array[:, 6]
     return float(positions[0, 0])  # pyright: ignore[reportAny]
 
