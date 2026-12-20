@@ -88,44 +88,6 @@ def _require_raw_list(game_state: object, attribute_name: str) -> list[object]:
     return raw  # pyright: ignore[reportUnknownVariableType]
 
 
-def _ingest_asteroid_rows_loop(
-    raw_asteroids: list[object],
-    count: int,
-    positions: npt.NDArray[np.float64],
-    velocities: npt.NDArray[np.float64],
-    sizes: npt.NDArray[np.int8],
-    radii: npt.NDArray[np.float64],
-) -> None:
-    for i in range(count):
-        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
-            raw_asteroids[i]
-        )
-        positions[i, 0] = row[0]
-        positions[i, 1] = row[1]
-        velocities[i, 0] = row[2]
-        velocities[i, 1] = row[3]
-        sizes[i] = row[4]
-        radii[i] = row[6]
-
-
-def _ingest_bullet_rows_loop(
-    raw_bullets: list[object],
-    count: int,
-    positions: npt.NDArray[np.float64],
-    velocities: npt.NDArray[np.float64],
-    headings: npt.NDArray[np.float64],
-) -> None:
-    for i in range(count):
-        row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
-            raw_bullets[i]
-        )
-        positions[i, 0] = row[0]
-        positions[i, 1] = row[1]
-        velocities[i, 0] = row[2]
-        velocities[i, 1] = row[3]
-        headings[i] = row[6]
-
-
 def _ingest_mine_rows_loop(
     raw_mines: list[object],
     count: int,
@@ -513,14 +475,16 @@ class SituationalAwareness:
             radii[:count] = raw_array[:, 6]
             return
 
-        _ingest_asteroid_rows_loop(
-            raw_asteroids,
-            count,
-            positions,
-            velocities,
-            sizes,
-            radii,
-        )
+        for i in range(count):
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_asteroids[i]
+            )
+            positions[i, 0] = row[0]
+            positions[i, 1] = row[1]
+            velocities[i, 0] = row[2]
+            velocities[i, 1] = row[3]
+            sizes[i] = row[4]
+            radii[i] = row[6]
 
     def _ingest_raw_bullets(self, raw_bullets: list[object]) -> None:
         count = len(raw_bullets)
@@ -542,13 +506,15 @@ class SituationalAwareness:
             headings[:count] = raw_array[:, 6]
             return
 
-        _ingest_bullet_rows_loop(
-            raw_bullets,
-            count,
-            positions,
-            velocities,
-            headings,
-        )
+        for i in range(count):
+            row: list[float] = (  # type: ignore[bad-assignment]  # pyright: ignore[reportAssignmentType]
+                raw_bullets[i]
+            )
+            positions[i, 0] = row[0]
+            positions[i, 1] = row[1]
+            velocities[i, 0] = row[2]
+            velocities[i, 1] = row[3]
+            headings[i] = row[6]
 
     def _ingest_raw_mines(self, raw_mines: list[object]) -> None:
         count = len(raw_mines)
