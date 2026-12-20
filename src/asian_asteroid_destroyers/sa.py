@@ -201,7 +201,8 @@ class AgentShip:
         self.lives = ship_state.lives_remaining
         self.speed = speed
         self.heading = heading
-        self.bullets_remaining = ship_state.bullets_remaining
+        bullets_remaining = ship_state.bullets_remaining
+        self.bullets_remaining = bullets_remaining
 
         dt = now - previous_time
         if dt > 0.0:
@@ -216,7 +217,7 @@ class AgentShip:
         self.bullet_count = sa.bullet_count
         self.mine_count = sa.mine_count
 
-        cache_key = (self.bullets_remaining, asteroid_count, sa.generation)
+        cache_key = (bullets_remaining, asteroid_count, sa.generation)
         if cache_key != self._ratio_cache_key:
             self._ratio_cache_key = cache_key
             self._bullet_ratio_dirty = True
