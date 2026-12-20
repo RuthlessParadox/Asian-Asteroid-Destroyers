@@ -48,11 +48,12 @@ if TYPE_CHECKING:
         TrainingResult,
     )
 
-_OBJECTIVE_NAMES: tuple[str, str, str, str] = (
+_OBJECTIVE_NAMES: tuple[str, str, str, str, str] = (
     "hit_fraction",
     "accuracy",
     "survival_fraction",
     "deaths",
+    "asteroid_margin",
 )
 _DEATHS_OBJECTIVE_INDEX = 3
 
@@ -105,7 +106,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
     template = get_default_controller_template()
     baseline_genes = np.asarray(flatten_chromosome(template), dtype=np.float64)
     flat_genes_length = baseline_genes.size
-    weights = (1.0, 1.0, 1.0, -1.0)
+    weights = (1.0, 1.0, 1.0, -1.0, 1.0)
 
     statistics = Statistics(
         objective_names=_OBJECTIVE_NAMES,
@@ -196,7 +197,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
     select_parents_operator = sel_random(seed=rng)
     select_survivors_operator = sel_nsga_3(
-        objective_count=4,
+        objective_count=5,
         subdivisions=4,
         seed=rng,
     )
