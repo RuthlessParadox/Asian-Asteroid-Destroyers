@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class ResumptionWorkspace(NamedTuple):
-    algorithm: EvolutionAlgorithm[TrainingResult]
+    algorithm: EvolutionAlgorithm
     last_generation: int
     pool_epoch: int
     saved_state: TrainingResult
@@ -70,7 +70,7 @@ def _is_time_saver(
     return recorder is None or isinstance(recorder, TimeSaver)
 
 
-def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
+def _load_algorithm(path_str: str) -> EvolutionAlgorithm:
     try:
         module_path, function_name = path_str.rsplit(".", 1)
         module = importlib.import_module(module_path)
