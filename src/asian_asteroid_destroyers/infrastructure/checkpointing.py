@@ -34,10 +34,19 @@ if TYPE_CHECKING:
 class CheckpointPayload(TypedDict):
     algorithm_path: str
     generation: int
+    pool_epoch: int
     final_population: Population
     hall_of_fame: HallOfFame | None
     rng_state: Mapping[str, object]
     master_seed: int
+
+
+def _validate_pool_epoch(pool_epoch: int) -> int:
+    if isinstance(pool_epoch, bool) or pool_epoch < 0:
+        raise ValueError(
+            f"'pool_epoch' must be a non-negative int, got {pool_epoch!r}."
+        )
+    return pool_epoch
 
 
 def _save_recorders_to_directory(
@@ -60,13 +69,16 @@ def _write_runtime_payload(
     *,
     algorithm_path: str,
     generation: int,
+    pool_epoch: int,
     state: TrainingResult,
     rng: np.random.Generator,
     master_seed: int,
 ) -> None:
+    validated_epoch = _validate_pool_epoch(pool_epoch)
     payload_data: CheckpointPayload = {
         "algorithm_path": algorithm_path,
         "generation": generation,
+        "pool_epoch": validated_epoch,
         "final_population": state.final_population,
         "hall_of_fame": state.hall_of_fame,
         "rng_state": rng.bit_generator.state,
@@ -81,6 +93,7 @@ class EmergencySaver:
         "output_directory",
         "_last_known_state",
         "_last_known_generation",
+        "_last_known_pool_epoch",
         "_rng",
         "_algorithm_path",
         "_master_seed",
@@ -89,6 +102,7 @@ class EmergencySaver:
     output_directory: Path
     _last_known_state: TrainingResult | None
     _last_known_generation: int
+    _last_known_pool_epoch: int
     _rng: np.random.Generator
     _algorithm_path: str
     _master_seed: int
@@ -103,13 +117,20 @@ class EmergencySaver:
         self.output_directory = Path(output_directory)
         self._last_known_state = None
         self._last_known_generation = 0
+        self._last_known_pool_epoch = 0
         self._rng = rng
         self._algorithm_path = f"{algorithm.__module__}.{algorithm.__name__}"
         self._master_seed = master_seed
 
-    def update_state(self, generation: int, state: TrainingResult) -> None:
+    def update_state(
+        self,
+        generation: int,
+        state: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
         self._last_known_generation = generation
         self._last_known_state = state
+        self._last_known_pool_epoch = _validate_pool_epoch(pool_epoch)
 
     def handle_interrupt(self, signum: int, _frame: FrameType | None) -> None:
         print(
@@ -139,7 +160,8 @@ class EmergencySaver:
 
         self.output_directory.mkdir(parents=True, exist_ok=True)
         print(
-            f"Securing data from generation {self._last_known_generation}..."
+            f"Securing data from generation {self._last_known_generation} "
+            + f"(pool_epoch={self._last_known_pool_epoch})..."
         )
 
         _save_recorders_to_directory(
@@ -154,6 +176,7 @@ class EmergencySaver:
             runtime_path,
             algorithm_path=self._algorithm_path,
             generation=self._last_known_generation,
+            pool_epoch=self._last_known_pool_epoch,
             state=self._last_known_state,
             rng=self._rng,
             master_seed=self._master_seed,
@@ -175,6 +198,7 @@ def make_checkpoint_saver(
     rng: np.random.Generator,
     algorithm: EvolutionAlgorithm[TrainingResult],
     master_seed: int,
+    get_pool_epoch: Callable[[], int],
     save_interval: int = 10,
 ) -> Callable[[int, TrainingResult], None]:
     path = Path(output_directory)
@@ -184,7 +208,11 @@ def make_checkpoint_saver(
 
     def saver_callback(generation: int, current_state: TrainingResult) -> None:
         if generation % save_interval == 0:
-            print(f"Saving periodic checkpoint for generation {generation}...")
+            pool_epoch = _validate_pool_epoch(get_pool_epoch())
+            print(
+                f"Saving periodic checkpoint for generation {generation} "
+                + f"(pool_epoch={pool_epoch})..."
+            )
 
             _save_recorders_to_directory(
                 directory=path,
@@ -200,6 +228,7 @@ def make_checkpoint_saver(
                 runtime_path,
                 algorithm_path=algorithm_path,
                 generation=generation,
+                pool_epoch=pool_epoch,
                 state=current_state,
                 rng=rng,
                 master_seed=master_seed,
