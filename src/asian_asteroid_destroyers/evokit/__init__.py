@@ -48,6 +48,7 @@ from .toolbox import (
 from .types import (
     CloneMethod as CloneMethod,
     CrossoverOperator as CrossoverOperator,
+    EvaluationTask as EvaluationTask,
     FitnessEvaluator as FitnessEvaluator,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
@@ -66,6 +67,7 @@ __all__ = [
     "DYNAMIC_INDIVIDUAL_PREFIX",
     "CloneMethod",
     "CrossoverOperator",
+    "EvaluationTask",
     "EvolutionAlgorithm",
     "Fitness",
     "FitnessEvaluator",

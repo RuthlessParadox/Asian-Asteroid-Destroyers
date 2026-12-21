@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterable, Sequence
+from typing import Protocol
 
 from .individual import Individual
 
@@ -12,10 +13,19 @@ MapMethod = Callable[
     Iterable[tuple[float, ...]],
 ]
 
-FitnessEvaluator = Callable[
-    [Individual, int | Sequence[int]],
-    tuple[float, ...],
-]
+
+class EvaluationTask(Protocol):
+    @property
+    def individual(self) -> Individual: ...
+
+    @property
+    def evaluation_seed(self) -> int | Sequence[int]: ...
+
+    @property
+    def pool_epoch(self) -> int: ...
+
+
+FitnessEvaluator = Callable[[EvaluationTask], tuple[float, ...]]
 CrossoverOperator = Callable[
     [Individual, Individual],
     tuple[Individual, Individual],
