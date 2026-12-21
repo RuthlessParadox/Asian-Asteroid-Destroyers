@@ -198,20 +198,23 @@ def make_checkpoint_saver(
     rng: np.random.Generator,
     algorithm: EvolutionAlgorithm[TrainingResult],
     master_seed: int,
-    get_pool_epoch: Callable[[], int],
     save_interval: int = 10,
-) -> Callable[[int, TrainingResult], None]:
+) -> Callable[[int, TrainingResult, int], None]:
     path = Path(output_directory)
     path.mkdir(parents=True, exist_ok=True)
     algorithm_path = f"{algorithm.__module__}.{algorithm.__name__}"
     milestone_interval = save_interval * 10
 
-    def saver_callback(generation: int, current_state: TrainingResult) -> None:
+    def saver_callback(
+        generation: int,
+        current_state: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
+        validated_epoch = _validate_pool_epoch(pool_epoch)
         if generation % save_interval == 0:
-            pool_epoch = _validate_pool_epoch(get_pool_epoch())
             print(
                 f"Saving periodic checkpoint for generation {generation} "
-                + f"(pool_epoch={pool_epoch})..."
+                + f"(pool_epoch={validated_epoch})..."
             )
 
             _save_recorders_to_directory(
@@ -228,7 +231,7 @@ def make_checkpoint_saver(
                 runtime_path,
                 algorithm_path=algorithm_path,
                 generation=generation,
-                pool_epoch=pool_epoch,
+                pool_epoch=validated_epoch,
                 state=current_state,
                 rng=rng,
                 master_seed=master_seed,
