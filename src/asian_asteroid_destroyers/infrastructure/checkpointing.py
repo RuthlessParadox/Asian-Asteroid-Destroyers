@@ -111,7 +111,7 @@ class EmergencySaver:
         self,
         output_directory: str | os.PathLike[str],
         rng: np.random.Generator,
-        algorithm: EvolutionAlgorithm[TrainingResult],
+        algorithm: EvolutionAlgorithm,
         master_seed: int,
     ) -> None:
         self.output_directory = Path(output_directory)
@@ -196,7 +196,7 @@ class EmergencySaver:
 def make_checkpoint_saver(
     output_directory: str | os.PathLike[str],
     rng: np.random.Generator,
-    algorithm: EvolutionAlgorithm[TrainingResult],
+    algorithm: EvolutionAlgorithm,
     master_seed: int,
     save_interval: int = 10,
 ) -> Callable[[int, TrainingResult, int], None]:

@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import signal
-from typing import TYPE_CHECKING, NamedTuple, Protocol, TypeVar
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import numpy as np
 from pathos.multiprocessing import ProcessPool
 
+from .hall_of_fame import HallOfFame
 from .seeding import derive_generation_seed
+from .types import Population
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, MutableSequence
+    from collections.abc import Iterable, MutableSequence, Sequence
 
-    from .hall_of_fame import HallOfFame
     from .history_logger import HistoryLogger
     from .individual import Individual
     from .logbook import Logbook
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
     from .time_saver import TimeSaver
     from .timer import Timer
     from .toolbox import Toolbox
-    from .types import Population
+    from .types import EvaluationTask, FitnessEvaluator
 
 
 class TrainingResult(NamedTuple):
@@ -30,10 +32,20 @@ class TrainingResult(NamedTuple):
     hall_of_fame: HallOfFame | None
 
 
-R_co = TypeVar("R_co", bound=TrainingResult, covariant=True)
+class _SeededEvaluationTask(NamedTuple):
+    individual: Individual
+    evaluation_seed: int | Sequence[int]
+    pool_epoch: int
 
 
-class EvolutionAlgorithm(Protocol[R_co]):
+PoolRefreshHook = Callable[
+    [int, Population, HallOfFame | None],
+    tuple[int, bool],
+]
+CheckpointCallback = Callable[[int, TrainingResult, int], None]
+
+
+class EvolutionAlgorithm(Protocol):
     __name__: str
     __module__: str
 
@@ -49,16 +61,18 @@ class EvolutionAlgorithm(Protocol[R_co]):
         master_seed: int | None = None,
         workers: int | None = None,
         re_evaluate_interval: int | None = None,
+        initial_pool_epoch: int = 0,
+        refresh_pool_epoch: PoolRefreshHook | None = None,
         hall_of_fame: HallOfFame | None = None,
         statistics: Statistics | None = None,
         training_timer: Timer | None = None,
         logbook: Logbook | None = None,
         history_logger: HistoryLogger | None = None,
         time_saver: TimeSaver | None = None,
-        checkpoint_callback: Callable[[int, R_co], None] | None = None,
+        checkpoint_callback: CheckpointCallback | None = None,
         initial_population: Population | None = None,
         start_generation: int = 1,
-    ) -> R_co: ...
+    ) -> TrainingResult: ...
 
 
 def run_nsga_evolution(
@@ -72,24 +86,27 @@ def run_nsga_evolution(
     master_seed: int | None = None,
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
+    initial_pool_epoch: int = 0,
+    refresh_pool_epoch: PoolRefreshHook | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
     training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
 ) -> TrainingResult:
     _validate_parameters(
-        cx_pb,
-        mut_pb,
-        generations,
-        population_size,
-        initial_population,
-        start_generation,
-        re_evaluate_interval,
+        cx_pb=cx_pb,
+        mut_pb=mut_pb,
+        generations=generations,
+        population_size=population_size,
+        initial_population=initial_population,
+        start_generation=start_generation,
+        re_evaluate_interval=re_evaluate_interval,
+        initial_pool_epoch=initial_pool_epoch,
     )
 
     resolved_master_seed = (
@@ -108,6 +125,7 @@ def run_nsga_evolution(
         if initial_population is not None
         else toolbox.population(population_size)
     )
+    current_pool_epoch = initial_pool_epoch
 
     with _create_process_pool(workers) as executor:
         if start_generation == 1:
@@ -118,10 +136,12 @@ def run_nsga_evolution(
                 generation_seed=derive_generation_seed(
                     resolved_master_seed, 0
                 ),
+                pool_epoch=current_pool_epoch,
             )
             _record_generation_metrics(
                 generation=0,
                 population=population,
+                pool_epoch=current_pool_epoch,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
                 training_timer=None,
@@ -146,7 +166,20 @@ def run_nsga_evolution(
             _apply_crossover(toolbox, offspring, cx_pb, rng)
             _apply_mutation(toolbox, offspring, mut_pb, rng)
 
-            should_re_evaluate_survivors = (
+            pool_changed = False
+            if refresh_pool_epoch is not None:
+                next_epoch, pool_changed = refresh_pool_epoch(
+                    generation,
+                    population,
+                    hall_of_fame,
+                )
+                current_pool_epoch = _validate_pool_transition(
+                    current_epoch=current_pool_epoch,
+                    next_epoch=next_epoch,
+                    generation=generation,
+                )
+
+            should_re_evaluate_survivors = pool_changed or (
                 re_evaluate_interval is not None
                 and generation % re_evaluate_interval == 0
             )
@@ -160,6 +193,7 @@ def run_nsga_evolution(
                 evaluate_function=toolbox.evaluate,
                 individuals=offspring,
                 generation_seed=generation_seed,
+                pool_epoch=current_pool_epoch,
             )
 
             if should_re_evaluate_survivors:
@@ -168,6 +202,7 @@ def run_nsga_evolution(
                     evaluate_function=toolbox.evaluate,
                     individuals=population,
                     generation_seed=generation_seed,
+                    pool_epoch=current_pool_epoch,
                 )
 
             population = toolbox.select_survivors(
@@ -178,6 +213,7 @@ def run_nsga_evolution(
             _record_generation_metrics(
                 generation=generation,
                 population=population,
+                pool_epoch=current_pool_epoch,
                 hall_of_fame=hall_of_fame,
                 statistics=statistics,
                 training_timer=training_timer,
@@ -196,7 +232,30 @@ def run_nsga_evolution(
     )
 
 
+def _validate_non_negative_int(value: int, name: str) -> None:
+    if isinstance(value, bool) or value < 0:
+        raise ValueError(
+            f"'{name}' must be a non-negative integer. Got: {value!r}"
+        )
+
+
+def _validate_pool_transition(
+    *,
+    current_epoch: int,
+    next_epoch: int,
+    generation: int,
+) -> int:
+    _validate_non_negative_int(next_epoch, "pool_epoch")
+    if next_epoch < current_epoch:
+        raise ValueError(
+            f"Pool epoch regressed at generation {generation}: "
+            + f"{current_epoch} -> {next_epoch}."
+        )
+    return next_epoch
+
+
 def _validate_parameters(
+    *,
     cx_pb: float,
     mut_pb: float,
     generations: int,
@@ -204,6 +263,7 @@ def _validate_parameters(
     initial_population: Population | None,
     start_generation: int,
     re_evaluate_interval: int | None,
+    initial_pool_epoch: int,
 ) -> None:
     if not (0.0 <= cx_pb <= 1.0):
         raise ValueError(
@@ -230,6 +290,7 @@ def _validate_parameters(
             "'re_evaluate_interval' must be a positive integer or None. "
             + f"Got: {re_evaluate_interval}"
         )
+    _validate_non_negative_int(initial_pool_epoch, "initial_pool_epoch")
     if start_generation < 1:
         raise ValueError(
             "Start generation 'start_generation' must be a positive integer. "
@@ -269,12 +330,26 @@ def _ignore_sigint() -> None:
     _ = signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
+def _make_evaluation_task(
+    individual: Individual,
+    evaluation_seed: int,
+    pool_epoch: int,
+) -> EvaluationTask:
+    return _SeededEvaluationTask(
+        individual=individual,
+        evaluation_seed=evaluation_seed,
+        pool_epoch=pool_epoch,
+    )
+
+
 def _evaluate_seeded_individuals(
     pool: ProcessPool,
-    evaluate_function: Callable[[Individual, int], tuple[float, ...]],
+    evaluate_function: FitnessEvaluator,
     individuals: Population,
     generation_seed: int,
+    pool_epoch: int,
 ) -> None:
+    _validate_non_negative_int(pool_epoch, "pool_epoch")
     invalid = [
         individual
         for individual in individuals
@@ -283,16 +358,22 @@ def _evaluate_seeded_individuals(
     if not invalid:
         return
 
-    seeds = [generation_seed] * len(invalid)
+    tasks = [
+        _make_evaluation_task(
+            individual=individual,
+            evaluation_seed=generation_seed,
+            pool_epoch=pool_epoch,
+        )
+        for individual in invalid
+    ]
     typed_map: Callable[
         [
-            Callable[[Individual, int], tuple[float, ...]],
-            list[Individual],
-            list[int],
+            Callable[[EvaluationTask], tuple[float, ...]],
+            list[EvaluationTask],
         ],
         Iterable[tuple[float, ...]],
-    ] = pool.map  # pyright: ignore[reportAssignmentType]
-    fitnesses = list(typed_map(evaluate_function, invalid, seeds))
+    ] = pool.map
+    fitnesses = list(typed_map(evaluate_function, tasks))
     for individual, fitness in zip(invalid, fitnesses):
         individual.fitness.values = fitness
 
@@ -326,15 +407,17 @@ def _apply_mutation(
 
 
 def _record_generation_metrics(
+    *,
     generation: int,
     population: Population,
+    pool_epoch: int,
     hall_of_fame: HallOfFame | None,
     statistics: Statistics | None,
     training_timer: Timer | None,
     logbook: Logbook | None,
     history_logger: HistoryLogger | None,
     time_saver: TimeSaver | None,
-    checkpoint_callback: Callable[[int, TrainingResult], None] | None,
+    checkpoint_callback: CheckpointCallback | None,
 ) -> None:
     elapsed_time: float | None = None
     if training_timer is not None:
@@ -362,4 +445,5 @@ def _record_generation_metrics(
                 time_saver=time_saver,
                 hall_of_fame=hall_of_fame,
             ),
+            pool_epoch,
         )
