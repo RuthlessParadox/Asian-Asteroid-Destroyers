@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 class ResumptionWorkspace(NamedTuple):
     algorithm: EvolutionAlgorithm[TrainingResult]
     last_generation: int
+    pool_epoch: int
     saved_state: TrainingResult
     rng: np.random.Generator
     master_seed: int
@@ -162,6 +163,7 @@ def load_resumption_workspace(
 
     algorithm = _load_algorithm(payload["algorithm_path"])
     last_generation = payload["generation"]
+    pool_epoch = payload["pool_epoch"]
 
     mode: ArtifactMode = (
         "emergency"
@@ -193,6 +195,7 @@ def load_resumption_workspace(
     return ResumptionWorkspace(
         algorithm=algorithm,
         last_generation=last_generation,
+        pool_epoch=pool_epoch,
         saved_state=hydrated_state,
         rng=rng,
         master_seed=payload["master_seed"],
