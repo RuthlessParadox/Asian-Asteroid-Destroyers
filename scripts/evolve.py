@@ -47,6 +47,10 @@ from asian_asteroid_destroyers.opponent_pool_store import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import numpy.typing as npt
+
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.config import EvolutionArgs
     from asian_asteroid_destroyers.evokit import (
@@ -106,24 +110,113 @@ def _zero_death_fraction(population: Population) -> float:
     return zero_death_count / len(population)
 
 
+def _objective_minimization_vector(
+    individual: Individual,
+    weights: tuple[float, ...],
+) -> npt.NDArray[np.float64]:
+    fitness = individual.fitness
+    values = fitness.values
+    if not fitness.valid or values is None or len(values) != len(weights):
+        raise ValueError(
+            "HallOfFame contains an individual without valid fitness values "
+            + "matching the configured objective weights."
+        )
+    signs = np.asarray(
+        [-1.0 if weight > 0.0 else 1.0 for weight in weights],
+        dtype=np.float64,
+    )
+    return np.asarray(values, dtype=np.float64) * signs
+
+
+def _select_diverse_hall_of_fame_indices(
+    items: Sequence[Individual],
+    weights: tuple[float, ...],
+    max_snapshots: int,
+) -> list[int]:
+    if max_snapshots <= 0 or not items:
+        return []
+
+    count = len(items)
+    if count <= max_snapshots:
+        return list(range(count))
+
+    matrix = np.vstack(
+        [
+            _objective_minimization_vector(individual, weights)
+            for individual in items
+        ]
+    )
+    mins: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
+        np.min(matrix, axis=0)
+    )
+    maxs: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
+        np.max(matrix, axis=0)
+    )
+    spans = np.where((maxs - mins) > 1e-12, maxs - mins, 1.0)
+    norm = (matrix - mins) / spans
+
+    selected: list[int] = []
+
+    margin_index = int(np.argmin(matrix[:, 4]))
+    selected.append(margin_index)
+
+    if max_snapshots >= 2:
+
+        def hit_key(i: int) -> tuple[np.float64, np.float64]:
+            return matrix[i, 0], matrix[i, 3]
+
+        best_hit_index = min(
+            (i for i in range(count) if i not in selected),
+            key=hit_key,
+        )
+        selected.append(best_hit_index)
+
+    while len(selected) < max_snapshots:
+        remaining = [i for i in range(count) if i not in selected]
+        chosen_norm = norm[selected]
+        best_index = max(
+            remaining,
+            key=lambda i: float(
+                np.min(  # pyright: ignore[reportAny]
+                    np.sum(  # pyright: ignore[reportAny]
+                        (  # pyright: ignore[reportAny]
+                            chosen_norm - norm[i]
+                        )
+                        ** 2,
+                        axis=1,
+                    ),
+                )
+            ),
+        )
+        selected.append(best_index)
+
+    return selected
+
+
 def _build_opponent_pool_from_hall_of_fame(
     hall_of_fame: HallOfFame | None,
     template: ControllerChromosome,
+    weights: tuple[float, ...],
     generation: int,
 ) -> tuple[OpponentSpec, ...]:
     pool = [OpponentSpec(kind="heuristic", label="anchor")]
     if hall_of_fame is None:
         return tuple(pool)
 
-    for index, individual in enumerate(
-        hall_of_fame.items[:_MAX_HOF_OPPONENTS]
-    ):
+    items = hall_of_fame.items
+    indices = _select_diverse_hall_of_fame_indices(
+        items,
+        weights,
+        _MAX_HOF_OPPONENTS,
+    )
+    for slot, index in enumerate(indices):
+        individual = items[index]
         chromosome = hydrate_chromosome_blueprint(individual[:], template)
         pool.append(
             OpponentSpec(
                 kind="chromosome",
                 chromosome=chromosome,
-                label=f"hof_g{generation}_{index}",
+                label=f"hof_gen{generation}_slot{slot}_index{index}",
             )
         )
     return tuple(pool)
@@ -142,6 +235,8 @@ def _run_evolution(args: EvolutionArgs) -> None:
         extra_metrics={"zero_death_fraction": _zero_death_fraction},
     )
     logbook_schema = statistics.polars_schema()
+
+    population_size = args.population_size
 
     if args.resume_from is not None:
         data_directory = Path(args.resume_from)
@@ -195,7 +290,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         logbook = Logbook(schema=logbook_schema)
         history_logger = HistoryLogger()
         time_saver = TimeSaver()
-        hall_of_fame = ParetoFront(seed=rng)
+        hall_of_fame = ParetoFront(max_size=2 * population_size, seed=rng)
         population = None
 
         pool_directory = data_directory / "opponent_pools"
@@ -307,6 +402,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         next_pool = _build_opponent_pool_from_hall_of_fame(
             hall_of_fame_,
             template,
+            weights,
             generation,
         )
         _ = write_opponent_pool_epoch(pool_directory, next_epoch, next_pool)
@@ -319,7 +415,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         cx_pb=args.cx_pb,
         mut_pb=args.mut_pb,
         generations=args.generations,
-        population_size=args.population_size,
+        population_size=population_size,
         seed=rng,
         master_seed=master_seed,
         workers=args.workers,
