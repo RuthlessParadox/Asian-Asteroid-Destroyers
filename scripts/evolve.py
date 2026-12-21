@@ -106,7 +106,7 @@ def _zero_death_fraction(population: Population) -> float:
     return zero_death_count / len(population)
 
 
-def _build_opponent_pool_from_hof(
+def _build_opponent_pool_from_hall_of_fame(
     hall_of_fame: HallOfFame | None,
     template: ControllerChromosome,
     generation: int,
@@ -297,14 +297,18 @@ def _run_evolution(args: EvolutionArgs) -> None:
     def refresh_pool_epoch(
         generation: int,
         _population: Population,
-        hof: HallOfFame | None,
+        hall_of_fame_: HallOfFame | None,
     ) -> tuple[int, bool]:
         nonlocal active_epoch
         if generation % refresh_interval != 0:
             return active_epoch, False
 
         next_epoch = active_epoch + 1
-        next_pool = _build_opponent_pool_from_hof(hof, template, generation)
+        next_pool = _build_opponent_pool_from_hall_of_fame(
+            hall_of_fame_,
+            template,
+            generation,
+        )
         _ = write_opponent_pool_epoch(pool_directory, next_epoch, next_pool)
         active_epoch = next_epoch
         return active_epoch, True
