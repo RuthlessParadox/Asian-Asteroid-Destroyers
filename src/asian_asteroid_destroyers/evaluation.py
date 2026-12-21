@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from kesslergame import TrainerEnvironment
 
@@ -25,15 +25,19 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.evokit import Individual
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
+    from asian_asteroid_destroyers.opponent_pool_store import (
+        CachedOpponentPoolLoader,
+        OpponentSpec,
+    )
     from asian_asteroid_destroyers.scenarios import ScenarioSuiteSchema
 
-__all__ = ["FuzzyFitnessEvaluator", "OpponentSpec"]
+__all__ = ["EpochEvaluationTask", "FuzzyFitnessEvaluator"]
 
 
-class OpponentSpec(NamedTuple):
-    kind: Literal["heuristic", "chromosome"]
-    chromosome: ControllerChromosome | None = None
-    label: str = "opponent"
+class EpochEvaluationTask(NamedTuple):
+    individual: Individual
+    evaluation_seed: int | Sequence[int]
+    pool_epoch: int
 
 
 class FuzzyFitnessEvaluator:
@@ -42,18 +46,19 @@ class FuzzyFitnessEvaluator:
         "_scenario_suite_schema",
         "_environment",
         "_settings",
-        "_opponent_pool",
+        "_pool_loader",
     )
     _template: Final[ControllerChromosome]
     _scenario_suite_schema: Final[ScenarioSuiteSchema]
     _environment: Final[TrainerEnvironment]
     _settings: Final[KesslerGameSettings]
-    _opponent_pool: Final[tuple[OpponentSpec, ...]]
+    _pool_loader: Final[CachedOpponentPoolLoader]
 
     def __init__(
         self,
         template: ControllerChromosome,
         profile_path: str | os.PathLike[str],
+        pool_loader: CachedOpponentPoolLoader,
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._template = template
@@ -62,21 +67,28 @@ class FuzzyFitnessEvaluator:
         )
         self._environment = TrainerEnvironment()
         self._settings = settings
+        self._pool_loader = pool_loader
 
-    def evaluate_individual(
+    def evaluate_task(
         self,
-        individual: Individual,
-        evaluation_seed: int | Sequence[int],
+        task: EpochEvaluationTask,
     ) -> tuple[float, ...]:
+        opponent_pool = self._pool_loader.load(task.pool_epoch)
+        if not opponent_pool:
+            raise ValueError(
+                f"Opponent pool for epoch {task.pool_epoch} cannot be empty."
+            )
+
         chromosome = hydrate_chromosome_blueprint(
-            individual[:],
+            task.individual[:],
             self._template,
         )
 
+        task_evaluation_seed = task.evaluation_seed
         seeds: tuple[int, ...] = (
-            (evaluation_seed,)
-            if isinstance(evaluation_seed, int)
-            else tuple(evaluation_seed)
+            (task_evaluation_seed,)
+            if isinstance(task_evaluation_seed, int)
+            else tuple(task_evaluation_seed)
         )
         if not seeds:
             raise ValueError("Evaluation seed sequence cannot be empty.")
@@ -98,12 +110,11 @@ class FuzzyFitnessEvaluator:
                     is_deterministic=False,
                 ),
             )
-            scenario_count = len(scenarios_pool)
-            if scenario_count == 0:
+            if not scenarios_pool:
                 raise ValueError("Scenario suite cannot be empty.")
 
             for scenario in scenarios_pool:
-                for opponent_spec in self._opponent_pool:
+                for opponent_spec in opponent_pool:
                     controller = FuzzyController(
                         chromosome,
                         settings=self._settings,

@@ -3,19 +3,26 @@ from __future__ import annotations
 import gzip
 import pickle
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 if TYPE_CHECKING:
     import os
     from collections.abc import Sequence
 
-    from asian_asteroid_destroyers.evaluation import OpponentSpec
+    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
 __all__ = [
     "CachedOpponentPoolLoader",
+    "OpponentSpec",
     "pool_epoch_path",
     "write_opponent_pool_epoch",
 ]
+
+
+class OpponentSpec(NamedTuple):
+    kind: Literal["heuristic", "chromosome"]
+    chromosome: ControllerChromosome | None = None
+    label: str = "opponent"
 
 
 def pool_epoch_path(directory: str | os.PathLike[str], epoch: int) -> Path:
