@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final
 
 from kesslergame import TrainerEnvironment
 
@@ -18,12 +18,11 @@ from asian_asteroid_destroyers.scenarios import (
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Sequence
 
     from kesslergame import KesslerController
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
-    from asian_asteroid_destroyers.evokit import Individual
+    from asian_asteroid_destroyers.evokit import EvaluationTask
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
     from asian_asteroid_destroyers.opponent_pool_store import (
         CachedOpponentPoolLoader,
@@ -31,13 +30,7 @@ if TYPE_CHECKING:
     )
     from asian_asteroid_destroyers.scenarios import ScenarioSuiteSchema
 
-__all__ = ["EpochEvaluationTask", "FuzzyFitnessEvaluator"]
-
-
-class EpochEvaluationTask(NamedTuple):
-    individual: Individual
-    evaluation_seed: int | Sequence[int]
-    pool_epoch: int
+__all__ = ["FuzzyFitnessEvaluator"]
 
 
 class FuzzyFitnessEvaluator:
@@ -71,7 +64,7 @@ class FuzzyFitnessEvaluator:
 
     def evaluate_task(
         self,
-        task: EpochEvaluationTask,
+        task: EvaluationTask,
     ) -> tuple[float, ...]:
         opponent_pool = self._pool_loader.load(task.pool_epoch)
         if not opponent_pool:

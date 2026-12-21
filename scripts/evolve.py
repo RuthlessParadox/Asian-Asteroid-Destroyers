@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import signal
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import dill
@@ -12,6 +13,7 @@ from asian_asteroid_destroyers.chromosomes import (
     create_geometry_repair_maps,
     flatten_chromosome,
     get_default_controller_template,
+    hydrate_chromosome_blueprint,
 )
 from asian_asteroid_destroyers.config import get_evolution_args
 from asian_asteroid_destroyers.evaluation import FuzzyFitnessEvaluator
@@ -37,12 +39,19 @@ from asian_asteroid_destroyers.infrastructure import (
     load_resumption_workspace,
     make_checkpoint_saver,
 )
+from asian_asteroid_destroyers.opponent_pool_store import (
+    CachedOpponentPoolLoader,
+    OpponentSpec,
+    pool_epoch_path,
+    write_opponent_pool_epoch,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
+    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.config import EvolutionArgs
     from asian_asteroid_destroyers.evokit import (
+        EvaluationTask,
+        HallOfFame,
         Individual,
         Population,
         TrainingResult,
@@ -56,6 +65,7 @@ _OBJECTIVE_NAMES: tuple[str, str, str, str, str] = (
     "asteroid_margin",
 )
 _DEATHS_OBJECTIVE_INDEX = 3
+_MAX_HOF_OPPONENTS = 3
 
 
 class _MultiprocessingEvaluationWorker:
@@ -65,12 +75,8 @@ class _MultiprocessingEvaluationWorker:
     def __init__(self, evaluator: FuzzyFitnessEvaluator) -> None:
         self.evaluator = evaluator
 
-    def __call__(
-        self,
-        individual: Individual,
-        evaluation_seed: int | Sequence[int],
-    ) -> tuple[float, ...]:
-        return self.evaluator.evaluate_individual(individual, evaluation_seed)
+    def __call__(self, task: EvaluationTask) -> tuple[float, ...]:
+        return self.evaluator.evaluate_task(task)
 
 
 def _zero_death_fraction(population: Population) -> float:
@@ -100,6 +106,29 @@ def _zero_death_fraction(population: Population) -> float:
     return zero_death_count / len(population)
 
 
+def _build_opponent_pool_from_hof(
+    hall_of_fame: HallOfFame | None,
+    template: ControllerChromosome,
+    generation: int,
+) -> tuple[OpponentSpec, ...]:
+    pool = [OpponentSpec(kind="heuristic", label="anchor")]
+    if hall_of_fame is None:
+        return tuple(pool)
+
+    for index, individual in enumerate(
+        hall_of_fame.items[:_MAX_HOF_OPPONENTS]
+    ):
+        chromosome = hydrate_chromosome_blueprint(individual[:], template)
+        pool.append(
+            OpponentSpec(
+                kind="chromosome",
+                chromosome=chromosome,
+                label=f"hof_g{generation}_{index}",
+            )
+        )
+    return tuple(pool)
+
+
 def _run_evolution(args: EvolutionArgs) -> None:
     dill.settings["recurse"] = True
 
@@ -115,7 +144,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
     logbook_schema = statistics.polars_schema()
 
     if args.resume_from is not None:
-        data_directory = args.resume_from
+        data_directory = Path(args.resume_from)
         print(f"Resuming evolution context from: {data_directory.name}")
 
         workspace = load_resumption_workspace(data_directory)
@@ -131,6 +160,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
         algorithm = workspace.algorithm
         start_generation = workspace.last_generation + 1
+        current_pool_epoch = workspace.pool_epoch
         rng = workspace.rng
         master_seed = workspace.master_seed
 
@@ -139,11 +169,23 @@ def _run_evolution(args: EvolutionArgs) -> None:
         time_saver = workspace.saved_state.time_saver
         population = workspace.saved_state.final_population
         hall_of_fame = workspace.saved_state.hall_of_fame
+
+        pool_directory = data_directory / "opponent_pools"
+        expected_pool_file = pool_epoch_path(
+            pool_directory,
+            current_pool_epoch,
+        )
+        if not expected_pool_file.is_file():
+            raise FileNotFoundError(
+                "Missing opponent pool snapshot for resumed epoch "
+                + f"{current_pool_epoch}: {expected_pool_file}"
+            )
     else:
         print("Commencing a fresh evolutionary workspace...")
-        data_directory = create_experiment_directory()
+        data_directory = Path(create_experiment_directory())
         algorithm = run_nsga_evolution
         start_generation = 1
+        current_pool_epoch = 0
         master_seed = (
             args.master_seed
             if args.master_seed is not None
@@ -156,9 +198,18 @@ def _run_evolution(args: EvolutionArgs) -> None:
         hall_of_fame = ParetoFront(seed=rng)
         population = None
 
+        pool_directory = data_directory / "opponent_pools"
+        _ = write_opponent_pool_epoch(
+            pool_directory,
+            current_pool_epoch,
+            (OpponentSpec(kind="heuristic", label="anchor"),),
+        )
+
+    pool_loader = CachedOpponentPoolLoader(pool_directory)
     runtime_evaluator = FuzzyFitnessEvaluator(
         template=template,
         profile_path=args.scenarios_path,
+        pool_loader=pool_loader,
     )
 
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
@@ -232,9 +283,31 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
     _ = signal.signal(signal.SIGINT, emergency_saver.handle_interrupt)
 
-    def combined_callback(generation: int, state: TrainingResult) -> None:
-        emergency_saver.update_state(generation, state)
-        periodic_saver(generation, state)
+    def combined_callback(
+        generation: int,
+        state: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
+        emergency_saver.update_state(generation, state, pool_epoch)
+        periodic_saver(generation, state, pool_epoch)
+
+    refresh_interval = args.re_evaluate_interval
+    active_epoch = current_pool_epoch
+
+    def refresh_pool_epoch(
+        generation: int,
+        _population: Population,
+        hof: HallOfFame | None,
+    ) -> tuple[int, bool]:
+        nonlocal active_epoch
+        if generation % refresh_interval != 0:
+            return active_epoch, False
+
+        next_epoch = active_epoch + 1
+        next_pool = _build_opponent_pool_from_hof(hof, template, generation)
+        _ = write_opponent_pool_epoch(pool_directory, next_epoch, next_pool)
+        active_epoch = next_epoch
+        return active_epoch, True
 
     print("Commencing evolutionary loop...")
     final_result = algorithm(
@@ -247,6 +320,8 @@ def _run_evolution(args: EvolutionArgs) -> None:
         master_seed=master_seed,
         workers=args.workers,
         re_evaluate_interval=args.re_evaluate_interval,
+        initial_pool_epoch=current_pool_epoch,
+        refresh_pool_epoch=refresh_pool_epoch,
         hall_of_fame=hall_of_fame,
         logbook=logbook,
         history_logger=history_logger,
