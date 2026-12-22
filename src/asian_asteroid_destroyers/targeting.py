@@ -598,7 +598,13 @@ def _empty_feature_map(
 
 def _empty_summaries(
     ship_context: ShipContextSnapshot,
-) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
+    opponent_summary: OpponentSummary,
+) -> tuple[
+    PrimaryThreatSummary,
+    PrimaryTargetSummary,
+    OpponentSummary,
+    dict[str, float],
+]:
     threat_summary = PrimaryThreatSummary(
         has_threat=False,
         threat_index=-1,
@@ -618,7 +624,7 @@ def _empty_summaries(
         target_range_norm=1.0,
         target_in_bounds_intercept_feasibility_norm=0.0,
     )
-    ship_features: dict[str, float] = {
+    ship_features = {
         "max_threat": 0.0,
         "field_threat_norm": 0.0,
         "ship_speed_norm": ship_context.ship_speed_norm,
@@ -636,7 +642,7 @@ def _empty_summaries(
         "target_range_norm": 1.0,
         "target_in_bounds_intercept_feasibility_norm": 0.0,
     }
-    return threat_summary, target_summary, ship_features
+    return threat_summary, target_summary, opponent_summary, ship_features
 
 
 class TargetingEngine:
@@ -1479,15 +1485,179 @@ class TargetingEngine:
         threat_scores: npt.NDArray[np.float64],
         target_scores: npt.NDArray[np.float64],
         ship_context: ShipContextSnapshot,
-    ) -> tuple[PrimaryThreatSummary, PrimaryTargetSummary, dict[str, float]]:
-        asteroid_count = sa.asteroid_count
-        if asteroid_count == 0:
-            return _empty_summaries(ship_context)
-
-        _, _, _, _, _, inverse_max_wrapped_distance = self._update_map_cache(
+    ) -> tuple[
+        PrimaryThreatSummary,
+        PrimaryTargetSummary,
+        OpponentSummary,
+        dict[str, float],
+    ]:
+        (
+            map_width,
+            map_height,
+            half_width,
+            half_height,
+            _,
+            (inverse_max_wrapped_distance),
+        ) = self._update_map_cache(
             sa.map_width,
             sa.map_height,
         )
+
+        opponents = sa.active_red_ships
+        if not opponents:
+            opponent_summary = OpponentSummary(
+                has_opponent=False,
+                opponent_threat_norm=0.0,
+                opponent_bearing_signed=0.0,
+                opponent_evade_turn_signed=0.0,
+                opponent_mine_hazard_norm=0.0,
+            )
+        else:
+            ship = sa.agent_ship
+            ship_x, ship_y = ship.position
+            ship_vx, ship_vy = ship.velocity
+            ship_heading = ship.heading
+            blast_radius = self._settings.mine_blast_radius
+
+            best_threat = 0.0
+            best_bearing_signed = 0.0
+            best_evade_turn = 0.0
+            max_mine_hazard = 0.0
+
+            for opponent in opponents:
+                opponent_x, opponent_y = opponent.position
+                opponent_vx, opponent_vy = opponent.velocity
+
+                dx = opponent_x - ship_x
+                if abs(dx) > half_width:
+                    dx -= map_width if dx > 0.0 else -map_width
+                dy = opponent_y - ship_y
+                if abs(dy) > half_height:
+                    dy -= map_height if dy > 0.0 else -map_height
+
+                distance = math.hypot(dx, dy)
+                inverse_distance = 1.0 / max(distance, _EPSILON_DISTANCE)
+                line_of_sight_x = dx * inverse_distance
+                line_of_sight_y = dy * inverse_distance
+
+                relative_vx = opponent_vx - ship_vx
+                relative_vy = opponent_vy - ship_vy
+                closing = -(
+                    relative_vx * line_of_sight_x
+                    + relative_vy * line_of_sight_y
+                )
+                relative_speed_squared = (
+                    relative_vx * relative_vx + relative_vy * relative_vy
+                )
+
+                if relative_speed_squared > _EPSILON_SPEED_2:
+                    time_closest_point_of_approach = max(
+                        0.0,
+                        -(dx * relative_vx + dy * relative_vy)
+                        / relative_speed_squared,
+                    )
+                else:
+                    time_closest_point_of_approach = 0.0
+
+                closest_point_of_approach_x = (
+                    dx + relative_vx * time_closest_point_of_approach
+                )
+                closest_point_of_approach_y = (
+                    dy + relative_vy * time_closest_point_of_approach
+                )
+                closest_point_of_approach_miss = math.hypot(
+                    closest_point_of_approach_x,
+                    closest_point_of_approach_y,
+                )
+                collision_radius = ship.radius + opponent.radius
+                will_collide = (
+                    closest_point_of_approach_miss <= collision_radius
+                )
+
+                effective_time = (
+                    time_closest_point_of_approach
+                    if will_collide
+                    else (
+                        time_closest_point_of_approach
+                        + _NON_COLLISION_ETA_OFFSET
+                    )
+                )
+                time_urgency = _clamp_float(
+                    1.0 - effective_time * self._inverse_danger_horizon,
+                    0.0,
+                    1.0,
+                )
+                closest_point_of_approach_proximity = _clamp_float(
+                    1.0
+                    - closest_point_of_approach_miss
+                    * self._inverse_max_closest_point_of_approach_miss_distance,
+                    0.0,
+                    1.0,
+                )
+                closing_norm = _clamp_float(
+                    closing * self._inverse_max_asteroid_speed,
+                    0.0,
+                    1.0,
+                )
+                threat = _clamp_float(
+                    0.45 * time_urgency
+                    + 0.35 * closest_point_of_approach_proximity
+                    + 0.20 * closing_norm,
+                    0.0,
+                    1.0,
+                )
+
+                relative_bearing = trim_angle(
+                    math.degrees(math.atan2(dy, dx)) - ship_heading
+                )
+                if abs(relative_bearing) <= _EVADE_HEAD_ON_DEADBAND_DEGREES:
+                    evade_turn = (
+                        self._evade_turn_negative_90_signed
+                        if relative_bearing >= 0.0
+                        else self._evade_turn_90_signed
+                    )
+                else:
+                    evade_turn = _clamp_float(
+                        trim_angle(relative_bearing + 180.0)
+                        * self._inverse_max_turn_rate,
+                        -1.0,
+                        1.0,
+                    )
+
+                if threat >= best_threat:
+                    best_threat = threat
+                    best_bearing_signed = _clamp_float(
+                        relative_bearing * self._inverse_max_turn_rate,
+                        -1.0,
+                        1.0,
+                    )
+                    best_evade_turn = evade_turn
+
+                hazard_range = max(
+                    blast_radius + opponent.radius,
+                    _EPSILON_DISTANCE,
+                )
+                if distance <= hazard_range:
+                    hazard = _clamp_float(
+                        1.0 - (distance / hazard_range),
+                        0.0,
+                        1.0,
+                    )
+                    if hazard > max_mine_hazard:
+                        max_mine_hazard = hazard
+
+            opponent_summary = OpponentSummary(
+                has_opponent=True,
+                opponent_threat_norm=best_threat,
+                opponent_bearing_signed=best_bearing_signed,
+                opponent_evade_turn_signed=best_evade_turn,
+                opponent_mine_hazard_norm=max_mine_hazard,
+            )
+
+        asteroid_count = sa.asteroid_count
+        if asteroid_count == 0:
+            return _empty_summaries(ship_context, opponent_summary)
+
         workspace = self._workspace
         ship_heading = sa.agent_ship.heading
         inverse_max_turn_rate = self._inverse_max_turn_rate
@@ -1640,159 +1810,7 @@ class TargetingEngine:
             target_summary=target_summary,
         )
 
-        return threat_summary, target_summary, ship_features
-
-    def compute_opponent_summary(
-        self,
-        sa: SituationalAwareness,
-    ) -> OpponentSummary:
-        opponents = sa.active_red_ships
-        if not opponents:
-            return OpponentSummary(
-                has_opponent=False,
-                opponent_threat_norm=0.0,
-                opponent_bearing_signed=0.0,
-                opponent_evade_turn_signed=0.0,
-                opponent_mine_hazard_norm=0.0,
-            )
-
-        map_width, map_height, half_width, half_height, _, _ = (
-            self._update_map_cache(sa.map_width, sa.map_height)
-        )
-        ship = sa.agent_ship
-        ship_x, ship_y = ship.position
-        ship_vx, ship_vy = ship.velocity
-        ship_heading = ship.heading
-        blast_radius = self._settings.mine_blast_radius
-
-        best_threat = 0.0
-        best_bearing_signed = 0.0
-        best_evade_turn = 0.0
-        max_mine_hazard = 0.0
-
-        for opponent in opponents:
-            opponent_x, opponent_y = opponent.position
-            opponent_vx, opponent_vy = opponent.velocity
-
-            dx = opponent_x - ship_x
-            if abs(dx) > half_width:
-                dx -= map_width if dx > 0.0 else -map_width
-            dy = opponent_y - ship_y
-            if abs(dy) > half_height:
-                dy -= map_height if dy > 0.0 else -map_height
-
-            distance = math.hypot(dx, dy)
-            inverse_distance = 1.0 / max(distance, _EPSILON_DISTANCE)
-            line_of_sight_x = dx * inverse_distance
-            line_of_sight_y = dy * inverse_distance
-
-            relative_vx = opponent_vx - ship_vx
-            relative_vy = opponent_vy - ship_vy
-            closing = -(
-                relative_vx * line_of_sight_x + relative_vy * line_of_sight_y
-            )
-            relative_speed_squared = (
-                relative_vx * relative_vx + relative_vy * relative_vy
-            )
-
-            if relative_speed_squared > _EPSILON_SPEED_2:
-                time_closest_point_of_approach = max(
-                    0.0,
-                    -(dx * relative_vx + dy * relative_vy)
-                    / relative_speed_squared,
-                )
-            else:
-                time_closest_point_of_approach = 0.0
-
-            closest_point_of_approach_x = (
-                dx + relative_vx * time_closest_point_of_approach
-            )
-            closest_point_of_approach_y = (
-                dy + relative_vy * time_closest_point_of_approach
-            )
-            closest_point_of_approach_miss = math.hypot(
-                closest_point_of_approach_x,
-                closest_point_of_approach_y,
-            )
-            collision_radius = ship.radius + opponent.radius
-            will_collide = closest_point_of_approach_miss <= collision_radius
-
-            effective_time = (
-                time_closest_point_of_approach
-                if will_collide
-                else (
-                    time_closest_point_of_approach + _NON_COLLISION_ETA_OFFSET
-                )
-            )
-            time_urgency = _clamp_float(
-                1.0 - effective_time * self._inverse_danger_horizon,
-                0.0,
-                1.0,
-            )
-            closest_point_of_approach_proximity = _clamp_float(
-                1.0
-                - closest_point_of_approach_miss
-                * self._inverse_max_closest_point_of_approach_miss_distance,
-                0.0,
-                1.0,
-            )
-            closing_norm = _clamp_float(
-                closing * self._inverse_max_asteroid_speed,
-                0.0,
-                1.0,
-            )
-            threat = _clamp_float(
-                0.45 * time_urgency
-                + 0.35 * closest_point_of_approach_proximity
-                + 0.20 * closing_norm,
-                0.0,
-                1.0,
-            )
-
-            relative_bearing = trim_angle(
-                math.degrees(math.atan2(dy, dx)) - ship_heading
-            )
-            if abs(relative_bearing) <= _EVADE_HEAD_ON_DEADBAND_DEGREES:
-                evade_turn = (
-                    self._evade_turn_negative_90_signed
-                    if relative_bearing >= 0.0
-                    else self._evade_turn_90_signed
-                )
-            else:
-                evade_turn = _clamp_float(
-                    trim_angle(relative_bearing + 180.0)
-                    * self._inverse_max_turn_rate,
-                    -1.0,
-                    1.0,
-                )
-
-            if threat >= best_threat:
-                best_threat = threat
-                best_bearing_signed = _clamp_float(
-                    relative_bearing * self._inverse_max_turn_rate, -1.0, 1.0
-                )
-                best_evade_turn = evade_turn
-
-            hazard_range = max(
-                blast_radius + opponent.radius,
-                _EPSILON_DISTANCE,
-            )
-            if distance <= hazard_range:
-                hazard = _clamp_float(
-                    1.0 - (distance / hazard_range),
-                    0.0,
-                    1.0,
-                )
-                if hazard > max_mine_hazard:
-                    max_mine_hazard = hazard
-
-        return OpponentSummary(
-            has_opponent=True,
-            opponent_threat_norm=best_threat,
-            opponent_bearing_signed=best_bearing_signed,
-            opponent_evade_turn_signed=best_evade_turn,
-            opponent_mine_hazard_norm=max_mine_hazard,
-        )
+        return threat_summary, target_summary, opponent_summary, ship_features
 
     def _update_map_cache(
         self,
