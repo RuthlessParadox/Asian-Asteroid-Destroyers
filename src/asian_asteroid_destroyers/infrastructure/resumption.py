@@ -14,6 +14,7 @@ from asian_asteroid_destroyers.evokit import (
     TrainingResult,
 )
 
+from .opponent_pools import POOL_DIRECTORY_NAME, require_opponent_pool_epoch
 from .recorder_artifacts import RECORDER_ARTIFACTS
 from .run_layout import POINTER_FILENAME
 from .runtime_checkpoints import (
@@ -164,6 +165,11 @@ def load_resumption_workspace(
     algorithm = _load_algorithm(payload["algorithm_path"])
     last_generation = payload["generation"]
     pool_epoch = payload["pool_epoch"]
+
+    _ = require_opponent_pool_epoch(
+        experiment_directory / POOL_DIRECTORY_NAME,
+        pool_epoch,
+    )
 
     mode: ArtifactMode = (
         "emergency"

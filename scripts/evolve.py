@@ -16,7 +16,10 @@ from asian_asteroid_destroyers.chromosomes import (
     hydrate_chromosome_blueprint,
 )
 from asian_asteroid_destroyers.config import get_evolution_args
-from asian_asteroid_destroyers.evaluation import FuzzyFitnessEvaluator
+from asian_asteroid_destroyers.evaluation import (
+    FuzzyFitnessEvaluator,
+    OpponentSpec,
+)
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
@@ -33,16 +36,13 @@ from asian_asteroid_destroyers.evokit import (
     sel_random,
 )
 from asian_asteroid_destroyers.infrastructure import (
+    POOL_DIRECTORY_NAME,
+    CachedOpponentPoolLoader,
     EmergencySaver,
     create_experiment_directory,
     iter_active_recorders,
     load_resumption_workspace,
     make_checkpoint_saver,
-)
-from asian_asteroid_destroyers.opponent_pool_store import (
-    CachedOpponentPoolLoader,
-    OpponentSpec,
-    pool_epoch_path,
     write_opponent_pool_epoch,
 )
 
@@ -265,16 +265,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         population = workspace.saved_state.final_population
         hall_of_fame = workspace.saved_state.hall_of_fame
 
-        pool_directory = data_directory / "opponent_pools"
-        expected_pool_file = pool_epoch_path(
-            pool_directory,
-            current_pool_epoch,
-        )
-        if not expected_pool_file.is_file():
-            raise FileNotFoundError(
-                "Missing opponent pool snapshot for resumed epoch "
-                + f"{current_pool_epoch}: {expected_pool_file}"
-            )
+        pool_directory = data_directory / POOL_DIRECTORY_NAME
     else:
         print("Commencing a fresh evolutionary workspace...")
         data_directory = Path(create_experiment_directory())
@@ -293,7 +284,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
         hall_of_fame = ParetoFront(max_size=2 * population_size, seed=rng)
         population = None
 
-        pool_directory = data_directory / "opponent_pools"
+        pool_directory = data_directory / POOL_DIRECTORY_NAME
         _ = write_opponent_pool_epoch(
             pool_directory,
             current_pool_epoch,

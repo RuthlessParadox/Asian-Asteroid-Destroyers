@@ -3,6 +3,13 @@ from .checkpointing import (
     EmergencySaver as EmergencySaver,
     make_checkpoint_saver as make_checkpoint_saver,
 )
+from .opponent_pools import (
+    POOL_DIRECTORY_NAME as POOL_DIRECTORY_NAME,
+    CachedOpponentPoolLoader as CachedOpponentPoolLoader,
+    pool_epoch_path as pool_epoch_path,
+    require_opponent_pool_epoch as require_opponent_pool_epoch,
+    write_opponent_pool_epoch as write_opponent_pool_epoch,
+)
 from .parsing import (
     CANONICAL_NON_NEGATIVE_INT_PATTERN as CANONICAL_NON_NEGATIVE_INT_PATTERN,
     DEFAULT_GENERATION_PATTERN as DEFAULT_GENERATION_PATTERN,
@@ -49,8 +56,10 @@ __all__ = [
     "PERIODIC_RUNTIME_REGEX",
     "PERIODIC_RUNTIME_SUFFIX",
     "POINTER_FILENAME",
+    "POOL_DIRECTORY_NAME",
     "RECORDER_ARTIFACTS",
     "ArtifactMode",
+    "CachedOpponentPoolLoader",
     "CheckpointPayload",
     "EmergencySaver",
     "MainHydratingUnpickler",
@@ -66,6 +75,9 @@ __all__ = [
     "load_resumption_workspace",
     "make_checkpoint_saver",
     "parse_periodic_runtime_generation",
+    "pool_epoch_path",
     "prune_periodic_checkpoints",
+    "require_opponent_pool_epoch",
     "update_active_pointer",
+    "write_opponent_pool_epoch",
 ]

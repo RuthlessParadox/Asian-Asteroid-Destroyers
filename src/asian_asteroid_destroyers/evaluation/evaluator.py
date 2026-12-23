@@ -24,13 +24,9 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.evokit import EvaluationTask
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
-    from asian_asteroid_destroyers.opponent_pool_store import (
-        CachedOpponentPoolLoader,
-        OpponentSpec,
-    )
     from asian_asteroid_destroyers.scenarios import ScenarioSuiteSchema
 
-__all__ = ["FuzzyFitnessEvaluator"]
+    from .types import OpponentPoolLoader, OpponentSpec
 
 
 class FuzzyFitnessEvaluator:
@@ -45,13 +41,13 @@ class FuzzyFitnessEvaluator:
     _scenario_suite_schema: Final[ScenarioSuiteSchema]
     _environment: Final[TrainerEnvironment]
     _settings: Final[KesslerGameSettings]
-    _pool_loader: Final[CachedOpponentPoolLoader]
+    _pool_loader: Final[OpponentPoolLoader]
 
     def __init__(
         self,
         template: ControllerChromosome,
         profile_path: str | os.PathLike[str],
-        pool_loader: CachedOpponentPoolLoader,
+        pool_loader: OpponentPoolLoader,
         settings: KesslerGameSettings = DEFAULT_GAME_SETTINGS,
     ) -> None:
         self._template = template
