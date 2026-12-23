@@ -15,6 +15,7 @@ from asian_asteroid_destroyers.game_settings import (
 from asian_asteroid_destroyers.sa import SituationalAwareness
 from asian_asteroid_destroyers.targeting import (
     AsteroidKinematicsBatch,
+    OpponentSummary,
     PrimaryTargetSummary,
     PrimaryThreatSummary,
     ShipContextSnapshot,
@@ -114,6 +115,7 @@ def _make_asteroid_entry(
 def _make_game_state(
     ship_state: ShipState,
     asteroids: list[AsteroidDataList] | None = None,
+    extra_ships: list[ShipState] | None = None,
     *,
     map_size: tuple[int, int] = (1000, 800),
     time: float = 1.0,
@@ -122,8 +124,11 @@ def _make_game_state(
 ) -> GameState:
     bullets: list[BulletDataList] = []
     mines: list[MineDataList] = []
+    ships = [ship_state.compact]
+    if extra_ships:
+        ships.extend(other.compact for other in extra_ships)
     return GameState(
-        ships=[ship_state.compact],
+        ships=ships,
         asteroids=asteroids if asteroids is not None else [],
         bullets=bullets,
         mines=mines,
@@ -142,6 +147,7 @@ def _update_sa(
     sa: SituationalAwareness,
     ship_state: ShipState,
     asteroids: list[AsteroidDataList] | None = None,
+    extra_ships: list[ShipState] | None = None,
     *,
     map_size: tuple[int, int] = (1000, 800),
     time: float = 1.0,
@@ -150,12 +156,25 @@ def _update_sa(
     game_state = _make_game_state(
         ship_state,
         asteroids,
+        extra_ships,
         map_size=map_size,
         time=time,
         frame=frame,
     )
     sa.update(ship_state, game_state)
     return sa
+
+
+def _assert_opponent_summary_bounded(summary: OpponentSummary) -> None:
+    assert isinstance(summary, OpponentSummary)
+    assert math.isfinite(summary.opponent_threat_norm)
+    assert 0.0 <= summary.opponent_threat_norm <= 1.0
+    assert math.isfinite(summary.opponent_bearing_signed)
+    assert -1.0 <= summary.opponent_bearing_signed <= 1.0
+    assert math.isfinite(summary.opponent_evade_turn_signed)
+    assert -1.0 <= summary.opponent_evade_turn_signed <= 1.0
+    assert math.isfinite(summary.opponent_mine_hazard_norm)
+    assert 0.0 <= summary.opponent_mine_hazard_norm <= 1.0
 
 
 def test_empty_asteroids_outputs() -> None:
@@ -197,12 +216,14 @@ def test_empty_asteroids_outputs() -> None:
     assert ship_context.ship_speed_norm == pytest.approx(0.5)
     assert ship_context.asteroid_count_norm == pytest.approx(0.0)
 
-    threat_summary, target_summary, ship_features = engine.summarize(
-        sa,
-        kinematics,
-        threat_scores=np.empty(0, dtype=np.float64),
-        target_scores=np.empty(0, dtype=np.float64),
-        ship_context=ship_context,
+    threat_summary, target_summary, opponent_summary, ship_features = (
+        engine.summarize(
+            sa,
+            kinematics,
+            threat_scores=np.empty(0, dtype=np.float64),
+            target_scores=np.empty(0, dtype=np.float64),
+            ship_context=ship_context,
+        )
     )
     assert threat_summary == PrimaryThreatSummary(
         has_threat=False,
@@ -222,6 +243,13 @@ def test_empty_asteroids_outputs() -> None:
         target_lead_error_signed=0.0,
         target_range_norm=1.0,
         target_in_bounds_intercept_feasibility_norm=0.0,
+    )
+    assert opponent_summary == OpponentSummary(
+        has_opponent=False,
+        opponent_threat_norm=0.0,
+        opponent_bearing_signed=0.0,
+        opponent_evade_turn_signed=0.0,
+        opponent_mine_hazard_norm=0.0,
     )
     assert ship_features["ship_speed_norm"] == pytest.approx(0.5)
     assert ship_features["target_aim_error_norm"] == pytest.approx(1.0)
@@ -286,7 +314,7 @@ def test_zero_dimension_map_range_norm_wrapping_and_bounds() -> None:
     ) == pytest.approx(0.0)
 
     ship_context = engine.build_ship_context(sa)
-    _, target_summary, _ = engine.summarize(
+    _, target_summary, _, _ = engine.summarize(
         sa,
         kinematics,
         threat_scores=np.array([0.2], dtype=np.float64),
@@ -786,7 +814,7 @@ def test_summarize_top_k_field_threat_argmax_and_angle_wrap() -> None:
         dtype=np.float64,
     )
 
-    threat_summary, target_summary, ship_features = engine.summarize(
+    threat_summary, target_summary, _, ship_features = engine.summarize(
         sa,
         kinematics,
         threat_scores=threat_scores,
@@ -872,7 +900,7 @@ def test_summarize_exact_top_k_boundary_and_clamping() -> None:
         dtype=np.float64,
     )
 
-    threat_summary, target_summary, _ = engine.summarize(
+    threat_summary, target_summary, _, _ = engine.summarize(
         sa,
         kinematics,
         threat_scores=threat_scores,
@@ -976,7 +1004,7 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
     )
     kinematics_head_on = engine.compute_kinematics(sa)
     context_head_on = engine.build_ship_context(sa)
-    threat_head_on, _, _ = engine.summarize(
+    threat_head_on, _, _, _ = engine.summarize(
         sa,
         kinematics_head_on,
         threat_scores=np.array([0.9], dtype=np.float64),
@@ -997,7 +1025,7 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
     )
     kinematics_off_axis = engine.compute_kinematics(sa)
     context_off_axis = engine.build_ship_context(sa)
-    threat_off_axis, _, _ = engine.summarize(
+    threat_off_axis, _, _, _ = engine.summarize(
         sa,
         kinematics_off_axis,
         threat_scores=np.array([0.9], dtype=np.float64),
@@ -1007,6 +1035,381 @@ def test_summarize_evade_turn_head_on_and_off_axis() -> None:
     assert threat_off_axis.threat_evade_turn_signed == pytest.approx(
         -90.0 / 180.0
     )
+
+
+def test_opponent_summary_with_zero_asteroids() -> None:
+    engine = TargetingEngine(KesslerGameSettings(max_turn_rate=180.0))
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(500.0, 500.0),
+        heading=0.0,
+        radius=20.0,
+        ship_id=1,
+        team=1,
+    )
+    opponent = _make_ship_state(
+        position=(600.0, 500.0),
+        velocity=(-50.0, 0.0),
+        radius=20.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=2,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[],
+        extra_ships=[opponent],
+        map_size=(1000, 1000),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    threat_summary, target_summary, opponent_summary, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.empty(0, dtype=np.float64),
+        target_scores=np.empty(0, dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert threat_summary.has_threat is False
+    assert target_summary.has_target is False
+    assert opponent_summary.has_opponent is True
+    assert opponent_summary.opponent_bearing_signed == pytest.approx(0.0)
+    _assert_opponent_summary_bounded(opponent_summary)
+
+
+def test_opponent_dead_ships_filtered_out() -> None:
+    engine = TargetingEngine()
+    sa = SituationalAwareness()
+    ship = _make_ship_state(position=(500.0, 500.0), ship_id=1, team=1)
+    dead_opponent = _make_ship_state(
+        position=(550.0, 500.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=0,
+    )
+    asteroid = _make_asteroid_entry(position=(700.0, 500.0))
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[dead_opponent],
+        map_size=(2000, 2000),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    _, _, opponent_summary, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.5], dtype=np.float64),
+        target_scores=np.array([0.5], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_summary == OpponentSummary(
+        has_opponent=False,
+        opponent_threat_norm=0.0,
+        opponent_bearing_signed=0.0,
+        opponent_evade_turn_signed=0.0,
+        opponent_mine_hazard_norm=0.0,
+    )
+
+
+def test_opponent_wrapping_coincident_and_relative_velocity_monotonicity() -> (
+    None
+):
+    engine = TargetingEngine(KesslerGameSettings(max_turn_rate=180.0))
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(50.0, 400.0),
+        velocity=(0.0, 0.0),
+        heading=0.0,
+        radius=15.0,
+        ship_id=1,
+        team=1,
+    )
+    wrapped_approaching = _make_ship_state(
+        position=(950.0, 400.0),
+        velocity=(80.0, 0.0),
+        radius=15.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    asteroid = _make_asteroid_entry(position=(500.0, 400.0))
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[wrapped_approaching],
+        map_size=(1000, 800),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    _, _, opponent_approaching, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.4], dtype=np.float64),
+        target_scores=np.array([0.6], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_approaching.has_opponent is True
+    assert opponent_approaching.opponent_bearing_signed == pytest.approx(1.0)
+    _assert_opponent_summary_bounded(opponent_approaching)
+
+    wrapped_receding = _make_ship_state(
+        position=(950.0, 400.0),
+        velocity=(-80.0, 0.0),
+        radius=15.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[wrapped_receding],
+        map_size=(1000, 800),
+    )
+    _, _, opponent_receding, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.4], dtype=np.float64),
+        target_scores=np.array([0.6], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_approaching.opponent_threat_norm > (
+        opponent_receding.opponent_threat_norm
+    )
+
+    coincident = _make_ship_state(
+        position=(50.0, 400.0),
+        velocity=(0.0, 0.0),
+        radius=15.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[coincident],
+        map_size=(1000, 800),
+    )
+    _, _, opponent_coincident, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.4], dtype=np.float64),
+        target_scores=np.array([0.6], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_coincident.opponent_mine_hazard_norm == pytest.approx(1.0)
+    _assert_opponent_summary_bounded(opponent_coincident)
+
+
+@pytest.mark.parametrize(
+    ("ship_heading", "opp_pos", "expected_sign"),
+    [
+        (0.0, (600.0, 405.0), -1.0),
+        (0.0, (600.0, 395.0), 1.0),
+        (
+            0.0,
+            (500.0, 500.0),
+            -1.0,
+        ),
+    ],
+)
+def test_opponent_evade_turn_deadband_and_off_axis(
+    ship_heading: float,
+    opp_pos: tuple[float, float],
+    expected_sign: float,
+) -> None:
+    engine = TargetingEngine(KesslerGameSettings(max_turn_rate=180.0))
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(500.0, 400.0),
+        heading=ship_heading,
+        ship_id=1,
+        team=1,
+    )
+    opponent = _make_ship_state(
+        position=opp_pos,
+        ship_id=2,
+        team=2,
+        lives_remaining=2,
+    )
+    asteroid = _make_asteroid_entry(position=(700.0, 700.0))
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[opponent],
+        map_size=(2000, 2000),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    _, _, opponent_summary, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.5], dtype=np.float64),
+        target_scores=np.array([0.5], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert math.copysign(1.0, opponent_summary.opponent_evade_turn_signed) == (
+        expected_sign
+    )
+    _assert_opponent_summary_bounded(opponent_summary)
+
+
+def test_opponent_tie_breaking_and_mine_hazard_boundaries() -> None:
+    custom_settings = KesslerGameSettings(
+        mine_blast_radius=100.0,
+        max_turn_rate=180.0,
+    )
+    engine = TargetingEngine(custom_settings)
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(500.0, 500.0),
+        heading=0.0,
+        radius=10.0,
+        ship_id=1,
+        team=1,
+    )
+    opponent_first = _make_ship_state(
+        position=(400.0, 500.0),
+        radius=10.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    opponent_second = _make_ship_state(
+        position=(500.0, 600.0),
+        radius=10.0,
+        ship_id=3,
+        team=2,
+        lives_remaining=3,
+    )
+    asteroid = _make_asteroid_entry(position=(900.0, 900.0))
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[opponent_first, opponent_second],
+        map_size=(2000, 2000),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    _, _, opponent_summary, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.2], dtype=np.float64),
+        target_scores=np.array([0.8], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_summary.opponent_bearing_signed == pytest.approx(0.5)
+    assert 0.0 < opponent_summary.opponent_mine_hazard_norm < 1.0
+
+    opponent_outside = _make_ship_state(
+        position=(620.0, 500.0),
+        radius=10.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[opponent_outside],
+        map_size=(2000, 2000),
+    )
+    _, _, opponent_outside_summary, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.2], dtype=np.float64),
+        target_scores=np.array([0.8], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    assert opponent_outside_summary.opponent_mine_hazard_norm == pytest.approx(
+        0.0
+    )
+
+
+def test_opponent_max_mine_hazard_independent_of_primary_threat() -> None:
+    custom_settings = KesslerGameSettings(
+        mine_blast_radius=120.0,
+        max_turn_rate=180.0,
+    )
+    engine = TargetingEngine(custom_settings)
+    sa = SituationalAwareness()
+    ship = _make_ship_state(
+        position=(500.0, 500.0),
+        velocity=(0.0, 0.0),
+        heading=0.0,
+        radius=10.0,
+        ship_id=1,
+        team=1,
+    )
+    higher_threat_opponent = _make_ship_state(
+        position=(500.0, 590.0),
+        velocity=(0.0, -120.0),
+        radius=10.0,
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    closer_mine_opponent = _make_ship_state(
+        position=(500.0, 460.0),
+        velocity=(0.0, 0.0),
+        radius=10.0,
+        ship_id=3,
+        team=2,
+        lives_remaining=3,
+    )
+    asteroid = _make_asteroid_entry(position=(900.0, 900.0))
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[higher_threat_opponent, closer_mine_opponent],
+        map_size=(2000, 2000),
+    )
+    kinematics = engine.compute_kinematics(sa)
+    ship_context = engine.build_ship_context(sa)
+
+    _, _, opponent_both, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.2], dtype=np.float64),
+        target_scores=np.array([0.8], dtype=np.float64),
+        ship_context=ship_context,
+    )
+    _ = _update_sa(
+        sa,
+        ship,
+        asteroids=[asteroid],
+        extra_ships=[higher_threat_opponent],
+        map_size=(2000, 2000),
+    )
+    _, _, opponent_higher_only, _ = engine.summarize(
+        sa,
+        kinematics,
+        threat_scores=np.array([0.2], dtype=np.float64),
+        target_scores=np.array([0.8], dtype=np.float64),
+        ship_context=ship_context,
+    )
+
+    assert opponent_both.opponent_bearing_signed == pytest.approx(0.5)
+    assert opponent_both.opponent_mine_hazard_norm > (
+        opponent_higher_only.opponent_mine_hazard_norm
+    )
+    _assert_opponent_summary_bounded(opponent_both)
 
 
 _coordinates_strategy = st.floats(
@@ -1077,6 +1480,8 @@ def test_property_angles_wrapped_distance_and_feature_bounds(
     ship = _make_ship_state(
         position=(ship_x, ship_y),
         heading=ship_heading,
+        ship_id=1,
+        team=1,
     )
     asteroid = _make_asteroid_entry(
         position=(asteroid_x, asteroid_y),
