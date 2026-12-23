@@ -13,12 +13,14 @@ from asian_asteroid_destroyers.chromosomes import (
     create_geometry_repair_maps,
     flatten_chromosome,
     get_default_controller_template,
-    hydrate_chromosome_blueprint,
 )
 from asian_asteroid_destroyers.config import get_evolution_args
 from asian_asteroid_destroyers.evaluation import (
     FuzzyFitnessEvaluator,
+    ObjectiveLayout,
+    OpponentPoolPolicy,
     OpponentSpec,
+    build_opponent_pool,
 )
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
@@ -47,11 +49,6 @@ from asian_asteroid_destroyers.infrastructure import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    import numpy.typing as npt
-
-    from asian_asteroid_destroyers.chromosomes import ControllerChromosome
     from asian_asteroid_destroyers.config import EvolutionArgs
     from asian_asteroid_destroyers.evokit import (
         EvaluationTask,
@@ -108,118 +105,6 @@ def _zero_death_fraction(population: Population) -> float:
             zero_death_count += 1
 
     return zero_death_count / len(population)
-
-
-def _objective_minimization_vector(
-    individual: Individual,
-    weights: tuple[float, ...],
-) -> npt.NDArray[np.float64]:
-    fitness = individual.fitness
-    values = fitness.values
-    if not fitness.valid or values is None or len(values) != len(weights):
-        raise ValueError(
-            "HallOfFame contains an individual without valid fitness values "
-            + "matching the configured objective weights."
-        )
-    signs = np.asarray(
-        [-1.0 if weight > 0.0 else 1.0 for weight in weights],
-        dtype=np.float64,
-    )
-    return np.asarray(values, dtype=np.float64) * signs
-
-
-def _select_diverse_hall_of_fame_indices(
-    items: Sequence[Individual],
-    weights: tuple[float, ...],
-    max_snapshots: int,
-) -> list[int]:
-    if max_snapshots <= 0 or not items:
-        return []
-
-    count = len(items)
-    if count <= max_snapshots:
-        return list(range(count))
-
-    matrix = np.vstack(
-        [
-            _objective_minimization_vector(individual, weights)
-            for individual in items
-        ]
-    )
-    mins: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-        np.min(matrix, axis=0)
-    )
-    maxs: npt.NDArray[np.float64] = (  # pyright: ignore[reportAny]
-        np.max(matrix, axis=0)
-    )
-    spans = np.where((maxs - mins) > 1e-12, maxs - mins, 1.0)
-    norm = (matrix - mins) / spans
-
-    selected: list[int] = []
-
-    margin_index = int(np.argmin(matrix[:, 4]))
-    selected.append(margin_index)
-
-    if max_snapshots >= 2:
-
-        def hit_key(i: int) -> tuple[np.float64, np.float64]:
-            return matrix[i, 0], matrix[i, 3]
-
-        best_hit_index = min(
-            (i for i in range(count) if i not in selected),
-            key=hit_key,
-        )
-        selected.append(best_hit_index)
-
-    while len(selected) < max_snapshots:
-        remaining = [i for i in range(count) if i not in selected]
-        chosen_norm = norm[selected]
-        best_index = max(
-            remaining,
-            key=lambda i: float(
-                np.min(  # pyright: ignore[reportAny]
-                    np.sum(  # pyright: ignore[reportAny]
-                        (  # pyright: ignore[reportAny]
-                            chosen_norm - norm[i]
-                        )
-                        ** 2,
-                        axis=1,
-                    ),
-                )
-            ),
-        )
-        selected.append(best_index)
-
-    return selected
-
-
-def _build_opponent_pool_from_hall_of_fame(
-    hall_of_fame: HallOfFame | None,
-    template: ControllerChromosome,
-    weights: tuple[float, ...],
-    generation: int,
-) -> tuple[OpponentSpec, ...]:
-    pool = [OpponentSpec(kind="heuristic", label="anchor")]
-    if hall_of_fame is None:
-        return tuple(pool)
-
-    items = hall_of_fame.items
-    indices = _select_diverse_hall_of_fame_indices(
-        items,
-        weights,
-        _MAX_HOF_OPPONENTS,
-    )
-    for slot, index in enumerate(indices):
-        individual = items[index]
-        chromosome = hydrate_chromosome_blueprint(individual[:], template)
-        pool.append(
-            OpponentSpec(
-                kind="chromosome",
-                chromosome=chromosome,
-                label=f"hof_gen{generation}_slot{slot}_index{index}",
-            )
-        )
-    return tuple(pool)
 
 
 def _run_evolution(args: EvolutionArgs) -> None:
@@ -380,6 +265,16 @@ def _run_evolution(args: EvolutionArgs) -> None:
     refresh_interval = args.re_evaluate_interval
     active_epoch = current_pool_epoch
 
+    pool_policy = OpponentPoolPolicy(
+        max_snapshots=3,
+        anchor_label="anchor",
+        objective_layout=ObjectiveLayout(
+            hit_fraction_index=0,
+            deaths_index=3,
+            asteroid_margin_index=4,
+        ),
+    )
+
     def refresh_pool_epoch(
         generation: int,
         _population: Population,
@@ -390,11 +285,12 @@ def _run_evolution(args: EvolutionArgs) -> None:
             return active_epoch, False
 
         next_epoch = active_epoch + 1
-        next_pool = _build_opponent_pool_from_hall_of_fame(
-            hall_of_fame_,
-            template,
-            weights,
-            generation,
+        next_pool = build_opponent_pool(
+            hall_of_fame=hall_of_fame_,
+            template=template,
+            weights=weights,
+            generation=generation,
+            policy=pool_policy,
         )
         _ = write_opponent_pool_epoch(pool_directory, next_epoch, next_pool)
         active_epoch = next_epoch
