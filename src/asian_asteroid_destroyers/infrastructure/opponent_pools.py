@@ -100,6 +100,6 @@ class CachedOpponentPoolLoader:
             )
         if not _is_valid_pool_payload(loaded_pool):
             raise ValueError(f"Invalid opponent pool snapshot at {path}.")
-        self._cached_epoch = epoch
+        self._cached_epoch = validated_epoch
         self._cached_pool = loaded_pool
         return loaded_pool
