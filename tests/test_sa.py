@@ -7,7 +7,11 @@ import numpy as np
 import pytest
 from kesslergame.state_models import GameState, ShipState, ShipView
 
-from asian_asteroid_destroyers.sa import OpponentShipView, SituationalAwareness
+from asian_asteroid_destroyers.sa import (
+    AgentShip,
+    OpponentShipView,
+    SituationalAwareness,
+)
 
 if TYPE_CHECKING:
     from kesslergame.state_models import (
@@ -184,6 +188,7 @@ class TestSituationalAwareness:
         assert sa.map_height == 0.0
         assert sa.map_diagonal_length == 0.0
         assert sa.red_ships == []
+        assert sa.active_red_ships == ()
         assert sa.asteroid_count == 0
         assert sa.bullet_count == 0
         assert sa.mine_count == 0
@@ -322,6 +327,75 @@ class TestSituationalAwareness:
         )
         assert sa.asteroid_sizes.tolist() == [2]
 
+    def test_large_scene_growth_and_shrinkage_preserves_data_and_ratio(
+        self,
+    ) -> None:
+        sa = SituationalAwareness(initial_capacity=1)
+        bullets_remaining = 5000
+        ship_data = _make_ship_data(
+            ship_id=1, bullets_remaining=bullets_remaining
+        )
+        ship_state = ShipState(ship_data)
+
+        asteroid_count = 180
+        bullet_count = 160
+        asteroids = [
+            _make_asteroid_data(
+                position=(float(i), float(-i)),
+                velocity=(0.5 * i, -0.25 * i),
+                size=(i % 4) + 1,
+                radius=8.0 + (i % 10),
+            )
+            for i in range(asteroid_count)
+        ]
+        bullets = [
+            _make_bullet_data(
+                position=(10.0 + i, 20.0 + i),
+                velocity=(150.0, float(i)),
+                heading=float((i * 3) % 360),
+            )
+            for i in range(bullet_count)
+        ]
+
+        sa.update(
+            ship_state,
+            _make_game_state(
+                ships=[ship_data],
+                asteroids=asteroids,
+                bullets=bullets,
+                time=1.0,
+            ),
+        )
+
+        assert sa.asteroid_positions.shape == (asteroid_count, 2)
+        assert sa.bullet_headings.shape == (bullet_count,)
+        assert (
+            sa.asteroid_positions[-1].tolist()  # pyright: ignore[reportAny]
+            == pytest.approx([179.0, -179.0])
+        )
+        expected_shots = sum(
+            _SHOT_WEIGHTS_BY_SIZE[i % 4] for i in range(asteroid_count)
+        )
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
+            bullets_remaining / expected_shots
+        )
+
+        sa.update(
+            ship_state,
+            _make_game_state(
+                ships=[ship_data],
+                asteroids=[_make_asteroid_data(position=(7.0, 9.0), size=1)],
+                bullets=[],
+                time=2.0,
+            ),
+        )
+        assert sa.asteroid_positions.shape == (1, 2)
+        assert sa.bullet_positions.shape == (0, 2)
+        assert sa.asteroid_sizes.tolist() == [1]
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
+            bullets_remaining / _SHOT_WEIGHTS_BY_SIZE[0]
+        )
+
     def test_opponent_ship_view_from_view(self) -> None:
         raw = [
             10.0,
@@ -402,6 +476,59 @@ class TestSituationalAwareness:
         solo_ship_state = _make_game_state(ships=[own_ship], time=2.0)
         sa.update(ship_state, solo_ship_state)
         assert sa.red_ships == []
+        assert sa.active_red_ships == ()
+
+    def test_active_red_ships_filters_zero_lives_and_preserves_order(
+        self,
+    ) -> None:
+        sa = SituationalAwareness()
+        own_ship = _make_ship_data(ship_id=1, lives_remaining=3)
+        ship_a = _make_ship_data(ship_id=2, lives_remaining=2)
+        ship_dead_1 = _make_ship_data(ship_id=3, lives_remaining=0)
+        ship_b = _make_ship_data(ship_id=4, lives_remaining=1)
+        ship_dead_2 = _make_ship_data(ship_id=5, lives_remaining=0)
+        ship_state = ShipState(own_ship)
+
+        sa.update(
+            ship_state,
+            _make_game_state(
+                ships=[own_ship, ship_a, ship_dead_1, ship_b, ship_dead_2],
+                time=1.0,
+            ),
+        )
+
+        active = sa.active_red_ships
+        assert isinstance(active, tuple)
+        assert [ship.id for ship in active] == [2, 4]
+
+    def test_active_red_ships_updates_across_elimination_and_is_snapshot(
+        self,
+    ) -> None:
+        sa = SituationalAwareness()
+        own_ship = _make_ship_data(ship_id=1, lives_remaining=3)
+        enemy_a = _make_ship_data(ship_id=2, lives_remaining=1)
+        enemy_b = _make_ship_data(ship_id=3, lives_remaining=2)
+        ship_state = ShipState(own_ship)
+
+        sa.update(
+            ship_state,
+            _make_game_state(ships=[own_ship, enemy_a, enemy_b], time=1.0),
+        )
+        first_snapshot = sa.active_red_ships
+        assert [ship.id for ship in first_snapshot] == [2, 3]
+
+        enemy_a_eliminated = _make_ship_data(ship_id=2, lives_remaining=0)
+        enemy_b_eliminated = _make_ship_data(ship_id=3, lives_remaining=0)
+        sa.update(
+            ship_state,
+            _make_game_state(
+                ships=[own_ship, enemy_a_eliminated, enemy_b_eliminated],
+                time=2.0,
+            ),
+        )
+
+        assert [ship.id for ship in first_snapshot] == [2, 3]
+        assert sa.active_red_ships == ()
 
 
 class TestAgentShip:
@@ -439,10 +566,21 @@ class TestAgentShip:
         assert sa.agent_ship.acceleration == pytest.approx(20.0)
         assert sa.agent_ship.last_position == (12.0, -34.0)
         assert sa.agent_ship.last_heading == pytest.approx(170.0)
+        assert sa.agent_ship.last_speed == pytest.approx(10.0)
+
+        ship_data_wrap_back = _make_ship_data(heading=170.0, speed=10.0)
+        sa.update(
+            ShipState(ship_data_wrap_back),
+            _make_game_state(ships=[ship_data_wrap_back], time=1.0),
+        )
+        assert sa.agent_ship.turn_rate == pytest.approx(-40.0)
+        assert sa.agent_ship.acceleration == pytest.approx(-20.0)
+        assert sa.agent_ship.last_heading == pytest.approx(-170.0)
+        assert sa.agent_ship.last_speed == pytest.approx(20.0)
 
         sa.update(
-            ShipState(ship_data_next),
-            _make_game_state(ships=[ship_data_next], time=0.5),
+            ShipState(ship_data_wrap_back),
+            _make_game_state(ships=[ship_data_wrap_back], time=1.0),
         )
         assert sa.agent_ship.turn_rate == pytest.approx(0.0)
         assert sa.agent_ship.acceleration == pytest.approx(0.0)
@@ -551,4 +689,53 @@ class TestAgentShip:
         assert first_ratio == pytest.approx(40.0 / 4)
         assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
             40.0 / 160
+        )
+
+    def test_bullet_ratio_updates_on_bullet_count_change_and_direct_update(
+        self,
+    ) -> None:
+        sa = SituationalAwareness()
+        asteroids = [_make_asteroid_data(size=2) for _ in range(2)]
+        shots_needed = 2 * _SHOT_WEIGHTS_BY_SIZE[1]
+
+        ship_data_16 = _make_ship_data(bullets_remaining=16)
+        sa.update(
+            ShipState(ship_data_16),
+            _make_game_state(
+                ships=[ship_data_16],
+                asteroids=asteroids,
+                time=1.0,
+            ),
+        )
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
+            16.0 / shots_needed
+        )
+
+        ship_data_24 = _make_ship_data(bullets_remaining=24)
+        sa.update(
+            ShipState(ship_data_24),
+            _make_game_state(
+                ships=[ship_data_24],
+                asteroids=asteroids,
+                time=2.0,
+            ),
+        )
+        assert sa.agent_ship.bullet_asteroid_equivalent_ratio == pytest.approx(
+            24.0 / shots_needed
+        )
+
+        standalone_ship = AgentShip()
+        ship_data_32 = _make_ship_data(bullets_remaining=32)
+        standalone_ship.update(
+            _make_game_state(
+                ships=[ship_data_32],
+                asteroids=asteroids,
+                time=1.0,
+            ),
+            ShipState(ship_data_32),
+            sa,
+        )
+        assert (
+            standalone_ship.bullet_asteroid_equivalent_ratio
+            == pytest.approx(32.0 / shots_needed)
         )
