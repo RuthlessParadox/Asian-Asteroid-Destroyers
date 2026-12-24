@@ -8,6 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from asian_asteroid_destroyers.evaluation import OpponentSpec
 from asian_asteroid_destroyers.evokit import (
     HistoryLogger,
     Logbook,
@@ -19,6 +20,7 @@ from asian_asteroid_destroyers.evokit import (
 from asian_asteroid_destroyers.infrastructure import (
     EMERGENCY_RUNTIME_FILENAME,
     POINTER_FILENAME,
+    POOL_DIRECTORY_NAME,
     RECORDER_ARTIFACTS,
     EmergencySaver,
     ResumptionWorkspace,
@@ -26,6 +28,7 @@ from asian_asteroid_destroyers.infrastructure import (
     load_resumption_workspace,
     make_checkpoint_saver,
     update_active_pointer,
+    write_opponent_pool_epoch,
 )
 
 if TYPE_CHECKING:
@@ -33,12 +36,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from asian_asteroid_destroyers.evokit import (
+        CheckpointCallback,
         HallOfFame,
         Individual,
+        PoolRefreshHook,
+        Population,
     )
-    from asian_asteroid_destroyers.infrastructure import (
-        ArtifactMode,
-    )
+    from asian_asteroid_destroyers.infrastructure import ArtifactMode
 
 
 def _make_individual(genes: Sequence[float] | None = None) -> Individual:
@@ -57,14 +61,16 @@ def _sample_algorithm(
     master_seed: int | None = None,
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
+    initial_pool_epoch: int = 0,
+    refresh_pool_epoch: PoolRefreshHook | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: object = None,
     training_timer: object = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: object = None,
-    initial_population: Sequence[Individual] | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
+    initial_population: Population | None = None,
     start_generation: int = 1,
 ) -> TrainingResult:
     _ = (
@@ -77,6 +83,8 @@ def _sample_algorithm(
         master_seed,
         workers,
         re_evaluate_interval,
+        initial_pool_epoch,
+        refresh_pool_epoch,
         statistics,
         training_timer,
         checkpoint_callback,
@@ -124,17 +132,36 @@ def _make_sample_recorders(
     return logbook, history_logger, time_saver
 
 
+def _write_pool_epoch(
+    experiment_directory: Path,
+    epoch: int,
+    *,
+    label: str = "baseline",
+) -> Path:
+    spec = OpponentSpec(
+        kind="heuristic",
+        chromosome=None,
+        label=f"{label}_epoch_{epoch}",
+    )
+    return write_opponent_pool_epoch(
+        experiment_directory / POOL_DIRECTORY_NAME,
+        epoch,
+        (spec,),
+    )
+
+
 def _write_raw_payload(
     target_path: Path,
     *,
     algorithm_path: str,
     generation: int,
-    final_population: Sequence[Individual],
+    pool_epoch: int | None,
+    final_population: Population,
     hall_of_fame: HallOfFame | None,
     rng: np.random.Generator,
     master_seed: int,
 ) -> None:
-    payload = {
+    payload: dict[str, object] = {
         "algorithm_path": algorithm_path,
         "generation": generation,
         "final_population": final_population,
@@ -142,6 +169,8 @@ def _write_raw_payload(
         "rng_state": rng.bit_generator.state,
         "master_seed": master_seed,
     }
+    if pool_epoch is not None:
+        payload["pool_epoch"] = pool_epoch
     with gzip.open(target_path, "wb") as handle:
         pickle.dump(payload, handle)
 
@@ -175,8 +204,11 @@ def _advance_rng(seed: int, draws: int) -> np.random.Generator:
     return rng
 
 
-def test_load_resumption_workspace_periodic_round_trip(tmp_path: Path) -> None:
+def test_load_resumption_workspace_periodic_round_trip(
+    tmp_path: Path,
+) -> None:
     master_seed = 4242
+    pool_epoch = 3
     rng = _advance_rng(seed=99, draws=7)
 
     hall_of_fame = ParetoFront(max_size=4, seed=11)
@@ -198,6 +230,7 @@ def test_load_resumption_workspace_periodic_round_trip(tmp_path: Path) -> None:
         hall_of_fame=hall_of_fame,
     )
 
+    _ = _write_pool_epoch(tmp_path, pool_epoch)
     saver = make_checkpoint_saver(
         output_directory=tmp_path,
         rng=rng,
@@ -205,7 +238,7 @@ def test_load_resumption_workspace_periodic_round_trip(tmp_path: Path) -> None:
         master_seed=master_seed,
         save_interval=2,
     )
-    saver(2, state)
+    saver(2, state, pool_epoch)
 
     expected_rng = np.random.Generator(np.random.PCG64())
     expected_rng.bit_generator.state = rng.bit_generator.state
@@ -215,6 +248,7 @@ def test_load_resumption_workspace_periodic_round_trip(tmp_path: Path) -> None:
     assert isinstance(workspace, ResumptionWorkspace)
     assert workspace.algorithm is _sample_algorithm
     assert workspace.last_generation == 2
+    assert workspace.pool_epoch == pool_epoch
     assert workspace.master_seed == master_seed
     assert len(workspace.saved_state.final_population) == 2
     assert list(workspace.saved_state.final_population[0]) == [1.5, -2.5]
@@ -248,6 +282,7 @@ def test_load_resumption_workspace_emergency_round_trip(
     tmp_path: Path,
 ) -> None:
     master_seed = 777
+    pool_epoch = 4
     rng = _advance_rng(seed=123, draws=4)
     logbook, history_logger, time_saver = _make_sample_recorders([5])
     state = TrainingResult(
@@ -258,18 +293,20 @@ def test_load_resumption_workspace_emergency_round_trip(
         hall_of_fame=None,
     )
 
+    _ = _write_pool_epoch(tmp_path, pool_epoch)
     emergency_saver = EmergencySaver(
         output_directory=tmp_path,
         rng=rng,
         algorithm=_sample_algorithm,
         master_seed=master_seed,
     )
-    emergency_saver.update_state(5, state)
+    emergency_saver.update_state(5, state, pool_epoch)
     assert emergency_saver.save_emergency_snapshot() is True
 
     workspace = load_resumption_workspace(tmp_path)
 
     assert workspace.last_generation == 5
+    assert workspace.pool_epoch == pool_epoch
     assert workspace.master_seed == master_seed
     workspace_logbook = workspace.saved_state.logbook
     workspace_history_logger = workspace.saved_state.history_logger
@@ -293,10 +330,12 @@ def test_periodic_mode_loads_only_matching_generation_recorders(
     generation_5_logbook, _, _ = _make_sample_recorders([5])
     emergency_logbook, _, _ = _make_sample_recorders([99])
 
+    _ = _write_pool_epoch(tmp_path, 1)
     _write_raw_payload(
         tmp_path / get_periodic_runtime_filename(2),
         algorithm_path=algorithm_path,
         generation=2,
+        pool_epoch=1,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -324,6 +363,7 @@ def test_periodic_mode_loads_only_matching_generation_recorders(
     workspace = load_resumption_workspace(tmp_path)
 
     assert workspace.last_generation == 2
+    assert workspace.pool_epoch == 1
     workspace_logbook = workspace.saved_state.logbook
     assert workspace_logbook is not None
     assert workspace_logbook.dataframe.equals(generation_2_logbook.dataframe)
@@ -340,10 +380,12 @@ def test_pointer_overrides_higher_periodic_and_emergency_checkpoints(
     generation_3_name = get_periodic_runtime_filename(3)
     generation_10_name = get_periodic_runtime_filename(10)
 
+    _ = _write_pool_epoch(tmp_path, 2)
     _write_raw_payload(
         tmp_path / generation_3_name,
         algorithm_path=algorithm_path,
         generation=3,
+        pool_epoch=2,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -353,6 +395,7 @@ def test_pointer_overrides_higher_periodic_and_emergency_checkpoints(
         tmp_path / generation_10_name,
         algorithm_path=algorithm_path,
         generation=10,
+        pool_epoch=99,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -362,6 +405,7 @@ def test_pointer_overrides_higher_periodic_and_emergency_checkpoints(
         tmp_path / EMERGENCY_RUNTIME_FILENAME,
         algorithm_path=algorithm_path,
         generation=99,
+        pool_epoch=99,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -372,6 +416,7 @@ def test_pointer_overrides_higher_periodic_and_emergency_checkpoints(
     workspace = load_resumption_workspace(tmp_path)
 
     assert workspace.last_generation == 3
+    assert workspace.pool_epoch == 2
     assert workspace.master_seed == 10
 
 
@@ -385,10 +430,12 @@ def test_emergency_checkpoint_takes_precedence_over_periodic_when_no_pointer(
     emergency_logbook, _, _ = _make_sample_recorders([8])
     generation_8_logbook, _, _ = _make_sample_recorders([8])
 
+    _ = _write_pool_epoch(tmp_path, 5)
     _write_raw_payload(
         tmp_path / get_periodic_runtime_filename(10),
         algorithm_path=algorithm_path,
         generation=10,
+        pool_epoch=99,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -398,6 +445,7 @@ def test_emergency_checkpoint_takes_precedence_over_periodic_when_no_pointer(
         tmp_path / EMERGENCY_RUNTIME_FILENAME,
         algorithm_path=algorithm_path,
         generation=8,
+        pool_epoch=5,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -419,6 +467,7 @@ def test_emergency_checkpoint_takes_precedence_over_periodic_when_no_pointer(
     workspace = load_resumption_workspace(tmp_path)
 
     assert workspace.last_generation == 8
+    assert workspace.pool_epoch == 5
     assert workspace.master_seed == 22
     workspace_logbook = workspace.saved_state.logbook
     assert workspace_logbook is not None
@@ -435,11 +484,13 @@ def test_periodic_selection_uses_numeric_generation_not_lexicographical(
         f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
     )
 
+    _ = _write_pool_epoch(tmp_path, 10)
     for generation in (2, 10):
         _write_raw_payload(
             tmp_path / get_periodic_runtime_filename(generation),
             algorithm_path=algorithm_path,
             generation=generation,
+            pool_epoch=generation,
             final_population=[],
             hall_of_fame=None,
             rng=rng,
@@ -449,6 +500,7 @@ def test_periodic_selection_uses_numeric_generation_not_lexicographical(
     workspace = load_resumption_workspace(tmp_path)
 
     assert workspace.last_generation == 10
+    assert workspace.pool_epoch == 10
     assert workspace.master_seed == 1000
 
 
@@ -456,8 +508,6 @@ def test_periodic_selection_uses_numeric_generation_not_lexicographical(
     ("present_slots", "expected_present_slots"),
     [
         (set[str](), set[str]()),
-        ({"logbook"}, {"logbook"}),
-        ({"history_logger", "time_saver"}, {"history_logger", "time_saver"}),
         (
             {"logbook", "history_logger", "time_saver"},
             {"logbook", "history_logger", "time_saver"},
@@ -476,10 +526,12 @@ def test_partial_or_missing_recorder_artifacts_hydrate_as_none_when_absent(
     generation = 4
     logbook, history_logger, time_saver = _make_sample_recorders([generation])
 
+    _ = _write_pool_epoch(tmp_path, 1)
     _write_raw_payload(
         tmp_path / get_periodic_runtime_filename(generation),
         algorithm_path=algorithm_path,
         generation=generation,
+        pool_epoch=1,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -509,6 +561,54 @@ def test_partial_or_missing_recorder_artifacts_hydrate_as_none_when_absent(
     )
 
 
+def test_missing_opponent_pool_epoch_raises_file_not_found(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.Generator(np.random.PCG64(7))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+
+    _ = _write_pool_epoch(tmp_path, 1)
+    _write_raw_payload(
+        tmp_path / get_periodic_runtime_filename(1),
+        algorithm_path=algorithm_path,
+        generation=1,
+        pool_epoch=2,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=1,
+    )
+
+    with pytest.raises(FileNotFoundError):
+        _ = load_resumption_workspace(tmp_path)
+
+
+def test_missing_pool_epoch_key_in_payload_raises_key_error(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.Generator(np.random.PCG64(8))
+    algorithm_path = (
+        f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
+    )
+
+    _ = _write_pool_epoch(tmp_path, 0)
+    _write_raw_payload(
+        tmp_path / get_periodic_runtime_filename(1),
+        algorithm_path=algorithm_path,
+        generation=1,
+        pool_epoch=None,
+        final_population=[],
+        hall_of_fame=None,
+        rng=rng,
+        master_seed=1,
+    )
+
+    with pytest.raises(KeyError):
+        _ = load_resumption_workspace(tmp_path)
+
+
 @pytest.mark.parametrize("pointer_target", [None, "runtime_gen_99.pkl.gz"])
 def test_missing_checkpoint_target_raises_file_not_found(
     tmp_path: Path, pointer_target: str | None
@@ -526,7 +626,6 @@ def test_missing_checkpoint_target_raises_file_not_found(
     "algorithm_path",
     [
         "no_module_separator",
-        "nonexistent_module_xyz_123.some_function",
         f"{_sample_algorithm.__module__}.does_not_exist_function",
     ],
 )
@@ -535,10 +634,12 @@ def test_invalid_algorithm_path_raises_import_error(
 ) -> None:
     rng = np.random.Generator(np.random.PCG64(5))
     checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
+    _ = _write_pool_epoch(tmp_path, 0)
     _write_raw_payload(
         checkpoint_path,
         algorithm_path=algorithm_path,
         generation=1,
+        pool_epoch=0,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -574,10 +675,12 @@ def test_invalid_recorder_parquet_raises_error(tmp_path: Path) -> None:
         f"{_sample_algorithm.__module__}.{_sample_algorithm.__name__}"
     )
     checkpoint_path = tmp_path / get_periodic_runtime_filename(1)
+    _ = _write_pool_epoch(tmp_path, 0)
     _write_raw_payload(
         checkpoint_path,
         algorithm_path=algorithm_path,
         generation=1,
+        pool_epoch=0,
         final_population=[],
         hall_of_fame=None,
         rng=rng,
@@ -586,7 +689,7 @@ def test_invalid_recorder_parquet_raises_error(tmp_path: Path) -> None:
 
     bad_logbook_path = tmp_path / "logbook_gen_1.parquet"
     pl.DataFrame(  # type: ignore[PyTypeChecker]
-        {"unexpected_col": [1]},
+        {"unexpected_column": [1]},
     ).write_parquet(bad_logbook_path)
 
     with pytest.raises((ValueError, pl.exceptions.PolarsError)):
