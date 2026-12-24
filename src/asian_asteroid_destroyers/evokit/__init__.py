@@ -1,5 +1,7 @@
 from .algorithms import (
+    CheckpointCallback as CheckpointCallback,
     EvolutionAlgorithm as EvolutionAlgorithm,
+    PoolRefreshHook as PoolRefreshHook,
     TrainingResult as TrainingResult,
     run_nsga_evolution as run_nsga_evolution,
 )
@@ -65,6 +67,7 @@ from .weight_codec import (
 __all__ = [
     "DYNAMIC_FITNESS_PREFIX",
     "DYNAMIC_INDIVIDUAL_PREFIX",
+    "CheckpointCallback",
     "CloneMethod",
     "CrossoverOperator",
     "EvaluationTask",
@@ -81,6 +84,7 @@ __all__ = [
     "MapMethod",
     "MutationOperator",
     "ParetoFront",
+    "PoolRefreshHook",
     "Population",
     "PopulationGenerator",
     "PopulationMetric",
