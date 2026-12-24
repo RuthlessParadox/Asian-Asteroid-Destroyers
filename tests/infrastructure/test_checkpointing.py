@@ -30,7 +30,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from asian_asteroid_destroyers.evokit import (
+        CheckpointCallback,
         HallOfFame,
+        PoolRefreshHook,
         Population,
         Statistics,
         Timer,
@@ -59,13 +61,15 @@ def _dummy_algorithm(
     master_seed: int | None = None,
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
+    initial_pool_epoch: int = 0,
+    refresh_pool_epoch: PoolRefreshHook | None = None,
     hall_of_fame: HallOfFame | None = None,
     statistics: Statistics | None = None,
     training_timer: Timer | None = None,
     logbook: Logbook | None = None,
     history_logger: HistoryLogger | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: Callable[[int, TrainingResult], None] | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
     initial_population: Population | None = None,
     start_generation: int = 1,
 ) -> TrainingResult:
@@ -79,6 +83,8 @@ def _dummy_algorithm(
         master_seed,
         workers,
         re_evaluate_interval,
+        initial_pool_epoch,
+        refresh_pool_epoch,
         hall_of_fame,
         statistics,
         training_timer,
@@ -159,7 +165,58 @@ class TestMakeCheckpointSaver:
         )
 
         for generation in (1, 2, 9, 11):
-            saver(generation, state)
+            saver(generation, state, 0)
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    def test_skips_pool_epoch_validation_on_non_matching_generations(
+        self,
+        tmp_path: Path,
+        invalid_epoch: int,
+    ) -> None:
+        saver = make_checkpoint_saver(
+            output_directory=tmp_path,
+            rng=np.random.default_rng(123),
+            algorithm=_dummy_algorithm,
+            master_seed=99,
+            save_interval=10,
+        )
+        state = TrainingResult(
+            final_population=_make_population(),
+            logbook=None,
+            history_logger=None,
+            time_saver=None,
+            hall_of_fame=None,
+        )
+
+        saver(3, state, invalid_epoch)
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    def test_rejects_invalid_pool_epoch_on_matching_generation(
+        self,
+        tmp_path: Path,
+        invalid_epoch: int,
+    ) -> None:
+        saver = make_checkpoint_saver(
+            output_directory=tmp_path,
+            rng=np.random.default_rng(123),
+            algorithm=_dummy_algorithm,
+            master_seed=99,
+            save_interval=5,
+        )
+        state = TrainingResult(
+            final_population=_make_population(),
+            logbook=None,
+            history_logger=None,
+            time_saver=None,
+            hall_of_fame=None,
+        )
+
+        with pytest.raises(ValueError, match="pool_epoch"):
+            saver(5, state, invalid_epoch)
 
         assert list(tmp_path.iterdir()) == []
 
@@ -185,7 +242,7 @@ class TestMakeCheckpointSaver:
             hall_of_fame=hall_of_fame,
         )
 
-        saver(5, state)
+        saver(5, state, 2)
 
         runtime_name = get_periodic_runtime_filename(5)
         runtime_path = tmp_path / runtime_name
@@ -197,6 +254,7 @@ class TestMakeCheckpointSaver:
             == f"{_dummy_algorithm.__module__}.{_dummy_algorithm.__name__}"
         )
         assert payload["generation"] == 5
+        assert payload["pool_epoch"] == 2
         final_population = payload["final_population"]
         assert isinstance(final_population, list)
         assert [
@@ -263,7 +321,7 @@ class TestMakeCheckpointSaver:
             hall_of_fame=None,
         )
 
-        saver(1, state)
+        saver(1, state, 0)
 
         parquet_files = {path.name for path in tmp_path.glob("*.parquet")}
         expected_files = {
@@ -288,15 +346,17 @@ class TestMakeCheckpointSaver:
             hall_of_fame=None,
         )
 
-        saver(0, state)
+        saver(0, state, 0)
 
         runtime_name = get_periodic_runtime_filename(0)
-        assert (tmp_path / runtime_name).is_file()
+        runtime_path = tmp_path / runtime_name
+        assert runtime_path.is_file()
+        assert _load_payload(runtime_path)["pool_epoch"] == 0
         assert (tmp_path / POINTER_FILENAME).read_text(
             encoding="utf-8"
         ) == runtime_name
 
-    def test_captures_rng_state_at_checkpoint_time(
+    def test_captures_rng_state_and_pool_epoch_at_checkpoint_time(
         self,
         tmp_path: Path,
     ) -> None:
@@ -316,21 +376,29 @@ class TestMakeCheckpointSaver:
             hall_of_fame=None,
         )
 
-        saver(2, state)
-        state_at_generation_2 = _load_payload(
+        saver(2, state, 1)
+        payload_at_generation_2 = _load_payload(
             tmp_path / get_periodic_runtime_filename(2)
-        )["rng_state"]
+        )
 
         _ = rng.random(10)
         expected_state_at_generation_4 = rng.bit_generator.state
 
-        saver(4, state)
-        state_at_generation_4 = _load_payload(
+        saver(4, state, 3)
+        payload_at_generation_4 = _load_payload(
             tmp_path / get_periodic_runtime_filename(4)
-        )["rng_state"]
+        )
 
-        assert state_at_generation_2 != state_at_generation_4
-        assert state_at_generation_4 == expected_state_at_generation_4
+        assert payload_at_generation_2["pool_epoch"] == 1
+        assert payload_at_generation_4["pool_epoch"] == 3
+        assert (
+            payload_at_generation_2["rng_state"]
+            != payload_at_generation_4["rng_state"]
+        )
+        assert (
+            payload_at_generation_4["rng_state"]
+            == expected_state_at_generation_4
+        )
 
     def test_prunes_old_non_milestone_periodic_checkpoints(
         self,
@@ -353,7 +421,7 @@ class TestMakeCheckpointSaver:
         )
 
         for generation in range(0, 13):
-            saver(generation, state)
+            saver(generation, state, generation // 4)
 
         for kept_generation in (0, 10, 11, 12):
             assert (
@@ -398,7 +466,7 @@ class TestMakeCheckpointSaver:
             hall_of_fame=None,
         )
 
-        saver(1, state)
+        saver(1, state, 0)
 
         assert (
             tmp_path / "output" / get_periodic_runtime_filename(1)
@@ -422,6 +490,52 @@ class TestEmergencySaver:
 
         assert saved is False
         assert not target_directory.exists()
+
+    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    def test_invalid_update_state_rejects_and_preserves_prior_state(
+        self,
+        tmp_path: Path,
+        invalid_epoch: int,
+    ) -> None:
+        target_directory = tmp_path / "emergency"
+        saver = EmergencySaver(
+            output_directory=target_directory,
+            rng=np.random.default_rng(3),
+            algorithm=_dummy_algorithm,
+            master_seed=3,
+        )
+        prior_state = TrainingResult(
+            final_population=_make_population(2),
+            logbook=None,
+            history_logger=None,
+            time_saver=None,
+            hall_of_fame=None,
+        )
+        rejected_state = TrainingResult(
+            final_population=_make_population(5),
+            logbook=None,
+            history_logger=None,
+            time_saver=None,
+            hall_of_fame=None,
+        )
+
+        saver.update_state(4, prior_state, 2)
+
+        with pytest.raises(ValueError, match="pool_epoch"):
+            saver.update_state(9, rejected_state, invalid_epoch)
+
+        assert saver.save_emergency_snapshot() is True
+        payload = _load_payload(target_directory / EMERGENCY_RUNTIME_FILENAME)
+        assert payload["generation"] == 4
+        assert payload["pool_epoch"] == 2
+        final_population = payload["final_population"]
+        assert isinstance(final_population, list)
+        assert (
+            len(
+                final_population  # pyright: ignore[reportUnknownArgumentType]
+            )
+            == 2
+        )
 
     def test_snapshot_uses_latest_updated_state_and_rotates_pointer(
         self,
@@ -452,8 +566,8 @@ class TestEmergencySaver:
             hall_of_fame=hall_of_fame,
         )
 
-        saver.update_state(3, first_state)
-        saver.update_state(7, second_state)
+        saver.update_state(3, first_state, 1)
+        saver.update_state(7, second_state, 4)
 
         saved = saver.save_emergency_snapshot()
 
@@ -463,11 +577,12 @@ class TestEmergencySaver:
 
         payload = _load_payload(runtime_path)
         assert payload["generation"] == 7
+        assert payload["pool_epoch"] == 4
         final_population = payload["final_population"]
         assert isinstance(final_population, list)
         assert (
             len(
-                final_population,  # pyright: ignore[reportUnknownArgumentType]
+                final_population  # pyright: ignore[reportUnknownArgumentType]
             )
             == 4
         )
@@ -519,12 +634,12 @@ class TestEmergencySaver:
             hall_of_fame=None,
         )
 
-        periodic_saver(5, state)
+        periodic_saver(5, state, 1)
         assert (tmp_path / POINTER_FILENAME).read_text(
             encoding="utf-8"
         ) == get_periodic_runtime_filename(5)
 
-        emergency_saver.update_state(7, state)
+        emergency_saver.update_state(7, state, 2)
         assert emergency_saver.save_emergency_snapshot() is True
         assert (tmp_path / POINTER_FILENAME).read_text(
             encoding="utf-8"
@@ -547,13 +662,15 @@ class TestEmergencySaver:
             time_saver=None,
             hall_of_fame=None,
         )
-        saver.update_state(4, state)
+        saver.update_state(4, state, 1)
 
         with pytest.raises(SystemExit) as exception_info:
             saver.handle_interrupt(2, inspect.currentframe())
 
         assert exception_info.value.code == 0
-        assert (tmp_path / EMERGENCY_RUNTIME_FILENAME).is_file()
+        runtime_path = tmp_path / EMERGENCY_RUNTIME_FILENAME
+        assert runtime_path.is_file()
+        assert _load_payload(runtime_path)["pool_epoch"] == 1
 
     def test_handle_interrupt_exits_one_when_no_state_available(
         self,
@@ -589,7 +706,7 @@ class TestEmergencySaver:
             time_saver=None,
             hall_of_fame=None,
         )
-        saver.update_state(2, state)
+        saver.update_state(2, state, 0)
 
         def boom(*_args: object, **_kwargs: object) -> object:
             raise OSError("disk full")
