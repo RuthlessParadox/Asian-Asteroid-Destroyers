@@ -128,9 +128,10 @@ class EmergencySaver:
         state: TrainingResult,
         pool_epoch: int,
     ) -> None:
+        _ = _validate_pool_epoch(pool_epoch)
         self._last_known_generation = generation
         self._last_known_state = state
-        self._last_known_pool_epoch = _validate_pool_epoch(pool_epoch)
+        self._last_known_pool_epoch = pool_epoch
 
     def handle_interrupt(self, signum: int, _frame: FrameType | None) -> None:
         print(
@@ -210,8 +211,8 @@ def make_checkpoint_saver(
         current_state: TrainingResult,
         pool_epoch: int,
     ) -> None:
-        validated_epoch = _validate_pool_epoch(pool_epoch)
         if generation % save_interval == 0:
+            validated_epoch = _validate_pool_epoch(pool_epoch)
             print(
                 f"Saving periodic checkpoint for generation {generation} "
                 + f"(pool_epoch={validated_epoch})..."
