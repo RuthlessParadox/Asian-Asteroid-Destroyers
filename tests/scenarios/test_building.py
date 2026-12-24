@@ -10,7 +10,7 @@ from asian_asteroid_destroyers.game_settings import (
     MAX_ASTEROID_SIZE,
     MIN_ASTEROID_SIZE,
 )
-from asian_asteroid_destroyers.scenarios.building import (
+from asian_asteroid_destroyers.scenarios import (
     ScenarioConfig,
     build_scenario_suite,
     load_scenario_suite_from_path,
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from asian_asteroid_destroyers.json_io import JsonObject
-    from asian_asteroid_destroyers.scenarios.schema import (
+    from asian_asteroid_destroyers.scenarios import (
         AsteroidGroupSchema,
         ScenarioEntrySchema,
         ScenarioSuiteSchema,
@@ -121,6 +121,8 @@ def _make_schema(
     map_size: tuple[int, int] = (1000, 800),
     ship_spawn: tuple[float, float] = (500.0, 400.0),
     ship_heading: float = 90.0,
+    opponent_spawn: tuple[float, float] = (500.0, 400.0),
+    opponent_heading: float = 270.0,
     scenarios: list[ScenarioEntrySchema] | None = None,
 ) -> ScenarioSuiteSchema:
     resolved_scenarios = (
@@ -130,6 +132,8 @@ def _make_schema(
         "map_size": map_size,
         "ship_spawn": ship_spawn,
         "ship_heading": ship_heading,
+        "opponent_spawn": opponent_spawn,
+        "opponent_heading": opponent_heading,
         "scenarios": resolved_scenarios,
     }
 
@@ -139,6 +143,11 @@ def _schema_to_json_payload(schema: ScenarioSuiteSchema) -> JsonObject:
         "map_size": list(schema["map_size"]),
         "ship_spawn": list(schema["ship_spawn"]),
         "ship_heading": schema["ship_heading"],
+        "opponent_spawn": {
+            "mode": "manual",
+            "position": list(schema["opponent_spawn"]),
+            "heading": schema["opponent_heading"],
+        },
         "scenarios": [
             {
                 "name": entry["name"],
@@ -171,11 +180,13 @@ def _schema_to_json_payload(schema: ScenarioSuiteSchema) -> JsonObject:
     }
 
 
-def test_build_scenario_suite_maps_metadata_and_ship() -> None:
+def test_build_scenario_suite_maps_metadata_and_ships() -> None:
     schema = _make_schema(
         map_size=(1280, 720),
-        ship_spawn=(640.0, 360.0),
+        ship_spawn=(240.0, 360.0),
         ship_heading=45.0,
+        opponent_spawn=(1040.0, 360.0),
+        opponent_heading=225.0,
         scenarios=[
             _make_scenario_entry(
                 name="first_wave",
@@ -210,10 +221,17 @@ def test_build_scenario_suite_maps_metadata_and_ship() -> None:
     assert first.bullet_limit == -1
     assert first.ship_states == [
         {
-            "position": (640.0, 360.0),
+            "position": (240.0, 360.0),
             "angle": 45.0,
             "lives": 3,
-        }
+            "team": 0,
+        },
+        {
+            "position": (1040.0, 360.0),
+            "angle": 225.0,
+            "lives": 3,
+            "team": 1,
+        },
     ]
 
     second = suite[1]
@@ -221,6 +239,98 @@ def test_build_scenario_suite_maps_metadata_and_ship() -> None:
     assert second.time_limit == 90.0
     assert second.stop_if_no_ammo is True
     assert second.bullet_limit > 0
+    assert second.ship_states == first.ship_states
+
+
+def test_build_scenario_suite_empty_scenarios_returns_empty_list() -> None:
+    schema = _make_schema(scenarios=[])
+
+    suite = build_scenario_suite(
+        ScenarioConfig(schema=schema, seed=12, is_deterministic=False)
+    )
+
+    assert suite == []
+
+
+def test_opponent_spawn_changes_do_not_affect_asteroid_rng() -> None:
+    group = _make_group(
+        count=10,
+        size=2,
+        speed_range=(40.0, 200.0),
+        angle_range=(0.0, 360.0),
+        position_zones=[
+            _make_zone(x_range=(100.0, 400.0), y_range=(100.0, 500.0)),
+            _make_zone(x_range=(600.0, 900.0), y_range=(200.0, 700.0)),
+        ],
+    )
+    schema_a = _make_schema(
+        ship_spawn=(200.0, 400.0),
+        ship_heading=0.0,
+        opponent_spawn=(800.0, 400.0),
+        opponent_heading=180.0,
+        scenarios=[_make_scenario_entry(asteroid_groups=[group])],
+    )
+    schema_b = _make_schema(
+        ship_spawn=(150.0, 250.0),
+        ship_heading=90.0,
+        opponent_spawn=(950.0, 750.0),
+        opponent_heading=-45.0,
+        scenarios=[_make_scenario_entry(asteroid_groups=[group])],
+    )
+
+    states_a = _asteroid_states(
+        build_scenario_suite(
+            ScenarioConfig(schema=schema_a, seed=77, is_deterministic=False)
+        )[0]
+    )
+    states_b = _asteroid_states(
+        build_scenario_suite(
+            ScenarioConfig(schema=schema_b, seed=77, is_deterministic=False)
+        )[0]
+    )
+
+    assert states_a == states_b
+
+
+def test_stochastic_rng_advances_sequentially_across_scenarios() -> None:
+    group_a = _make_group(
+        count=6,
+        size=2,
+        speed_range=(40.0, 200.0),
+        angle_range=(0.0, 360.0),
+        position_zones=[
+            _make_zone(x_range=(100.0, 400.0), y_range=(100.0, 500.0))
+        ],
+    )
+    group_b = _make_group(
+        count=6,
+        size=2,
+        speed_range=(40.0, 200.0),
+        angle_range=(0.0, 360.0),
+        position_zones=[
+            _make_zone(x_range=(500.0, 900.0), y_range=(200.0, 700.0))
+        ],
+    )
+    suite_schema = _make_schema(
+        scenarios=[
+            _make_scenario_entry(name="scene_a", asteroid_groups=[group_a]),
+            _make_scenario_entry(name="scene_b", asteroid_groups=[group_b]),
+        ]
+    )
+    solo_schema = _make_schema(
+        scenarios=[
+            _make_scenario_entry(name="scene_b", asteroid_groups=[group_b])
+        ]
+    )
+
+    suite = build_scenario_suite(
+        ScenarioConfig(schema=suite_schema, seed=303, is_deterministic=False)
+    )
+    solo = build_scenario_suite(
+        ScenarioConfig(schema=solo_schema, seed=303, is_deterministic=False)
+    )
+
+    assert _asteroid_states(suite[1]) != _asteroid_states(solo[0])
 
 
 def test_build_scenario_suite_optional_none_ammo_multiplier_defaults_unlimited() -> (
@@ -529,8 +639,10 @@ def test_point_ranges_work_in_deterministic_and_stochastic_modes() -> None:
 def test_built_scenarios_instantiate_kessler_asteroids_and_ships() -> None:
     schema = _make_schema(
         map_size=(1000, 800),
-        ship_spawn=(500.0, 400.0),
+        ship_spawn=(200.0, 400.0),
         ship_heading=0.0,
+        opponent_spawn=(800.0, 400.0),
+        opponent_heading=180.0,
         scenarios=[
             _make_scenario_entry(
                 asteroid_groups=[
@@ -559,14 +671,30 @@ def test_built_scenarios_instantiate_kessler_asteroids_and_ships() -> None:
     ships = scenario.ships()
 
     assert len(asteroids) == 3
-    assert len(ships) == 1
-    assert ships[0].position == pytest.approx((500.0, 400.0))
+    assert len(ships) == 2
+
+    player, opponent = ships
+    assert player.position == pytest.approx((200.0, 400.0))
+    assert player.heading == pytest.approx(0.0)
+    assert player.team == 0
+    assert player.lives == 3
+    assert player.bullets_remaining == -1
+
+    assert opponent.position == pytest.approx((800.0, 400.0))
+    assert opponent.heading == pytest.approx(180.0)
+    assert opponent.team == 1
+    assert opponent.lives == 3
+    assert opponent.bullets_remaining == -1
 
 
 def test_load_scenario_suite_from_path_accepts_path_and_str(
     tmp_path: Path,
 ) -> None:
     schema = _make_schema(
+        ship_spawn=(150.0, 400.0),
+        ship_heading=30.0,
+        opponent_spawn=(850.0, 400.0),
+        opponent_heading=210.0,
         scenarios=[
             _make_scenario_entry(
                 name="from_file",
@@ -585,7 +713,7 @@ def test_load_scenario_suite_from_path_accepts_path_and_str(
                     )
                 ],
             )
-        ]
+        ],
     )
     json_path = tmp_path / "suite.json"
     _ = json_path.write_text(
@@ -609,6 +737,21 @@ def test_load_scenario_suite_from_path_accepts_path_and_str(
 
     assert len(from_path) == 1
     assert from_path[0].name == "from_file"
+    assert from_path[0].ship_states == from_str[0].ship_states
+    assert from_path[0].ship_states == [
+        {
+            "position": (150.0, 400.0),
+            "angle": 30.0,
+            "lives": 3,
+            "team": 0,
+        },
+        {
+            "position": (850.0, 400.0),
+            "angle": 210.0,
+            "lives": 3,
+            "team": 1,
+        },
+    ]
     assert states_from_path == states_from_str
     assert _asteroid_position(states_from_path[0]) == pytest.approx(
         (200.0, 150.0)
