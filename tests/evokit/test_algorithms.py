@@ -19,9 +19,8 @@ from asian_asteroid_destroyers.evokit import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from asian_asteroid_destroyers.evokit import (
+        EvaluationTask,
         Individual,
         Population,
         Toolbox,
@@ -31,27 +30,31 @@ if TYPE_CHECKING:
 _WEIGHTS_2D: tuple[float, float] = (1.0, 1.0)
 
 
+def _seed_scalar(evaluation_seed: int | object) -> float:
+    if isinstance(evaluation_seed, int) and not isinstance(
+        evaluation_seed,
+        bool,
+    ):
+        return float(evaluation_seed)
+    return 0.0
+
+
 def _sum_and_negate_spread_evaluator(
-    individual: Individual,
-    generation_seed: int | Sequence[int],
+    task: EvaluationTask,
 ) -> tuple[float, float]:
-    _ = generation_seed
+    individual = task.individual
     total = float(sum(individual))
     spread = -float(max(individual) - min(individual)) if individual else 0.0
     return total, spread
 
 
-def _seed_recording_evaluator(
-    individual: Individual,
-    generation_seed: int | Sequence[int],
+def _seed_and_epoch_recording_evaluator(
+    task: EvaluationTask,
 ) -> tuple[float, float]:
-    seed_value = (
-        float(generation_seed)
-        if isinstance(generation_seed, int)
-        else float(sum(generation_seed))
-    )
-    base = float(sum(individual))
-    return base + seed_value * 1e-6, -base
+    seed_value = _seed_scalar(task.evaluation_seed) % 1_000_000.0
+    epoch_value = float(task.pool_epoch)
+    base = float(sum(task.individual))
+    return base + seed_value * 1e-6 + epoch_value * 100.0, -base
 
 
 def _pair_average_mate(
@@ -123,12 +126,12 @@ def _make_toolbox(
     *,
     gene_size: int = 3,
     weights: tuple[float, ...] = _WEIGHTS_2D,
-    evaluator: object = _sum_and_negate_spread_evaluator,
+    use_seed_and_epoch_evaluator: bool = False,
 ) -> Toolbox:
     evaluator_function = (
-        _sum_and_negate_spread_evaluator
-        if evaluator is _sum_and_negate_spread_evaluator
-        else _seed_recording_evaluator
+        _seed_and_epoch_recording_evaluator
+        if use_seed_and_epoch_evaluator
+        else _sum_and_negate_spread_evaluator
     )
     individual_class = get_individual_class(weights)
 
@@ -154,19 +157,22 @@ def _make_toolbox(
         "population_size",
         "workers",
         "re_evaluate_interval",
+        "initial_pool_epoch",
     ),
     [
-        (-0.1, 0.5, 1, 4, 1, None),
-        (1.1, 0.5, 1, 4, 1, None),
-        (0.5, -0.01, 1, 4, 1, None),
-        (0.5, 1.01, 1, 4, 1, None),
-        (0.5, 0.5, -1, 4, 1, None),
-        (0.5, 0.5, 1, 0, 1, None),
-        (0.5, 0.5, 1, -2, 1, None),
-        (0.5, 0.5, 1, 4, 0, None),
-        (0.5, 0.5, 1, 4, -1, None),
-        (0.5, 0.5, 1, 4, 1, 0),
-        (0.5, 0.5, 1, 4, 1, -3),
+        (-0.1, 0.5, 1, 4, 1, None, 0),
+        (1.1, 0.5, 1, 4, 1, None, 0),
+        (0.5, -0.01, 1, 4, 1, None, 0),
+        (0.5, 1.01, 1, 4, 1, None, 0),
+        (0.5, 0.5, -1, 4, 1, None, 0),
+        (0.5, 0.5, 1, 0, 1, None, 0),
+        (0.5, 0.5, 1, -2, 1, None, 0),
+        (0.5, 0.5, 1, 4, 0, None, 0),
+        (0.5, 0.5, 1, 4, -1, None, 0),
+        (0.5, 0.5, 1, 4, 1, 0, 0),
+        (0.5, 0.5, 1, 4, 1, -3, 0),
+        (0.5, 0.5, 1, 4, 1, None, -1),
+        (0.5, 0.5, 1, 4, 1, None, True),
     ],
 )
 def test_invalid_scalar_parameters_raise_value_error(
@@ -176,6 +182,7 @@ def test_invalid_scalar_parameters_raise_value_error(
     population_size: int,
     workers: int | None,
     re_evaluate_interval: int | None,
+    initial_pool_epoch: int,
 ) -> None:
     toolbox = _make_toolbox()
     with pytest.raises(ValueError):
@@ -187,6 +194,7 @@ def test_invalid_scalar_parameters_raise_value_error(
             population_size=population_size,
             workers=workers,
             re_evaluate_interval=re_evaluate_interval,
+            initial_pool_epoch=initial_pool_epoch,
         )
 
 
@@ -321,8 +329,66 @@ def test_mid_point_resume_skips_generation_zero_recording() -> None:
     assert len(result.final_population) == 4
 
 
+def test_midpoint_resume_preserves_and_advances_pool_epoch() -> None:
+    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    logbook = Logbook(schema=stats.polars_schema())
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
+    resumed_population = toolbox.population(2)
+    for individual in resumed_population:
+        individual.fitness.values = (1.0, -0.5)
+
+    checkpoints: list[tuple[int, int]] = []
+
+    def _on_checkpoint(
+        generation: int,
+        result_: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
+        _ = result_
+        checkpoints.append((generation, pool_epoch))
+
+    def _refresh_hook(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        _ = (population, hall_of_fame)
+        if generation == 3:
+            return 7, True
+        return 4, False
+
+    _ = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=3,
+        population_size=2,
+        seed=12,
+        master_seed=2026,
+        workers=1,
+        initial_population=resumed_population,
+        start_generation=2,
+        initial_pool_epoch=4,
+        refresh_pool_epoch=_refresh_hook,
+        statistics=stats,
+        logbook=logbook,
+        checkpoint_callback=_on_checkpoint,
+    )
+
+    assert checkpoints == [(2, 4), (3, 7)]
+    df = logbook.dataframe
+    generation_2_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 2)["objective_0_mean"].item()
+    )
+    generation_3_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 3)["objective_0_mean"].item()
+    )
+    assert 400.0 <= generation_2_mean < 500.0
+    assert 700.0 <= generation_3_mean < 800.0
+
+
 def test_initial_population_preserves_already_valid_fitness() -> None:
-    toolbox = _make_toolbox(evaluator=_seed_recording_evaluator)
+    toolbox = _make_toolbox(use_seed_and_epoch_evaluator=True)
     initial_population = toolbox.population(3)
     sentinel_fitness = (999.0, -999.0)
     initial_population[0].fitness.values = sentinel_fitness
@@ -448,8 +514,8 @@ def test_survivor_selection_receives_combined_population_and_offspring() -> (
 
 
 def test_deterministic_with_same_seed_and_master_seed() -> None:
-    toolbox_a = _make_toolbox(evaluator=_seed_recording_evaluator)
-    toolbox_b = _make_toolbox(evaluator=_seed_recording_evaluator)
+    toolbox_a = _make_toolbox(use_seed_and_epoch_evaluator=True)
+    toolbox_b = _make_toolbox(use_seed_and_epoch_evaluator=True)
 
     result_a = run_nsga_evolution(
         toolbox_a,
@@ -460,6 +526,7 @@ def test_deterministic_with_same_seed_and_master_seed() -> None:
         seed=1234,
         master_seed=5678,
         workers=1,
+        initial_pool_epoch=2,
     )
     result_b = run_nsga_evolution(
         toolbox_b,
@@ -470,6 +537,7 @@ def test_deterministic_with_same_seed_and_master_seed() -> None:
         seed=1234,
         master_seed=5678,
         workers=1,
+        initial_pool_epoch=2,
     )
 
     genes_a = [list(individual) for individual in result_a.final_population]
@@ -486,8 +554,8 @@ def test_deterministic_with_same_seed_and_master_seed() -> None:
 
 
 def test_different_master_seed_changes_evaluated_fitness() -> None:
-    toolbox_a = _make_toolbox(evaluator=_seed_recording_evaluator)
-    toolbox_b = _make_toolbox(evaluator=_seed_recording_evaluator)
+    toolbox_a = _make_toolbox(use_seed_and_epoch_evaluator=True)
+    toolbox_b = _make_toolbox(use_seed_and_epoch_evaluator=True)
 
     result_a = run_nsga_evolution(
         toolbox_a,
@@ -519,12 +587,295 @@ def test_different_master_seed_changes_evaluated_fitness() -> None:
     assert fitnesses_a != fitnesses_b
 
 
+def test_evaluation_task_receives_initial_pool_epoch_and_seed() -> None:
+    def _epoch_and_seed_evaluator(task: EvaluationTask) -> tuple[float, float]:
+        seed_value = _seed_scalar(task.evaluation_seed)
+        base_total, base_spread = _sum_and_negate_spread_evaluator(task)
+        return (
+            base_total + float(task.pool_epoch) * 100.0,
+            base_spread - (seed_value * 1e-6),
+        )
+
+    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    logbook = Logbook(schema=stats.polars_schema())
+    individual_class = get_individual_class(_WEIGHTS_2D)
+    toolbox = build_toolbox(
+        evaluation_function=_epoch_and_seed_evaluator,
+        weights=_WEIGHTS_2D,
+        individual_factory=lambda: individual_class([0.2, 0.4]),
+        mate_operator=_pair_average_mate,
+        mutate_operator=_increment_first_gene_mutate,
+        select_parents_operator=_truncate_parents,
+        select_survivors_operator=_select_top_by_first_objective,
+    )
+
+    result = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=1,
+        population_size=2,
+        seed=1,
+        master_seed=77,
+        workers=1,
+        re_evaluate_interval=1,
+        initial_pool_epoch=5,
+        statistics=stats,
+        logbook=logbook,
+    )
+
+    totals = [
+        individual.fitness.values[0]
+        for individual in result.final_population
+        if individual.fitness.values is not None
+    ]
+    assert len(totals) == 2
+    assert all(500.0 <= total < 600.0 for total in totals)
+
+    df = logbook.dataframe
+    generation_0_spread: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 0)["objective_1_mean"].item()
+    )
+    generation_1_spread: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 1)["objective_1_mean"].item()
+    )
+    assert generation_0_spread != generation_1_spread
+
+
+def test_refresh_pool_epoch_advances_epoch_and_forces_survivor_reeval() -> (
+    None
+):
+    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    logbook = Logbook(schema=stats.polars_schema())
+    hof = ParetoFront()
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
+
+    hook_calls: list[tuple[int, int, bool]] = []
+    current_epoch = 0
+
+    def _refresh_hook(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        nonlocal current_epoch
+        hook_calls.append((generation, len(population), hall_of_fame is hof))
+        if generation == 2:
+            current_epoch = 10
+            return current_epoch, True
+        return current_epoch, False
+
+    _ = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=3,
+        population_size=2,
+        seed=10,
+        master_seed=50,
+        workers=1,
+        refresh_pool_epoch=_refresh_hook,
+        hall_of_fame=hof,
+        statistics=stats,
+        logbook=logbook,
+    )
+
+    assert hook_calls == [(1, 2, True), (2, 2, True), (3, 2, True)]
+
+    df = logbook.dataframe
+    generation_1_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 1)["objective_0_mean"].item()
+    )
+    generation_2_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 2)["objective_0_mean"].item()
+    )
+    generation_3_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 3)["objective_0_mean"].item()
+    )
+
+    assert generation_1_mean < 100.0
+    assert 1000.0 <= generation_2_mean < 1100.0
+    assert 1000.0 <= generation_3_mean < 1100.0
+    assert abs(generation_3_mean - generation_2_mean) < 1.0
+
+
+def test_refresh_pool_epoch_unchanged_epoch_still_forces_survivor_reeval() -> (
+    None
+):
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
+    initial_population = toolbox.population(2)
+    sentinel_fitness = (999.0, -999.0)
+    for individual in initial_population:
+        individual.fitness.values = sentinel_fitness
+
+    def _refresh_same_epoch(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        _ = (generation, population, hall_of_fame)
+        return 1, True
+
+    result = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=1,
+        population_size=2,
+        seed=10,
+        master_seed=50,
+        workers=1,
+        initial_population=initial_population,
+        initial_pool_epoch=1,
+        refresh_pool_epoch=_refresh_same_epoch,
+    )
+
+    assert all(
+        individual.fitness.values != sentinel_fitness
+        for individual in result.final_population
+    )
+
+
+def test_refresh_pool_epoch_advances_epoch_without_forcing_survivor_reeval() -> (
+    None
+):
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
+    initial_population = toolbox.population(2)
+    sentinel_fitness = (999.0, -999.0)
+    for individual in initial_population:
+        individual.fitness.values = sentinel_fitness
+
+    checkpoints: list[tuple[int, int]] = []
+
+    def _on_checkpoint(
+        generation: int,
+        result_: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
+        _ = result_
+        checkpoints.append((generation, pool_epoch))
+
+    def _epoch_only_refresh(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        _ = (generation, population)
+        assert hall_of_fame is None
+        return 2, False
+
+    result = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=1,
+        population_size=2,
+        seed=10,
+        master_seed=50,
+        workers=1,
+        initial_population=initial_population,
+        initial_pool_epoch=1,
+        refresh_pool_epoch=_epoch_only_refresh,
+        hall_of_fame=None,
+        checkpoint_callback=_on_checkpoint,
+    )
+
+    assert checkpoints == [(0, 1), (1, 2)]
+    assert all(
+        individual.fitness.values == sentinel_fitness
+        for individual in result.final_population
+    )
+
+
+def test_refresh_pool_epoch_unchanged_does_not_force_survivor_reeval() -> None:
+    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    logbook = Logbook(schema=stats.polars_schema())
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
+
+    def _noop_refresh(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        _ = (generation, population, hall_of_fame)
+        return 3, False
+
+    _ = run_nsga_evolution(
+        toolbox,
+        cx_pb=0.0,
+        mut_pb=0.0,
+        generations=2,
+        population_size=2,
+        seed=10,
+        master_seed=50,
+        workers=1,
+        initial_pool_epoch=3,
+        refresh_pool_epoch=_noop_refresh,
+        statistics=stats,
+        logbook=logbook,
+    )
+
+    df = logbook.dataframe
+    generation_0_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 0)["objective_0_mean"].item()
+    )
+    generation_1_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 1)["objective_0_mean"].item()
+    )
+    generation_2_mean: float = (  # pyright: ignore[reportAny]
+        df.filter(df["generation"] == 2)["objective_0_mean"].item()
+    )
+
+    assert 300.0 <= generation_0_mean < 400.0
+    assert 300.0 <= generation_1_mean < 400.0
+    assert 300.0 <= generation_2_mean < 400.0
+    assert abs(generation_1_mean - generation_0_mean) < 1.0
+    assert abs(generation_2_mean - generation_1_mean) < 1.0
+
+
+@pytest.mark.parametrize(
+    ("hook_return", "match_pattern"),
+    [
+        ((-1, True), "pool_epoch"),
+        ((True, True), "pool_epoch"),
+        ((0, True), "regressed"),
+    ],
+)
+def test_refresh_pool_epoch_invalid_transition_raises_value_error(
+    hook_return: tuple[int, bool],
+    match_pattern: str,
+) -> None:
+    toolbox = _make_toolbox()
+
+    def _bad_refresh(
+        generation: int,
+        population: Population,
+        hall_of_fame: object,
+    ) -> tuple[int, bool]:
+        _ = (generation, population, hall_of_fame)
+        return hook_return
+
+    with pytest.raises(ValueError, match=match_pattern):
+        _ = run_nsga_evolution(
+            toolbox,
+            cx_pb=0.0,
+            mut_pb=0.0,
+            generations=1,
+            population_size=2,
+            seed=1,
+            master_seed=1,
+            workers=1,
+            initial_pool_epoch=1,
+            refresh_pool_epoch=_bad_refresh,
+        )
+
+
 def test_re_evaluate_interval_skips_non_matching_and_updates_matching() -> (
     None
 ):
     stats = Statistics(objective_names=("objective_0", "objective_1"))
     logbook = Logbook(schema=stats.polars_schema())
-    toolbox = _make_toolbox(gene_size=2, evaluator=_seed_recording_evaluator)
+    toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
 
     result = run_nsga_evolution(
         toolbox,
@@ -541,10 +892,10 @@ def test_re_evaluate_interval_skips_non_matching_and_updates_matching() -> (
     )
 
     df = logbook.dataframe
-    generation_1_objective_0 = (  # pyright: ignore[reportAny]
+    generation_1_objective_0: float = (  # pyright: ignore[reportAny]
         df.filter(df["generation"] == 1)["objective_0_mean"].item()
     )
-    generation_2_objective_0 = (  # pyright: ignore[reportAny]
+    generation_2_objective_0: float = (  # pyright: ignore[reportAny]
         df.filter(df["generation"] == 2)["objective_0_mean"].item()
     )
 
@@ -563,11 +914,23 @@ def test_observers_and_checkpoint_callback_wiring() -> None:
     history_logger = HistoryLogger()
     timer = Timer()
     time_saver = TimeSaver()
-    seen_generations: list[int] = []
+    seen_checkpoints: list[tuple[int, int]] = []
 
-    def _on_checkpoint(generation: int, result_: TrainingResult) -> None:
-        seen_generations.append(generation)
+    def _on_checkpoint(
+        generation: int,
+        result_: TrainingResult,
+        pool_epoch: int,
+    ) -> None:
+        seen_checkpoints.append((generation, pool_epoch))
         assert len(result_.final_population) == 4
+
+    def _refresh_at_gen_2(
+        generation: int,
+        population: Population,
+        hall_of_fame_: object,
+    ) -> tuple[int, bool]:
+        _ = (population, hall_of_fame_)
+        return (4, True) if generation == 2 else (2, False)
 
     result = run_nsga_evolution(
         toolbox,
@@ -578,6 +941,8 @@ def test_observers_and_checkpoint_callback_wiring() -> None:
         seed=np.random.default_rng(2026),
         master_seed=88,
         workers=1,
+        initial_pool_epoch=2,
+        refresh_pool_epoch=_refresh_at_gen_2,
         hall_of_fame=hall_of_fame,
         statistics=stats,
         training_timer=timer,
@@ -596,7 +961,7 @@ def test_observers_and_checkpoint_callback_wiring() -> None:
     assert history_logger.dataframe["generation"].to_list() == [0, 1, 2]
     assert time_saver.dataframe["generation"].to_list() == [1, 2]
     assert (time_saver.dataframe["training_time"] >= 0.0).all()
-    assert seen_generations == [0, 1, 2]
+    assert seen_checkpoints == [(0, 2), (1, 2), (2, 4)]
 
 
 def test_history_logger_gated_on_hall_of_fame() -> None:
@@ -641,7 +1006,7 @@ def test_time_saver_gated_on_training_timer() -> None:
 
 @pytest.mark.slow
 def test_multi_worker_pool_execution() -> None:
-    toolbox = _make_toolbox()
+    toolbox = _make_toolbox(use_seed_and_epoch_evaluator=True)
     result = run_nsga_evolution(
         toolbox,
         cx_pb=0.5,
@@ -651,6 +1016,7 @@ def test_multi_worker_pool_execution() -> None:
         seed=21,
         master_seed=404,
         workers=2,
+        initial_pool_epoch=1,
     )
     assert len(result.final_population) == 4
     assert all(
