@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import inspect
 import pickle
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -471,6 +472,42 @@ class TestMakeCheckpointSaver:
         assert (
             tmp_path / "output" / get_periodic_runtime_filename(1)
         ).is_file()
+
+    def test_checkpoint_payload_pickles_after_healed_main_attribute_drift(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        main_module = sys.modules["__main__"]
+        hall_of_fame = _make_populated_hof()
+        member = next(iter(hall_of_fame))
+        assert type(member).__name__.startswith("DynamicIndividual_")
+
+        fitness_class_name = get_individual_class(
+            (1.0, -1.0)
+        ).fitness_type.__name__
+
+        if hasattr(main_module, fitness_class_name):
+            delattr(main_module, fitness_class_name)
+
+        _ = get_individual_class((1.0, -1.0))
+
+        saver = make_checkpoint_saver(
+            output_directory=tmp_path,
+            rng=np.random.default_rng(777),
+            algorithm=_dummy_algorithm,
+            master_seed=2026,
+            save_interval=5,
+        )
+        state = TrainingResult(
+            final_population=_make_population(2),
+            logbook=None,
+            history_logger=None,
+            time_saver=None,
+            hall_of_fame=hall_of_fame,
+        )
+
+        saver(5, state, 1)
+        assert (tmp_path / get_periodic_runtime_filename(5)).is_file()
 
 
 class TestEmergencySaver:

@@ -148,3 +148,20 @@ class TestCacheLifecycle:
         recreated_class = get_individual_class(weights)
         assert recreated_class is not first_class
         assert getattr(main_module, class_name, None) is recreated_class
+
+    def test_get_individual_class_heals_missing_main_attribute_on_cache_hit(
+        self,
+    ) -> None:
+        weights = (1.0, -1.0)
+        individual_class = get_individual_class(weights)
+        main_module = sys.modules["__main__"]
+
+        delattr(main_module, individual_class.__name__)
+        assert not hasattr(main_module, individual_class.__name__)
+
+        healed = get_individual_class(weights)
+        assert healed is individual_class
+        assert (
+            getattr(main_module, individual_class.__name__, None)
+            is individual_class
+        )

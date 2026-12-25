@@ -14,6 +14,7 @@ from .fitness import (
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
     get_fitness_class as get_fitness_class,
+    register_fitness_cache_teardown_hook as register_fitness_cache_teardown_hook,
 )
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
@@ -110,6 +111,7 @@ __all__ = [
     "get_individual_class",
     "mut_fuzzy_gaussian",
     "reconstruct_weights",
+    "register_fitness_cache_teardown_hook",
     "run_nsga_evolution",
     "sel_nsga_3",
     "sel_random",

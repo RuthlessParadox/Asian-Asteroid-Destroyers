@@ -1,11 +1,16 @@
+from __future__ import annotations
+
 import math
 import sys
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from typing_extensions import override
 
 from .cache_teardown import clear_dynamic_namespace_cache
 from .weight_codec import get_clean_weight_string
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 DYNAMIC_FITNESS_PREFIX = "DynamicFitness_"
 
@@ -62,6 +67,24 @@ class Fitness:
 
 
 _FITNESS_CLASS_CACHE: dict[tuple[float, ...], type[Fitness]] = {}
+_FITNESS_TEARDOWN_HOOKS: list[Callable[[], None]] = []
+
+
+def register_fitness_cache_teardown_hook(hook: Callable[[], None]) -> None:
+    if hook not in _FITNESS_TEARDOWN_HOOKS:
+        _FITNESS_TEARDOWN_HOOKS.append(hook)
+
+
+def _ensure_main_binding(
+    class_name: str,
+    fitness_class: type[Fitness],
+) -> None:
+    main_module = sys.modules.get("__main__")
+    if main_module is None:
+        return
+    if getattr(main_module, class_name, None) is not fitness_class:
+        setattr(main_module, class_name, fitness_class)
+    fitness_class.__module__ = "__main__"
 
 
 def get_fitness_class(weights: tuple[float, ...]) -> type[Fitness]:
@@ -71,20 +94,20 @@ def get_fitness_class(weights: tuple[float, ...]) -> type[Fitness]:
         raise ValueError(
             "Fitness weights must be finite numbers (e.g., 1.0, -1.0)."
         )
-    if weights in _FITNESS_CLASS_CACHE:
-        return _FITNESS_CLASS_CACHE[weights]
 
     clean_weight_string = get_clean_weight_string(weights)
     class_name = f"{DYNAMIC_FITNESS_PREFIX}{clean_weight_string}"
+
+    cached = _FITNESS_CLASS_CACHE.get(weights)
+    if cached is not None:
+        _ensure_main_binding(class_name, cached)
+        return cached
+
     new_class = cast(
         type[Fitness],
         type(class_name, (Fitness,), {"weights": weights}),
     )
-
-    main_module = sys.modules["__main__"]
-    setattr(main_module, class_name, new_class)
-    new_class.__module__ = "__main__"
-
+    _ensure_main_binding(class_name, new_class)
     _FITNESS_CLASS_CACHE[weights] = new_class
     return new_class
 
@@ -94,4 +117,14 @@ def clear_fitness_cache() -> None:
         dict[tuple[float, ...], type[object]],
         _FITNESS_CLASS_CACHE,
     )
-    clear_dynamic_namespace_cache(generic_cache, DYNAMIC_FITNESS_PREFIX)
+    hooks = list(_FITNESS_TEARDOWN_HOOKS)
+
+    def _run_hooks() -> None:
+        for hook in hooks:
+            hook()
+
+    clear_dynamic_namespace_cache(
+        generic_cache,
+        DYNAMIC_FITNESS_PREFIX,
+        on_clear=_run_hooks,
+    )

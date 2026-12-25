@@ -11,6 +11,7 @@ from asian_asteroid_destroyers.evokit import (
     Fitness,
     clear_fitness_cache,
     get_fitness_class,
+    get_individual_class,
 )
 
 if TYPE_CHECKING:
@@ -247,3 +248,39 @@ class TestGetFitnessClassAndCache:
     def test_clear_fitness_cache_is_safe_when_empty(self) -> None:
         clear_fitness_cache()
         clear_fitness_cache()
+
+    def test_clear_fitness_cache_cascades_to_individual_cache(self) -> None:
+        weights = (1.0, -1.0)
+        individual_class = get_individual_class(weights)
+        fitness_class = individual_class.fitness_type
+        main_module = sys.modules["__main__"]
+
+        assert (
+            getattr(main_module, individual_class.__name__, None)
+            is individual_class
+        )
+        assert (
+            getattr(main_module, fitness_class.__name__, None) is fitness_class
+        )
+
+        clear_fitness_cache()
+
+        assert not hasattr(main_module, individual_class.__name__)
+        assert not hasattr(main_module, fitness_class.__name__)
+        assert get_individual_class(weights) is not individual_class
+
+    def test_get_fitness_class_heals_missing_main_attribute_on_cache_hit(
+        self,
+    ) -> None:
+        weights = (1.0, -1.0)
+        fitness_class = get_fitness_class(weights)
+        main_module = sys.modules["__main__"]
+
+        delattr(main_module, fitness_class.__name__)
+        assert not hasattr(main_module, fitness_class.__name__)
+
+        healed = get_fitness_class(weights)
+        assert healed is fitness_class
+        assert (
+            getattr(main_module, fitness_class.__name__, None) is fitness_class
+        )
