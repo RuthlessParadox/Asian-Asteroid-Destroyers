@@ -10,8 +10,10 @@ from asian_asteroid_destroyers.evokit import (
     DYNAMIC_FITNESS_PREFIX,
     Fitness,
     clear_fitness_cache,
+    clear_fitness_cache_teardown_hooks,
     get_fitness_class,
-    get_individual_class,
+    register_fitness_cache_teardown_hook,
+    unregister_fitness_cache_teardown_hook,
 )
 
 if TYPE_CHECKING:
@@ -23,6 +25,13 @@ def _reset_fitness_cache() -> Iterator[None]:
     clear_fitness_cache()
     yield
     clear_fitness_cache()
+
+
+@pytest.fixture
+def _isolate_teardown_hooks() -> Iterator[None]:
+    clear_fitness_cache_teardown_hooks()
+    yield
+    clear_fitness_cache_teardown_hooks()
 
 
 class TestFitness:
@@ -249,38 +258,142 @@ class TestGetFitnessClassAndCache:
         clear_fitness_cache()
         clear_fitness_cache()
 
-    def test_clear_fitness_cache_cascades_to_individual_cache(self) -> None:
-        weights = (1.0, -1.0)
-        individual_class = get_individual_class(weights)
-        fitness_class = individual_class.fitness_type
-        main_module = sys.modules["__main__"]
-
-        assert (
-            getattr(main_module, individual_class.__name__, None)
-            is individual_class
-        )
-        assert (
-            getattr(main_module, fitness_class.__name__, None) is fitness_class
-        )
-
-        clear_fitness_cache()
-
-        assert not hasattr(main_module, individual_class.__name__)
-        assert not hasattr(main_module, fitness_class.__name__)
-        assert get_individual_class(weights) is not individual_class
-
-    def test_get_fitness_class_heals_missing_main_attribute_on_cache_hit(
+    @pytest.mark.parametrize("mode", ["missing", "replaced"])
+    def test_get_fitness_class_heals_main_attribute_on_cache_hit(
         self,
+        monkeypatch: pytest.MonkeyPatch,
+        mode: str,
     ) -> None:
         weights = (1.0, -1.0)
         fitness_class = get_fitness_class(weights)
         main_module = sys.modules["__main__"]
 
-        delattr(main_module, fitness_class.__name__)
-        assert not hasattr(main_module, fitness_class.__name__)
+        if mode == "missing":
+            delattr(main_module, fitness_class.__name__)
+            assert not hasattr(main_module, fitness_class.__name__)
+        else:
+            monkeypatch.setattr(main_module, fitness_class.__name__, object())
 
         healed = get_fitness_class(weights)
         assert healed is fitness_class
         assert (
             getattr(main_module, fitness_class.__name__, None) is fitness_class
         )
+
+    def test_missing_main_module_is_handled_gracefully(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        weights = (1.0, -1.0)
+        monkeypatch.delitem(sys.modules, "__main__", raising=False)
+
+        fitness_class = get_fitness_class(weights)
+        assert fitness_class.weights == weights
+        assert fitness_class.__module__ == "__main__"
+
+        clear_fitness_cache()
+        assert get_fitness_class(weights) is not fitness_class
+
+
+@pytest.mark.usefixtures("_isolate_teardown_hooks")
+class TestFitnessCacheTeardownHooks:
+    def test_registered_hook_runs_on_clear_fitness_cache(self) -> None:
+        events: list[str] = []
+
+        def hook() -> None:
+            events.append("cleared")
+
+        register_fitness_cache_teardown_hook(hook)
+        _ = get_fitness_class((1.0, -1.0))
+
+        clear_fitness_cache()
+        assert events == ["cleared"]
+
+    def test_duplicate_hook_registration_is_idempotent(self) -> None:
+        calls: int = 0
+
+        def hook() -> None:
+            nonlocal calls
+            calls += 1
+
+        register_fitness_cache_teardown_hook(hook)
+        register_fitness_cache_teardown_hook(hook)
+
+        clear_fitness_cache()
+        assert calls == 1
+
+    def test_multiple_hooks_execute_in_registration_order(self) -> None:
+        order: list[str] = []
+
+        def first() -> None:
+            order.append("first")
+
+        def second() -> None:
+            order.append("second")
+
+        register_fitness_cache_teardown_hook(first)
+        register_fitness_cache_teardown_hook(second)
+
+        clear_fitness_cache()
+        assert order == ["first", "second"]
+
+    def test_unregister_hook_returns_bool_and_stops_execution(self) -> None:
+        calls = 0
+
+        def hook() -> None:
+            nonlocal calls
+            calls += 1
+
+        assert unregister_fitness_cache_teardown_hook(hook) is False
+
+        register_fitness_cache_teardown_hook(hook)
+        assert unregister_fitness_cache_teardown_hook(hook) is True
+        assert unregister_fitness_cache_teardown_hook(hook) is False
+
+        clear_fitness_cache()
+        assert calls == 0
+
+    def test_clear_hooks_removes_all_registered_hooks(self) -> None:
+        calls = 0
+
+        def hook_a() -> None:
+            nonlocal calls
+            calls += 1
+
+        def hook_b() -> None:
+            nonlocal calls
+            calls += 1
+
+        register_fitness_cache_teardown_hook(hook_a)
+        register_fitness_cache_teardown_hook(hook_b)
+
+        clear_fitness_cache_teardown_hooks()
+        clear_fitness_cache()
+
+        assert calls == 0
+
+    def test_failing_hook_propagates_after_fitness_cache_is_cleared(
+        self,
+    ) -> None:
+        weights = (1.0, -1.0)
+        fitness_class = get_fitness_class(weights)
+        class_name = fitness_class.__name__
+        main_module = sys.modules["__main__"]
+        after_calls = 0
+
+        def failing_hook() -> None:
+            raise RuntimeError("teardown boom")
+
+        def after_hook() -> None:
+            nonlocal after_calls
+            after_calls += 1
+
+        register_fitness_cache_teardown_hook(failing_hook)
+        register_fitness_cache_teardown_hook(after_hook)
+
+        with pytest.raises(RuntimeError, match="teardown boom"):
+            clear_fitness_cache()
+
+        assert not hasattr(main_module, class_name)
+        assert after_calls == 0
+        assert get_fitness_class(weights) is not fitness_class

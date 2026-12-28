@@ -13,8 +13,10 @@ from .fitness import (
     DYNAMIC_FITNESS_PREFIX as DYNAMIC_FITNESS_PREFIX,
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
+    clear_fitness_cache_teardown_hooks as clear_fitness_cache_teardown_hooks,
     get_fitness_class as get_fitness_class,
     register_fitness_cache_teardown_hook as register_fitness_cache_teardown_hook,
+    unregister_fitness_cache_teardown_hook as unregister_fitness_cache_teardown_hook,
 )
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
@@ -103,6 +105,7 @@ __all__ = [
     "build_toolbox",
     "clear_dynamic_namespace_cache",
     "clear_fitness_cache",
+    "clear_fitness_cache_teardown_hooks",
     "clear_individual_cache",
     "cx_fuzzy_blend",
     "derive_generation_seed",
@@ -115,4 +118,5 @@ __all__ = [
     "run_nsga_evolution",
     "sel_nsga_3",
     "sel_random",
+    "unregister_fitness_cache_teardown_hook",
 ]

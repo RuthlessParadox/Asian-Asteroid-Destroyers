@@ -75,16 +75,28 @@ def register_fitness_cache_teardown_hook(hook: Callable[[], None]) -> None:
         _FITNESS_TEARDOWN_HOOKS.append(hook)
 
 
+def unregister_fitness_cache_teardown_hook(hook: Callable[[], None]) -> bool:
+    try:
+        _FITNESS_TEARDOWN_HOOKS.remove(hook)
+    except ValueError:
+        return False
+    return True
+
+
+def clear_fitness_cache_teardown_hooks() -> None:
+    _FITNESS_TEARDOWN_HOOKS.clear()
+
+
 def _ensure_main_binding(
     class_name: str,
     fitness_class: type[Fitness],
 ) -> None:
+    fitness_class.__module__ = "__main__"
     main_module = sys.modules.get("__main__")
     if main_module is None:
         return
     if getattr(main_module, class_name, None) is not fitness_class:
         setattr(main_module, class_name, fitness_class)
-    fitness_class.__module__ = "__main__"
 
 
 def get_fitness_class(weights: tuple[float, ...]) -> type[Fitness]:
