@@ -39,12 +39,12 @@ def _ensure_individual_main_binding(
     class_name: str,
     individual_class: type[Individual],
 ) -> None:
+    individual_class.__module__ = "__main__"
     main_module = sys.modules.get("__main__")
     if main_module is None:
         return
     if getattr(main_module, class_name, None) is not individual_class:
         setattr(main_module, class_name, individual_class)
-    individual_class.__module__ = "__main__"
 
 
 def _dynamic_individual_init(

@@ -11,6 +11,7 @@ from asian_asteroid_destroyers.evokit import (
     Fitness,
     clear_fitness_cache,
     clear_fitness_cache_teardown_hooks,
+    clear_individual_cache,
     get_fitness_class,
     register_fitness_cache_teardown_hook,
     unregister_fitness_cache_teardown_hook,
@@ -30,8 +31,11 @@ def _reset_fitness_cache() -> Iterator[None]:
 @pytest.fixture
 def _isolate_teardown_hooks() -> Iterator[None]:
     clear_fitness_cache_teardown_hooks()
-    yield
-    clear_fitness_cache_teardown_hooks()
+    try:
+        yield
+    finally:
+        clear_fitness_cache_teardown_hooks()
+        register_fitness_cache_teardown_hook(clear_individual_cache)
 
 
 class TestFitness:
