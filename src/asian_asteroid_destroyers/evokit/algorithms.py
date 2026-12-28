@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import signal
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Generic, NamedTuple, Protocol, TypeVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 import numpy as np
 from pathos.multiprocessing import ProcessPool
@@ -25,7 +26,8 @@ if TYPE_CHECKING:
 GenomeT = TypeVar("GenomeT")
 
 
-class TrainingResult(NamedTuple, Generic[GenomeT]):
+@dataclass(frozen=True, slots=True)
+class TrainingResult(Generic[GenomeT]):
     final_population: Sequence[Individual[GenomeT]]
     logbook: Logbook | None
     history_logger: HistoryLogger[GenomeT] | None

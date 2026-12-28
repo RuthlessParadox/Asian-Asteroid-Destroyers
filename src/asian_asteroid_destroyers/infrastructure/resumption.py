@@ -3,14 +3,8 @@ from __future__ import annotations
 import gzip
 import importlib
 import pickle
-from typing import (
-    TYPE_CHECKING,
-    Callable,
-    Generic,
-    NamedTuple,
-    TypeGuard,
-    TypeVar,
-)
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Generic, TypeGuard, TypeVar
 
 import numpy as np
 import polars as pl
@@ -47,7 +41,8 @@ if TYPE_CHECKING:
 GenomeT = TypeVar("GenomeT")
 
 
-class ResumptionWorkspace(NamedTuple, Generic[GenomeT]):
+@dataclass(frozen=True, slots=True)
+class ResumptionWorkspace(Generic[GenomeT]):
     algorithm: EvolutionAlgorithm[GenomeT]
     last_generation: int
     pool_epoch: int
