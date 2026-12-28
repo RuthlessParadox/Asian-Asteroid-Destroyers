@@ -13,7 +13,7 @@ from .hall_of_fame import (
     ParetoFront as ParetoFront,
 )
 from .history_logger import HistoryLogger as HistoryLogger
-from .individual import Gene as Gene, Individual as Individual
+from .individual import Individual as Individual
 from .logbook import Logbook as Logbook
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
 from .recorder import Recorder as Recorder
@@ -38,6 +38,7 @@ from .types import (
     CrossoverOperator as CrossoverOperator,
     EvaluationTask as EvaluationTask,
     FitnessEvaluator as FitnessEvaluator,
+    Gene as Gene,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
     MutationOperator as MutationOperator,

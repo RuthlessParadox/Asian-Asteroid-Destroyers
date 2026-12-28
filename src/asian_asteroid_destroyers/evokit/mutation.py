@@ -14,8 +14,8 @@ from asian_asteroid_destroyers.chromosomes import (
 if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
-    from .individual import Gene, Individual
-    from .types import MutationOperator
+    from .individual import Individual
+    from .types import Gene, MutationOperator
 
 
 def mut_fuzzy_gaussian(

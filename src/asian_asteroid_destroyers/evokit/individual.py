@@ -7,7 +7,6 @@ if TYPE_CHECKING:
     from .fitness import Fitness
 
 GenomeT = TypeVar("GenomeT")
-Gene = float
 
 
 @dataclass(slots=True, eq=False)

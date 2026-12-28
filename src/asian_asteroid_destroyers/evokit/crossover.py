@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
-    from .individual import Gene, Individual
-    from .types import CrossoverOperator
+    from .individual import Individual
+    from .types import CrossoverOperator, Gene
 
 
 def cx_fuzzy_blend(

@@ -13,11 +13,12 @@ from typing import (
 )
 
 from .fitness import Fitness
-from .individual import Gene, Individual
+from .individual import Individual
 from .types import (
     CloneMethod,
     CrossoverOperator,
     FitnessEvaluator,
+    Gene,
     IndividualGenerator,
     MapMethod,
     MutationOperator,

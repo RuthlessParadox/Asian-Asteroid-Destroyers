@@ -6,6 +6,8 @@ from .individual import Individual
 GenomeT = TypeVar("GenomeT")
 IndT_co = TypeVar("IndT_co", covariant=True)
 
+Gene = float
+
 IndividualGenerator = Callable[[], Individual[GenomeT]]
 PopulationGenerator = Callable[[int], Sequence[Individual[GenomeT]]]
 CloneMethod = Callable[[Individual[GenomeT]], Individual[GenomeT]]
