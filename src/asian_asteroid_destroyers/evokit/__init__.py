@@ -5,32 +5,15 @@ from .algorithms import (
     TrainingResult as TrainingResult,
     run_nsga_evolution as run_nsga_evolution,
 )
-from .cache_teardown import (
-    clear_dynamic_namespace_cache as clear_dynamic_namespace_cache,
-)
 from .crossover import cx_fuzzy_blend as cx_fuzzy_blend
-from .fitness import (
-    DYNAMIC_FITNESS_PREFIX as DYNAMIC_FITNESS_PREFIX,
-    Fitness as Fitness,
-    clear_fitness_cache as clear_fitness_cache,
-    clear_fitness_cache_teardown_hooks as clear_fitness_cache_teardown_hooks,
-    get_fitness_class as get_fitness_class,
-    register_fitness_cache_teardown_hook as register_fitness_cache_teardown_hook,
-    unregister_fitness_cache_teardown_hook as unregister_fitness_cache_teardown_hook,
-)
+from .fitness import Fitness as Fitness
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
     IndividualSimilarityChecker as IndividualSimilarityChecker,
     ParetoFront as ParetoFront,
 )
 from .history_logger import HistoryLogger as HistoryLogger
-from .individual import (
-    DYNAMIC_INDIVIDUAL_PREFIX as DYNAMIC_INDIVIDUAL_PREFIX,
-    Gene as Gene,
-    Individual as Individual,
-    clear_individual_cache as clear_individual_cache,
-    get_individual_class as get_individual_class,
-)
+from .individual import Gene as Gene, Individual as Individual
 from .logbook import Logbook as Logbook
 from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
 from .recorder import Recorder as Recorder
@@ -58,18 +41,11 @@ from .types import (
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
     MutationOperator as MutationOperator,
-    Population as Population,
     PopulationGenerator as PopulationGenerator,
     SelectionOperator as SelectionOperator,
 )
-from .weight_codec import (
-    get_clean_weight_string as get_clean_weight_string,
-    reconstruct_weights as reconstruct_weights,
-)
 
 __all__ = [
-    "DYNAMIC_FITNESS_PREFIX",
-    "DYNAMIC_INDIVIDUAL_PREFIX",
     "CheckpointCallback",
     "CloneMethod",
     "CrossoverOperator",
@@ -88,7 +64,6 @@ __all__ = [
     "MutationOperator",
     "ParetoFront",
     "PoolRefreshHook",
-    "Population",
     "PopulationGenerator",
     "PopulationMetric",
     "Recorder",
@@ -103,20 +78,10 @@ __all__ = [
     "Toolbox",
     "TrainingResult",
     "build_toolbox",
-    "clear_dynamic_namespace_cache",
-    "clear_fitness_cache",
-    "clear_fitness_cache_teardown_hooks",
-    "clear_individual_cache",
     "cx_fuzzy_blend",
     "derive_generation_seed",
-    "get_clean_weight_string",
-    "get_fitness_class",
-    "get_individual_class",
     "mut_fuzzy_gaussian",
-    "reconstruct_weights",
-    "register_fitness_cache_teardown_hook",
     "run_nsga_evolution",
     "sel_nsga_3",
     "sel_random",
-    "unregister_fitness_cache_teardown_hook",
 ]

@@ -1,42 +1,43 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 import numpy as np
 from typing_extensions import override
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
 
     import numpy.typing as npt
 
     from .individual import Individual
-    from .types import Population
+
+GenomeT = TypeVar("GenomeT")
 
 _CROWDING_EPSILON = 1e-12
 _TIE_EPSILON = 1e-15
 
 
-class IndividualSimilarityChecker(Protocol):
+class IndividualSimilarityChecker(Protocol[GenomeT]):
     def __call__(
         self,
-        individual_1: Individual,
-        individual_2: Individual,
+        individual_1: Individual[GenomeT],
+        individual_2: Individual[GenomeT],
         /,
     ) -> bool: ...
 
 
-class HallOfFame(Protocol):
+class HallOfFame(Protocol[GenomeT]):
     @property
     def max_size(self) -> int | None: ...
 
     @property
-    def items(self) -> Population: ...
+    def items(self) -> Sequence[Individual[GenomeT]]: ...
 
-    def update(self, population: Population) -> None: ...
+    def update(self, population: Sequence[Individual[GenomeT]]) -> None: ...
 
-    def insert(self, individual: Individual) -> None: ...
+    def insert(self, individual: Individual[GenomeT]) -> None: ...
 
     def remove(self, index: int) -> None: ...
 
@@ -44,12 +45,14 @@ class HallOfFame(Protocol):
 
     def __len__(self) -> int: ...
 
-    def __getitem__(self, index: int) -> Individual: ...
+    def __getitem__(self, index: int) -> Individual[GenomeT]: ...
 
-    def __iter__(self) -> Iterator[Individual]: ...
+    def __iter__(self) -> Iterator[Individual[GenomeT]]: ...
 
 
-def _validate_individual_fitness(individual: Individual) -> tuple[float, ...]:
+def _validate_individual_fitness(
+    individual: Individual[GenomeT],
+) -> tuple[float, ...]:
     fitness = individual.fitness
     values = fitness.values
     if not fitness.valid or values is None:
@@ -75,7 +78,7 @@ def _build_min_signs(weights: tuple[float, ...]) -> npt.NDArray[np.float64]:
 
 
 def _extract_minimization_rows(
-    individuals: Iterable[Individual],
+    individuals: Iterable[Individual[GenomeT]],
     expected_weights: tuple[float, ...] | None = None,
     min_signs: npt.NDArray[np.float64] | None = None,
 ) -> tuple[
@@ -144,7 +147,7 @@ def _rows_dominated_by_point(
     )
 
 
-class ParetoFront:
+class ParetoFront(Generic[GenomeT]):
     __slots__: tuple[str, ...] = (
         "_items",
         "_max_size",
@@ -155,9 +158,9 @@ class ParetoFront:
         "_min_signs",
     )
 
-    _items: list[Individual]
+    _items: list[Individual[GenomeT]]
     _max_size: int | None
-    _similar: IndividualSimilarityChecker | None
+    _similar: IndividualSimilarityChecker[GenomeT] | None
     _rng: np.random.Generator
     _min_matrix: npt.NDArray[np.float64]
     _weights: tuple[float, ...] | None
@@ -166,7 +169,7 @@ class ParetoFront:
     def __init__(
         self,
         max_size: int | None = None,
-        similar: IndividualSimilarityChecker | None = None,
+        similar: IndividualSimilarityChecker[GenomeT] | None = None,
         seed: int | np.random.Generator | None = None,
     ) -> None:
         if max_size is not None and max_size <= 0:
@@ -191,7 +194,7 @@ class ParetoFront:
         return self._max_size
 
     @property
-    def items(self) -> Population:
+    def items(self) -> Sequence[Individual[GenomeT]]:
         return tuple(self._items)
 
     def _ensure_weight_state(self, weights: tuple[float, ...]) -> None:
@@ -214,7 +217,7 @@ class ParetoFront:
 
     def _apply_candidate_to_front(
         self,
-        individual: Individual,
+        individual: Individual[GenomeT],
         candidate_min: npt.NDArray[np.float64],
     ) -> bool:
         if self._items:
@@ -249,7 +252,7 @@ class ParetoFront:
             self._min_matrix = np.vstack([self._min_matrix, candidate_row])
         return True
 
-    def update(self, population: Population) -> None:
+    def update(self, population: Sequence[Individual[GenomeT]]) -> None:
         if not population:
             return
 
@@ -271,7 +274,7 @@ class ParetoFront:
         if any_added and self._max_size is not None:
             self._prune_to_max_size()
 
-    def insert(self, individual: Individual) -> None:
+    def insert(self, individual: Individual[GenomeT]) -> None:
         candidate_values = _validate_individual_fitness(individual)
         candidate_min = self._to_min_vector(
             candidate_values,
@@ -358,10 +361,10 @@ class ParetoFront:
     def __len__(self) -> int:
         return len(self._items)
 
-    def __getitem__(self, index: int) -> Individual:
+    def __getitem__(self, index: int) -> Individual[GenomeT]:
         return self._items[index]
 
-    def __iter__(self) -> Iterator[Individual]:
+    def __iter__(self) -> Iterator[Individual[GenomeT]]:
         return iter(self._items)
 
     @override
