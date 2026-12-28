@@ -44,7 +44,6 @@ from .runtime_checkpoints import (
     iter_periodic_runtime_files as iter_periodic_runtime_files,
     parse_periodic_runtime_generation as parse_periodic_runtime_generation,
 )
-from .unpickling import MainHydratingUnpickler as MainHydratingUnpickler
 
 __all__ = [
     "CANONICAL_NON_NEGATIVE_INT_PATTERN",
@@ -62,7 +61,6 @@ __all__ = [
     "CachedOpponentPoolLoader",
     "CheckpointPayload",
     "EmergencySaver",
-    "MainHydratingUnpickler",
     "PersistableRecorder",
     "RecorderArtifactSpec",
     "RecorderSlot",

@@ -2,12 +2,21 @@ from __future__ import annotations
 
 import gzip
 import importlib
-from typing import TYPE_CHECKING, Callable, NamedTuple, TypeGuard
+import pickle
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generic,
+    NamedTuple,
+    TypeGuard,
+    TypeVar,
+)
 
 import numpy as np
 import polars as pl
 
 from asian_asteroid_destroyers.evokit import (
+    Gene,
     HistoryLogger,
     Logbook,
     TimeSaver,
@@ -22,7 +31,6 @@ from .runtime_checkpoints import (
     iter_periodic_runtime_files,
     parse_periodic_runtime_generation,
 )
-from .unpickling import MainHydratingUnpickler
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,42 +44,47 @@ if TYPE_CHECKING:
         RecorderSlot,
     )
 
+GenomeT = TypeVar("GenomeT")
 
-class ResumptionWorkspace(NamedTuple):
-    algorithm: EvolutionAlgorithm
+
+class ResumptionWorkspace(NamedTuple, Generic[GenomeT]):
+    algorithm: EvolutionAlgorithm[GenomeT]
     last_generation: int
     pool_epoch: int
-    saved_state: TrainingResult
+    saved_state: TrainingResult[GenomeT]
     rng: np.random.Generator
     master_seed: int
 
 
-_RECORDER_FACTORIES: dict[RecorderSlot, Callable[[], PersistableRecorder]] = {
+_RECORDER_FACTORIES: dict[
+    RecorderSlot,
+    Callable[[], PersistableRecorder[list[Gene]]],
+] = {
     "logbook": Logbook,
-    "history_logger": HistoryLogger,
+    "history_logger": HistoryLogger[list[Gene]],
     "time_saver": TimeSaver,
 }
 
 
 def _is_logbook(
-    recorder: PersistableRecorder | None,
+    recorder: PersistableRecorder[GenomeT] | None,
 ) -> TypeGuard[Logbook | None]:
     return recorder is None or isinstance(recorder, Logbook)
 
 
 def _is_history_logger(
-    recorder: PersistableRecorder | None,
-) -> TypeGuard[HistoryLogger | None]:
+    recorder: PersistableRecorder[GenomeT] | None,
+) -> TypeGuard[HistoryLogger[GenomeT] | None]:
     return recorder is None or isinstance(recorder, HistoryLogger)
 
 
 def _is_time_saver(
-    recorder: PersistableRecorder | None,
+    recorder: PersistableRecorder[GenomeT] | None,
 ) -> TypeGuard[TimeSaver | None]:
     return recorder is None or isinstance(recorder, TimeSaver)
 
 
-def _load_algorithm(path_str: str) -> EvolutionAlgorithm:
+def _load_algorithm(path_str: str) -> EvolutionAlgorithm[GenomeT]:
     try:
         module_path, function_name = path_str.rsplit(".", 1)
         module = importlib.import_module(module_path)
@@ -105,8 +118,8 @@ def _resolve_checkpoint_path(experiment_directory: Path) -> Path:
 
 def _hydrate_single_recorder(
     artifact_path: Path,
-    factory: Callable[[], PersistableRecorder],
-) -> PersistableRecorder | None:
+    factory: Callable[[], PersistableRecorder[GenomeT]],
+) -> PersistableRecorder[GenomeT] | None:
     if not artifact_path.exists():
         return None
 
@@ -124,8 +137,12 @@ def _hydrate_recorders(
     experiment_directory: Path,
     mode: ArtifactMode,
     generation: int | None,
-) -> tuple[Logbook | None, HistoryLogger | None, TimeSaver | None]:
-    hydrated: dict[RecorderSlot, PersistableRecorder | None] = {}
+) -> tuple[
+    Logbook | None,
+    HistoryLogger[list[Gene]] | None,
+    TimeSaver | None,
+]:
+    hydrated: dict[RecorderSlot, PersistableRecorder[list[Gene]] | None] = {}
     for spec in RECORDER_ARTIFACTS:
         artifact_path = spec.path(
             experiment_directory,
@@ -153,16 +170,18 @@ def _hydrate_recorders(
 
 def load_resumption_workspace(
     experiment_directory: Path,
-) -> ResumptionWorkspace:
+) -> ResumptionWorkspace[list[Gene]]:
     target_checkpoint = _resolve_checkpoint_path(experiment_directory)
 
     print(f"Reading simulation workspace metadata: {target_checkpoint.name}")
     with gzip.open(target_checkpoint, "rb") as file:
-        payload: CheckpointPayload = (  # pyright: ignore[reportAny]
-            MainHydratingUnpickler(file).load()
+        payload: CheckpointPayload[list[Gene]] = (  # pyright: ignore[reportAny]
+            pickle.load(file)
         )
 
-    algorithm = _load_algorithm(payload["algorithm_path"])
+    algorithm: EvolutionAlgorithm[list[Gene]] = _load_algorithm(
+        payload["algorithm_path"]
+    )
     last_generation = payload["generation"]
     pool_epoch = payload["pool_epoch"]
 
@@ -184,7 +203,7 @@ def load_resumption_workspace(
         generation=generation_arg,
     )
 
-    hydrated_state = TrainingResult(
+    hydrated_state: TrainingResult[list[Gene]] = TrainingResult(
         final_population=payload["final_population"],
         logbook=rebuilt_logbook,
         history_logger=rebuilt_history,

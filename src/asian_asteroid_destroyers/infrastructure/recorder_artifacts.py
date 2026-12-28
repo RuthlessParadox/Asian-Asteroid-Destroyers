@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 from asian_asteroid_destroyers.evokit import HistoryLogger, Logbook, TimeSaver
 
@@ -10,9 +10,11 @@ if TYPE_CHECKING:
 
     from asian_asteroid_destroyers.evokit import TrainingResult
 
+GenomeT = TypeVar("GenomeT")
+
 ArtifactMode = Literal["periodic", "emergency", "final"]
 RecorderSlot = Literal["logbook", "history_logger", "time_saver"]
-PersistableRecorder = Logbook | HistoryLogger | TimeSaver
+PersistableRecorder = Logbook | HistoryLogger[GenomeT] | TimeSaver
 
 
 @dataclass(frozen=True)
@@ -67,9 +69,9 @@ RECORDER_ARTIFACTS: tuple[RecorderArtifactSpec, ...] = (
 
 
 def _get_recorder_from_result(
-    result: TrainingResult,
+    result: TrainingResult[GenomeT],
     slot: RecorderSlot,
-) -> PersistableRecorder | None:
+) -> Logbook | HistoryLogger[GenomeT] | TimeSaver | None:
     match slot:
         case "logbook":
             return result.logbook
@@ -80,9 +82,11 @@ def _get_recorder_from_result(
 
 
 def iter_active_recorders(
-    result: TrainingResult,
-) -> list[tuple[RecorderArtifactSpec, PersistableRecorder]]:
-    active: list[tuple[RecorderArtifactSpec, PersistableRecorder]] = []
+    result: TrainingResult[GenomeT],
+) -> list[tuple[RecorderArtifactSpec, PersistableRecorder[GenomeT]]]:
+    active: list[
+        tuple[RecorderArtifactSpec, PersistableRecorder[GenomeT]]
+    ] = []
     for spec in RECORDER_ARTIFACTS:
         recorder = _get_recorder_from_result(result, spec.slot)
         if recorder is not None:
