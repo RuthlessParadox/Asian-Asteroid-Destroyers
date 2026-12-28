@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 import polars as pl
@@ -50,7 +51,7 @@ class HistoryLogger(
                 {
                     "rank": rank,
                     "fitness": fitness_values,
-                    "genome": individual.genome,
+                    "genome": copy.deepcopy(individual.genome),
                 }
             )
 
