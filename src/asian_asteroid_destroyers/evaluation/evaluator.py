@@ -22,7 +22,11 @@ if TYPE_CHECKING:
     from kesslergame import KesslerController
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
-    from asian_asteroid_destroyers.evokit import EvaluationTask
+    from asian_asteroid_destroyers.evokit import (
+        EvaluationTask,
+        Gene,
+        Individual,
+    )
     from asian_asteroid_destroyers.game_settings import KesslerGameSettings
     from asian_asteroid_destroyers.scenarios import ScenarioSuiteSchema
 
@@ -60,7 +64,7 @@ class FuzzyFitnessEvaluator:
 
     def evaluate_task(
         self,
-        task: EvaluationTask,
+        task: EvaluationTask[Individual[list[Gene]]],
     ) -> tuple[float, ...]:
         opponent_pool = self._pool_loader.load(task.pool_epoch)
         if not opponent_pool:
@@ -69,7 +73,7 @@ class FuzzyFitnessEvaluator:
             )
 
         chromosome = hydrate_chromosome_blueprint(
-            task.individual[:],
+            task.individual.genome,
             self._template,
         )
 
