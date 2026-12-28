@@ -6,17 +6,16 @@ import polars as pl
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
     Individual,
     Statistics,
-    get_fitness_class,
-    get_individual_class,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from asian_asteroid_destroyers.evokit import (
-        Population,
         PopulationMetric,
         StatReducerName,
         StatScalar,
@@ -26,12 +25,11 @@ if TYPE_CHECKING:
 def _make_individual(
     weights: tuple[float, ...],
     values: tuple[float, ...] | None,
-) -> Individual:
-    individual_class = get_individual_class(weights)
-    individual = individual_class()
-    if values is not None:
-        individual.fitness.values = values
-    return individual
+) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=[],
+        fitness=Fitness(weights=weights, values=values),
+    )
 
 
 def _build_statistics(
@@ -40,16 +38,16 @@ def _build_statistics(
     objective_indices: Sequence[int] | None = None,
     reducers: Sequence[StatReducerName] | None = None,
     weight_aligned: bool = False,
-    extra_metrics: Mapping[str, PopulationMetric] | None = None,
-) -> Statistics:
+    extra_metrics: Mapping[str, PopulationMetric[list[Gene]]] | None = None,
+) -> Statistics[list[Gene]]:
     if reducers is None:
-        return Statistics(
+        return Statistics[list[Gene]](
             objective_names=objective_names,
             objective_indices=objective_indices,
             weight_aligned=weight_aligned,
             extra_metrics=extra_metrics,
         )
-    return Statistics(
+    return Statistics[list[Gene]](
         objective_names=objective_names,
         objective_indices=objective_indices,
         reducers=reducers,
@@ -59,7 +57,7 @@ def _build_statistics(
 
 
 def test_init_defaults() -> None:
-    stats = Statistics()
+    stats = Statistics[list[Gene]]()
 
     assert stats.polars_schema() == {
         "generation": pl.Int64(),
@@ -72,7 +70,7 @@ def test_init_defaults() -> None:
 
 
 def test_init_objective_indices_only_generates_default_names() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_indices=(2, 0),
         reducers=("mean", "max"),
     )
@@ -87,7 +85,7 @@ def test_init_objective_indices_only_generates_default_names() -> None:
 
 
 def test_init_objective_names_only_uses_positional_indices() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("accuracy", "parsimony"),
         reducers=("min",),
     )
@@ -105,7 +103,7 @@ def test_init_objective_names_only_uses_positional_indices() -> None:
 
 
 def test_init_matching_indices_and_names() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_indices=(1, 0),
         objective_names=("second", "first"),
         reducers=("mean",),
@@ -124,17 +122,17 @@ def test_init_matching_indices_and_names() -> None:
 
 
 def test_schema_with_empty_reducers_and_extra_metrics() -> None:
-    def population_size(population_: Population) -> int:
+    def population_size(population_: Sequence[Individual[list[Gene]]]) -> int:
         return len(population_)
 
-    def has_elite(population_: Population) -> bool:
+    def has_elite(population_: Sequence[Individual[list[Gene]]]) -> bool:
         for individual in population_:
             values = individual.fitness.values
             if values is not None and values[0] > 9.0:
                 return True
         return False
 
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("score",),
         reducers=(),
         extra_metrics={
@@ -162,7 +160,7 @@ def test_schema_with_empty_reducers_and_extra_metrics() -> None:
 
 
 def test_polars_schema_aligns_with_compiled_dataframe() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("score",),
         reducers=("mean", "max"),
         extra_metrics={"count": lambda pop: len(pop)},
@@ -236,7 +234,7 @@ def test_polars_schema_aligns_with_compiled_dataframe() -> None:
     ],
 )
 def test_init_validation_errors(
-    builder: Callable[[], Statistics],
+    builder: Callable[[], Statistics[list[Gene]]],
     expected_error: type[Exception],
     expected_message: str,
 ) -> None:
@@ -245,7 +243,7 @@ def test_init_validation_errors(
 
 
 def test_compile_all_default_reducers_odd_and_even_populations() -> None:
-    stats = Statistics(objective_names=("fitness",))
+    stats = Statistics[list[Gene]](objective_names=("fitness",))
 
     odd_population = (
         _make_individual((1.0,), (2.0,)),
@@ -274,7 +272,7 @@ def test_compile_all_default_reducers_odd_and_even_populations() -> None:
 
 
 def test_compile_single_individual_has_zero_std() -> None:
-    stats = Statistics(objective_names=("objective",))
+    stats = Statistics[list[Gene]](objective_names=("objective",))
     population = (_make_individual((1.0,), (-3.5,)),)
 
     row = stats.compile(population)
@@ -291,7 +289,7 @@ def test_compile_single_individual_has_zero_std() -> None:
 def test_compile_weight_aligned_flips_negative_weights_without_scaling() -> (
     None
 ):
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("maximize_me", "minimize_me", "scaled_position"),
         reducers=("min", "max", "mean"),
         weight_aligned=True,
@@ -318,7 +316,7 @@ def test_compile_weight_aligned_flips_negative_weights_without_scaling() -> (
 
 
 def test_compile_weight_aligned_with_reordered_and_subset_indices() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_indices=(1, 0),
         objective_names=("minimized_slot", "maximized_slot"),
         reducers=("min", "max"),
@@ -339,7 +337,7 @@ def test_compile_weight_aligned_with_reordered_and_subset_indices() -> None:
 
 
 def test_compile_unaligned_preserves_raw_signs() -> None:
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("raw_objective",),
         reducers=("min", "max"),
         weight_aligned=False,
@@ -356,7 +354,10 @@ def test_compile_unaligned_preserves_raw_signs() -> None:
 
 
 def test_compile_does_not_mutate_population_or_fitness() -> None:
-    stats = Statistics(objective_names=("a", "b"), weight_aligned=True)
+    stats = Statistics[list[Gene]](
+        objective_names=("a", "b"),
+        weight_aligned=True,
+    )
     individual_0 = _make_individual((1.0, -1.0), (4.0, 2.0))
     individual_1 = _make_individual((1.0, -1.0), (8.0, 6.0))
     population = (individual_0, individual_1)
@@ -371,10 +372,12 @@ def test_compile_does_not_mutate_population_or_fitness() -> None:
 
 
 def test_compile_extra_metrics_scalar_types() -> None:
-    def count_label(population_: Population) -> StatScalar:
+    def count_label(
+        population_: Sequence[Individual[list[Gene]]],
+    ) -> StatScalar:
         return len(population_) * 10
 
-    stats = Statistics(
+    stats = Statistics[list[Gene]](
         objective_names=("objective",),
         reducers=("mean",),
         extra_metrics={"scaled_count": count_label},
@@ -391,7 +394,7 @@ def test_compile_extra_metrics_scalar_types() -> None:
 
 
 def test_compile_empty_population_raises() -> None:
-    stats = Statistics()
+    stats = Statistics[list[Gene]]()
 
     with pytest.raises(
         ValueError,
@@ -401,7 +404,7 @@ def test_compile_empty_population_raises() -> None:
 
 
 def test_compile_uninitialized_or_invalidated_fitness_raises() -> None:
-    stats = Statistics()
+    stats = Statistics[list[Gene]]()
 
     uninitialized = _make_individual((1.0,), None)
     with pytest.raises(ValueError, match="without valid fitness values"):
@@ -414,7 +417,7 @@ def test_compile_uninitialized_or_invalidated_fitness_raises() -> None:
 
 
 def test_compile_objective_index_out_of_bounds_raises() -> None:
-    stats = Statistics(objective_indices=(2,))
+    stats = Statistics[list[Gene]](objective_indices=(2,))
     population = (_make_individual((1.0, 1.0), (1.0, 2.0)),)
 
     with pytest.raises(IndexError, match="Objective index 2 is out of bounds"):
@@ -422,10 +425,14 @@ def test_compile_objective_index_out_of_bounds_raises() -> None:
 
 
 def test_compile_weight_aligned_zero_weight_raises() -> None:
-    stats = Statistics(objective_names=("obj",), weight_aligned=True)
-    fitness_class = get_fitness_class((0.0, 1.0))
-    individual = Individual()
-    individual.fitness = fitness_class((5.0, 2.0))
+    stats = Statistics[list[Gene]](
+        objective_names=("obj",),
+        weight_aligned=True,
+    )
+    individual = Individual[list[Gene]](
+        genome=[],
+        fitness=Fitness(weights=(0.0, 1.0), values=(5.0, 2.0)),
+    )
 
     with pytest.raises(ValueError, match="non-zero fitness weights"):
         _ = stats.compile((individual,))

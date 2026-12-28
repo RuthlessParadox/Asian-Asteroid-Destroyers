@@ -7,7 +7,9 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from asian_asteroid_destroyers.evokit import (
-    get_individual_class,
+    Fitness,
+    Gene,
+    Individual,
     sel_nsga_3,
     sel_random,
 )
@@ -15,25 +17,29 @@ from asian_asteroid_destroyers.evokit import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from asian_asteroid_destroyers.evokit import Individual
+    from asian_asteroid_destroyers.evokit import SelectionOperator
 
 
 def _make_population(
     weights: tuple[float, ...],
     fitness_values: Sequence[tuple[float, ...]],
-) -> list[Individual]:
-    individual_class = get_individual_class(weights)
-    population: list[Individual] = []
-    for index, values in enumerate(fitness_values):
-        individual = individual_class([float(index)])
-        individual.fitness.values = values
-        population.append(individual)
-    return population
+) -> list[Individual[list[Gene]]]:
+    return [
+        Individual[list[Gene]](
+            genome=[float(index)],
+            fitness=Fitness(weights=weights, values=values),
+        )
+        for index, values in enumerate(fitness_values)
+    ]
 
 
-def _make_unvalidated_individual(weights: tuple[float, ...]) -> Individual:
-    individual_class = get_individual_class(weights)
-    return individual_class([0.0])
+def _make_unvalidated_individual(
+    weights: tuple[float, ...],
+) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=[0.0],
+        fitness=Fitness(weights=weights),
+    )
 
 
 @pytest.mark.parametrize(
@@ -194,7 +200,11 @@ def test_sel_nsga_3_invalid_constructor_args_raise_value_error(
 
 
 def test_sel_nsga_3_population_and_k_validation() -> None:
-    selector = sel_nsga_3(objective_count=2, subdivisions=3, seed=1)
+    selector: SelectionOperator[list[Gene]] = sel_nsga_3(
+        objective_count=2,
+        subdivisions=3,
+        seed=1,
+    )
     population = _make_population((1.0, 1.0), [(1.0, 2.0), (2.0, 1.0)])
 
     with pytest.raises(ValueError):
@@ -474,8 +484,8 @@ def test_sel_nsga_3_reproducible_with_same_seed() -> None:
         3,
     )
 
-    assert [float(individual[0]) for individual in first] == [
-        float(individual[0]) for individual in second
+    assert [float(individual.genome[0]) for individual in first] == [
+        float(individual.genome[0]) for individual in second
     ]
 
 

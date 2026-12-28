@@ -7,22 +7,23 @@ import pytest
 
 from asian_asteroid_destroyers.evokit import (
     Fitness,
+    Gene,
     HistoryLogger,
+    Individual,
     Logbook,
     ParetoFront,
     Statistics,
     Timer,
     TimeSaver,
     build_toolbox,
-    get_individual_class,
     run_nsga_evolution,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from asian_asteroid_destroyers.evokit import (
         EvaluationTask,
-        Individual,
-        Population,
         Toolbox,
         TrainingResult,
     )
@@ -40,62 +41,77 @@ def _seed_scalar(evaluation_seed: int | object) -> float:
 
 
 def _sum_and_negate_spread_evaluator(
-    task: EvaluationTask,
+    task: EvaluationTask[Individual[list[Gene]]],
 ) -> tuple[float, float]:
     individual = task.individual
-    total = float(sum(individual))
-    spread = -float(max(individual) - min(individual)) if individual else 0.0
+    total = sum(individual.genome)
+    spread = (
+        -max(individual.genome) - min(individual.genome) if individual else 0.0
+    )
     return total, spread
 
 
 def _seed_and_epoch_recording_evaluator(
-    task: EvaluationTask,
+    task: EvaluationTask[Individual[list[Gene]]],
 ) -> tuple[float, float]:
     seed_value = _seed_scalar(task.evaluation_seed) % 1_000_000.0
     epoch_value = float(task.pool_epoch)
-    base = float(sum(task.individual))
+    base = sum(task.individual.genome)
     return base + seed_value * 1e-6 + epoch_value * 100.0, -base
 
 
 def _pair_average_mate(
-    parent_1: Individual,
-    parent_2: Individual,
-) -> tuple[Individual, Individual]:
-    individual_class = get_individual_class(parent_1.fitness.weights)
-    child_1 = individual_class(
-        (a + b) * 0.5 for a, b in zip(parent_1, parent_2)
+    parent_1: Individual[list[Gene]],
+    parent_2: Individual[list[Gene]],
+) -> tuple[Individual[list[Gene]], Individual[list[Gene]]]:
+    child_1 = Individual[list[Gene]](
+        genome=list(
+            (a + b) * 0.5 for a, b in zip(parent_1.genome, parent_2.genome)
+        ),
+        fitness=Fitness(weights=parent_1.fitness.weights),
     )
-    child_2 = individual_class(
-        (a * 0.5) + (b * 0.5) for a, b in zip(parent_1, parent_2)
+    child_2 = Individual[list[Gene]](
+        genome=list(
+            (a * 0.5) + (b * 0.5)
+            for a, b in zip(parent_1.genome, parent_2.genome)
+        ),
+        fitness=Fitness(weights=parent_1.fitness.weights),
     )
     return child_1, child_2
 
 
 def _increment_first_gene_mutate(
-    individual: Individual,
-) -> tuple[Individual]:
-    individual_class = get_individual_class(individual.fitness.weights)
-    mutated = individual_class(individual)
-    if mutated:
-        mutated[0] = mutated[0] + 0.25
+    individual: Individual[list[Gene]],
+) -> tuple[Individual[list[Gene]]]:
+    mutated = Individual[list[Gene]](
+        genome=list(individual.genome),
+        fitness=Fitness(weights=individual.fitness.weights),
+    )
+    mutated_genome = mutated.genome
+    if mutated_genome:
+        mutated_genome[0] = mutated_genome[0] + 0.25
     else:
-        mutated.append(0.25)
+        mutated_genome.append(0.25)
     return (mutated,)
 
 
 def _truncate_parents(
-    population: Population,
+    population: Sequence[Individual[list[Gene]]],
     count: int,
-) -> list[Individual]:
-    output: list[Individual] = []
+) -> list[Individual[list[Gene]]]:
+    output: list[Individual[list[Gene]]] = []
     for i in range(count):
         source = population[i % len(population)]
-        individual_class = get_individual_class(source.fitness.weights)
-        output.append(individual_class(source))
+        output.append(
+            Individual[list[Gene]](
+                genome=list(source.genome),
+                fitness=Fitness(weights=source.fitness.weights),
+            )
+        )
     return output
 
 
-def _first_objective_key(individual: Individual) -> float:
+def _first_objective_key(individual: Individual[list[Gene]]) -> float:
     values = individual.fitness.values
     if individual.fitness.valid and values is not None:
         return float(values[0])
@@ -103,21 +119,23 @@ def _first_objective_key(individual: Individual) -> float:
 
 
 def _select_top_by_first_objective(
-    population: Population,
+    population: Sequence[Individual[list[Gene]]],
     count: int,
-) -> list[Individual]:
+) -> list[Individual[list[Gene]]]:
     ranked = sorted(
         population,
         key=_first_objective_key,
         reverse=True,
     )
-    output: list[Individual] = []
+    output: list[Individual[list[Gene]]] = []
     for individual in ranked[:count]:
-        individual_class = get_individual_class(individual.fitness.weights)
-        copy_individual = individual_class(individual)
-        values = individual.fitness.values
-        if individual.fitness.valid and values is not None:
-            copy_individual.fitness.values = values
+        copy_individual = Individual[list[Gene]](
+            genome=list(individual.genome),
+            fitness=Fitness(
+                weights=individual.fitness.weights,
+                values=individual.fitness.values,
+            ),
+        )
         output.append(copy_individual)
     return output
 
@@ -127,16 +145,18 @@ def _make_toolbox(
     gene_size: int = 3,
     weights: tuple[float, ...] = _WEIGHTS_2D,
     use_seed_and_epoch_evaluator: bool = False,
-) -> Toolbox:
+) -> Toolbox[list[Gene]]:
     evaluator_function = (
         _seed_and_epoch_recording_evaluator
         if use_seed_and_epoch_evaluator
         else _sum_and_negate_spread_evaluator
     )
-    individual_class = get_individual_class(weights)
 
-    def _make_individual() -> Individual:
-        return individual_class(float(i + 1) * 0.1 for i in range(gene_size))
+    def _make_individual() -> Individual[list[Gene]]:
+        return Individual[list[Gene]](
+            genome=list(float(i + 1) * 0.1 for i in range(gene_size)),
+            fitness=Fitness(weights=weights),
+        )
 
     return build_toolbox(
         evaluation_function=evaluator_function,
@@ -253,7 +273,9 @@ def test_invalid_start_generation_and_initial_population_raise_value_error() -> 
 
 def test_zero_generations_evaluates_initial_population_only() -> None:
     toolbox = _make_toolbox()
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
 
     result = run_nsga_evolution(
@@ -296,15 +318,17 @@ def test_start_generation_past_generations_is_noop_resume() -> None:
     )
 
     assert len(result.final_population) == 3
-    assert [tuple(individual) for individual in result.final_population] == [
-        tuple(individual) for individual in existing_population
-    ]
+    assert [
+        tuple(individual.genome) for individual in result.final_population
+    ] == [tuple(individual.genome) for individual in existing_population]
     assert logbook.dataframe.height == 0
 
 
 def test_mid_point_resume_skips_generation_zero_recording() -> None:
     toolbox = _make_toolbox()
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
     resumed_population = toolbox.population(4)
     for individual in resumed_population:
@@ -330,7 +354,9 @@ def test_mid_point_resume_skips_generation_zero_recording() -> None:
 
 
 def test_midpoint_resume_preserves_and_advances_pool_epoch() -> None:
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
     toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
     resumed_population = toolbox.population(2)
@@ -341,7 +367,7 @@ def test_midpoint_resume_preserves_and_advances_pool_epoch() -> None:
 
     def _on_checkpoint(
         generation: int,
-        result_: TrainingResult,
+        result_: TrainingResult[list[Gene]],
         pool_epoch: int,
     ) -> None:
         _ = result_
@@ -349,7 +375,7 @@ def test_midpoint_resume_preserves_and_advances_pool_epoch() -> None:
 
     def _refresh_hook(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         _ = (population, hall_of_fame)
@@ -413,7 +439,7 @@ def test_initial_population_preserves_already_valid_fitness() -> None:
 def test_zero_probabilities_leave_genes_unchanged() -> None:
     toolbox = _make_toolbox(gene_size=2)
     seed_population = toolbox.population(2)
-    before = [list(individual) for individual in seed_population]
+    before = [list(individual.genome) for individual in seed_population]
 
     result = run_nsga_evolution(
         toolbox,
@@ -427,20 +453,31 @@ def test_zero_probabilities_leave_genes_unchanged() -> None:
         initial_population=seed_population,
     )
 
-    after = [list(individual) for individual in result.final_population]
+    after = [list(individual.genome) for individual in result.final_population]
     assert after == before
 
 
 def test_full_probabilities_transform_genes_and_odd_offspring_tail() -> None:
-    individual_class = get_individual_class(_WEIGHTS_2D)
     initial_population = [
-        individual_class([0.2, 0.4]),
-        individual_class([0.5, 0.6]),
-        individual_class([0.4, 0.5]),
+        Individual[list[Gene]](
+            genome=[0.2, 0.4],
+            fitness=Fitness(weights=_WEIGHTS_2D),
+        ),
+        Individual[list[Gene]](
+            genome=[0.5, 0.6],
+            fitness=Fitness(weights=_WEIGHTS_2D),
+        ),
+        Individual[list[Gene]](
+            genome=[0.4, 0.5],
+            fitness=Fitness(weights=_WEIGHTS_2D),
+        ),
     ]
 
-    def _make_individual() -> Individual:
-        return individual_class([0.0, 0.0])
+    def _make_individual() -> Individual[list[Gene]]:
+        return Individual[list[Gene]](
+            genome=[0.0, 0.0],
+            fitness=Fitness(weights=_WEIGHTS_2D),
+        )
 
     toolbox = build_toolbox(
         evaluation_function=_sum_and_negate_spread_evaluator,
@@ -464,7 +501,9 @@ def test_full_probabilities_transform_genes_and_odd_offspring_tail() -> None:
         initial_population=initial_population,
     )
 
-    top_genes = [list(individual) for individual in result.final_population]
+    top_genes = [
+        list(individual.genome) for individual in result.final_population
+    ]
     assert len(top_genes) == 3
     assert any(genes == pytest.approx([0.6, 0.5]) for genes in top_genes)
     assert any(genes == pytest.approx([0.65, 0.5]) for genes in top_genes)
@@ -476,16 +515,17 @@ def test_survivor_selection_receives_combined_population_and_offspring() -> (
     seen_candidate_counts: list[int] = []
 
     def _recording_survivor_select(
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         count: int,
-    ) -> list[Individual]:
+    ) -> list[Individual[list[Gene]]]:
         seen_candidate_counts.append(len(population))
         return _select_top_by_first_objective(population, count)
 
-    individual_class = get_individual_class(_WEIGHTS_2D)
-
-    def _make_individual() -> Individual:
-        return individual_class([0.2, 0.4])
+    def _make_individual() -> Individual[list[Gene]]:
+        return Individual[list[Gene]](
+            genome=[0.2, 0.4],
+            fitness=Fitness(weights=_WEIGHTS_2D),
+        )
 
     toolbox = build_toolbox(
         evaluation_function=_sum_and_negate_spread_evaluator,
@@ -540,8 +580,12 @@ def test_deterministic_with_same_seed_and_master_seed() -> None:
         initial_pool_epoch=2,
     )
 
-    genes_a = [list(individual) for individual in result_a.final_population]
-    genes_b = [list(individual) for individual in result_b.final_population]
+    genes_a = [
+        list(individual.genome) for individual in result_a.final_population
+    ]
+    genes_b = [
+        list(individual.genome) for individual in result_b.final_population
+    ]
     fitnesses_a = [
         individual.fitness.values for individual in result_a.final_population
     ]
@@ -588,7 +632,9 @@ def test_different_master_seed_changes_evaluated_fitness() -> None:
 
 
 def test_evaluation_task_receives_initial_pool_epoch_and_seed() -> None:
-    def _epoch_and_seed_evaluator(task: EvaluationTask) -> tuple[float, float]:
+    def _epoch_and_seed_evaluator(
+        task: EvaluationTask[Individual[list[Gene]]],
+    ) -> tuple[float, float]:
         seed_value = _seed_scalar(task.evaluation_seed)
         base_total, base_spread = _sum_and_negate_spread_evaluator(task)
         return (
@@ -596,13 +642,19 @@ def test_evaluation_task_receives_initial_pool_epoch_and_seed() -> None:
             base_spread - (seed_value * 1e-6),
         )
 
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
-    individual_class = get_individual_class(_WEIGHTS_2D)
     toolbox = build_toolbox(
         evaluation_function=_epoch_and_seed_evaluator,
         weights=_WEIGHTS_2D,
-        individual_factory=lambda: individual_class([0.2, 0.4]),
+        individual_factory=(
+            lambda: Individual[list[Gene]](
+                genome=[0.2, 0.4],
+                fitness=Fitness(weights=_WEIGHTS_2D),
+            )
+        ),
         mate_operator=_pair_average_mate,
         mutate_operator=_increment_first_gene_mutate,
         select_parents_operator=_truncate_parents,
@@ -645,9 +697,11 @@ def test_evaluation_task_receives_initial_pool_epoch_and_seed() -> None:
 def test_refresh_pool_epoch_advances_epoch_and_forces_survivor_reeval() -> (
     None
 ):
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
-    hof = ParetoFront()
+    hof = ParetoFront[list[Gene]]()
     toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
 
     hook_calls: list[tuple[int, int, bool]] = []
@@ -655,7 +709,7 @@ def test_refresh_pool_epoch_advances_epoch_and_forces_survivor_reeval() -> (
 
     def _refresh_hook(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         nonlocal current_epoch
@@ -710,7 +764,7 @@ def test_refresh_pool_epoch_unchanged_epoch_still_forces_survivor_reeval() -> (
 
     def _refresh_same_epoch(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         _ = (generation, population, hall_of_fame)
@@ -749,7 +803,7 @@ def test_refresh_pool_epoch_advances_epoch_without_forcing_survivor_reeval() -> 
 
     def _on_checkpoint(
         generation: int,
-        result_: TrainingResult,
+        result_: TrainingResult[list[Gene]],
         pool_epoch: int,
     ) -> None:
         _ = result_
@@ -757,7 +811,7 @@ def test_refresh_pool_epoch_advances_epoch_without_forcing_survivor_reeval() -> 
 
     def _epoch_only_refresh(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         _ = (generation, population)
@@ -788,13 +842,15 @@ def test_refresh_pool_epoch_advances_epoch_without_forcing_survivor_reeval() -> 
 
 
 def test_refresh_pool_epoch_unchanged_does_not_force_survivor_reeval() -> None:
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
     toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
 
     def _noop_refresh(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         _ = (generation, population, hall_of_fame)
@@ -849,7 +905,7 @@ def test_refresh_pool_epoch_invalid_transition_raises_value_error(
 
     def _bad_refresh(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame: object,
     ) -> tuple[int, bool]:
         _ = (generation, population, hall_of_fame)
@@ -873,7 +929,9 @@ def test_refresh_pool_epoch_invalid_transition_raises_value_error(
 def test_re_evaluate_interval_skips_non_matching_and_updates_matching() -> (
     None
 ):
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
     toolbox = _make_toolbox(gene_size=2, use_seed_and_epoch_evaluator=True)
 
@@ -908,17 +966,19 @@ def test_re_evaluate_interval_skips_non_matching_and_updates_matching() -> (
 
 def test_observers_and_checkpoint_callback_wiring() -> None:
     toolbox = _make_toolbox()
-    hall_of_fame = ParetoFront()
-    stats = Statistics(objective_names=("objective_0", "objective_1"))
+    hall_of_fame = ParetoFront[list[Gene]]()
+    stats = Statistics[list[Gene]](
+        objective_names=("objective_0", "objective_1"),
+    )
     logbook = Logbook(schema=stats.polars_schema())
-    history_logger = HistoryLogger()
+    history_logger = HistoryLogger[list[Gene]]()
     timer = Timer()
     time_saver = TimeSaver()
     seen_checkpoints: list[tuple[int, int]] = []
 
     def _on_checkpoint(
         generation: int,
-        result_: TrainingResult,
+        result_: TrainingResult[list[Gene]],
         pool_epoch: int,
     ) -> None:
         seen_checkpoints.append((generation, pool_epoch))
@@ -926,7 +986,7 @@ def test_observers_and_checkpoint_callback_wiring() -> None:
 
     def _refresh_at_gen_2(
         generation: int,
-        population: Population,
+        population: Sequence[Individual[list[Gene]]],
         hall_of_fame_: object,
     ) -> tuple[int, bool]:
         _ = (population, hall_of_fame_)
@@ -966,7 +1026,7 @@ def test_observers_and_checkpoint_callback_wiring() -> None:
 
 def test_history_logger_gated_on_hall_of_fame() -> None:
     toolbox = _make_toolbox()
-    history_logger = HistoryLogger()
+    history_logger = HistoryLogger[list[Gene]]()
 
     _ = run_nsga_evolution(
         toolbox,

@@ -15,15 +15,16 @@ from asian_asteroid_destroyers.chromosomes import (
     SubsystemNode,
 )
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
+    Individual,
     cx_fuzzy_blend,
-    get_individual_class,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from asian_asteroid_destroyers.chromosomes import MFParam
-    from asian_asteroid_destroyers.evokit import Individual
 
 _DEFAULT_WEIGHTS: tuple[float, ...] = (1.0, -1.0)
 _PARAM_MIN: float = -1.5
@@ -31,9 +32,11 @@ _PARAM_MAX: float = 1.5
 _MIN_MF_WIDTH: float = 0.05
 
 
-def _make_individual(genes: Sequence[float]) -> Individual:
-    individual_class = get_individual_class(_DEFAULT_WEIGHTS)
-    return individual_class(genes)
+def _make_individual(genes: Sequence[float]) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=list(genes),
+        fitness=Fitness(weights=_DEFAULT_WEIGHTS),
+    )
 
 
 def _make_triangular(left: float, center: float, right: float) -> MFParam:
@@ -175,21 +178,21 @@ def test_mutates_in_place_returns_same_individuals_without_aliasing(
     assert output_1 is not output_2
 
     _assert_valid_genes(
-        output_1,
+        output_1.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
     )
     _assert_valid_genes(
-        output_2,
+        output_2.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
     )
 
-    original_second_gene = output_2[1]
-    output_1[1] = 0.123456
-    assert output_2[1] == original_second_gene
+    original_second_gene = output_2.genome[1]
+    output_1.genome[1] = 0.123456
+    assert output_2.genome[1] == original_second_gene
 
 
 def test_deterministic_with_identical_seeds(
@@ -204,8 +207,8 @@ def test_deterministic_with_identical_seeds(
     a_1, a_2 = cx_a(_make_individual(base_1), _make_individual(base_2))
     b_1, b_2 = cx_b(_make_individual(base_1), _make_individual(base_2))
 
-    assert a_1 == b_1
-    assert a_2 == b_2
+    assert a_1.genome == b_1.genome
+    assert a_2.genome == b_2.genome
 
 
 def test_clamps_out_of_bounds_genes_and_gates(
@@ -218,13 +221,13 @@ def test_clamps_out_of_bounds_genes_and_gates(
     output_1, output_2 = crossover(parent_1, parent_2)
 
     _assert_valid_genes(
-        output_1,
+        output_1.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
     )
     _assert_valid_genes(
-        output_2,
+        output_2.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
@@ -255,12 +258,12 @@ def test_repairs_inverted_triangular_and_trapezoidal_vertices() -> None:
     output_1, output_2 = crossover(parent_1, parent_2)
 
     _assert_valid_genes(
-        output_1,
+        output_1.genome,
         7,
         membership_function_slices_and_widths=[(0, 3), (3, 7)],
     )
     _assert_valid_genes(
-        output_2,
+        output_2.genome,
         7,
         membership_function_slices_and_widths=[(0, 3), (3, 7)],
     )
@@ -282,13 +285,13 @@ def test_alpha_parameter_produces_valid_offspring(
     output_1, output_2 = crossover(parent_1, parent_2)
 
     _assert_valid_genes(
-        output_1,
+        output_1.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
     )
     _assert_valid_genes(
-        output_2,
+        output_2.genome,
         17,
         membership_function_slices_and_widths=[(0, 3), (3, 7), (11, 14)],
         gate_indices=[10, 16],
@@ -322,22 +325,22 @@ def test_alpha_zero_blends_within_parent_bounds_without_repair_distortion() -> (
             _make_individual(parent_2_genes),
         )
         _assert_valid_genes(
-            output_1,
+            output_1.genome,
             3,
             membership_function_slices_and_widths=[(0, 3)],
         )
         _assert_valid_genes(
-            output_2,
+            output_2.genome,
             3,
             membership_function_slices_and_widths=[(0, 3)],
         )
 
-        if output_1 == output_2:
+        if output_1.genome == output_2.genome:
             saw_blend = True
             for index in range(3):
                 low = min(parent_1_genes[index], parent_2_genes[index])
                 high = max(parent_1_genes[index], parent_2_genes[index])
-                assert low - 1e-12 <= output_1[index] <= high + 1e-12
+                assert low - 1e-12 <= output_1.genome[index] <= high + 1e-12
             break
 
     assert saw_blend, (
@@ -372,9 +375,12 @@ def test_mf_block_blends_and_swaps_as_whole_block() -> None:
             _make_individual(parent_2_genes),
         )
 
-        if output_1 == output_2:
+        if output_1.genome == output_2.genome:
             saw_blended = True
-        elif output_1[:3] == parent_2_genes and output_2[:3] == parent_1_genes:
+        elif (
+            output_1.genome[:3] == parent_2_genes
+            and output_2.genome[:3] == parent_1_genes
+        ):
             saw_swapped = True
 
         if saw_blended and saw_swapped:
@@ -412,17 +418,17 @@ def test_rule_block_swaps_coherently_without_splitting_rule() -> None:
         )
 
         if (
-            output_1[3:5] == parent_2_genes[3:5]
-            and output_2[3:5] == parent_1_genes[3:5]
+            output_1.genome[3:5] == parent_2_genes[3:5]
+            and output_2.genome[3:5] == parent_1_genes[3:5]
         ):
             _assert_valid_genes(
-                output_1,
+                output_1.genome,
                 7,
                 membership_function_slices_and_widths=[(0, 3)],
                 gate_indices=[4, 6],
             )
             _assert_valid_genes(
-                output_2,
+                output_2.genome,
                 7,
                 membership_function_slices_and_widths=[(0, 3)],
                 gate_indices=[4, 6],
@@ -453,12 +459,12 @@ def test_mf_only_and_rule_only_subsystems() -> None:
         _make_individual([-0.4, 0.1, 0.7]),
     )
     _assert_valid_genes(
-        membership_function_1,
+        membership_function_1.genome,
         3,
         membership_function_slices_and_widths=[(0, 3)],
     )
     _assert_valid_genes(
-        membership_function_2,
+        membership_function_2.genome,
         3,
         membership_function_slices_and_widths=[(0, 3)],
     )
@@ -479,8 +485,8 @@ def test_mf_only_and_rule_only_subsystems() -> None:
         _make_individual([0.3, -0.2, 0.4]),
         _make_individual([-0.5, 0.4, 0.8]),
     )
-    _assert_valid_genes(rules_1, 3, gate_indices=[2])
-    _assert_valid_genes(rules_2, 3, gate_indices=[2])
+    _assert_valid_genes(rules_1.genome, 3, gate_indices=[2])
+    _assert_valid_genes(rules_2.genome, 3, gate_indices=[2])
 
 
 def test_empty_and_degenerate_chromosomes() -> None:
@@ -493,8 +499,8 @@ def test_empty_and_degenerate_chromosomes() -> None:
         _make_individual([]),
         _make_individual([]),
     )
-    assert empty_1 == []
-    assert empty_2 == []
+    assert empty_1.genome == []
+    assert empty_2.genome == []
 
     no_gene_node_chromosome = ControllerChromosome(
         nodes=(
@@ -513,5 +519,5 @@ def test_empty_and_degenerate_chromosomes() -> None:
         _make_individual([]),
         _make_individual([]),
     )
-    assert no_genes_1 == []
-    assert no_genes_2 == []
+    assert no_genes_1.genome == []
+    assert no_genes_2.genome == []
