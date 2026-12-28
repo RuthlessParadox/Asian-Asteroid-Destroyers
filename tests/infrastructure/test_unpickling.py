@@ -225,3 +225,17 @@ def test_malformed_dynamic_class_name_raises_unpickling_error_with_cause(
 
     assert exception_info.value.__cause__ is not None
     assert isinstance(exception_info.value.__cause__, (ValueError, TypeError))
+
+
+def test_unpickles_individual_after_fitness_cascade_and_recreation() -> None:
+    weights = (1.0, -1.0)
+    individual_class = get_individual_class(weights)
+    sample = individual_class([0.25, 0.75])
+    sample.fitness.values = (2.0, -1.0)
+
+    payload = pickle.dumps(sample)
+    clear_fitness_cache()
+    _ = get_individual_class(weights)
+
+    restored = _unpickle_bytes(payload)
+    assert list(cast(list[float], restored)) == [0.25, 0.75]

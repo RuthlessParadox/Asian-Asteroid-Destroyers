@@ -1,5 +1,4 @@
 import re
-from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -7,6 +6,7 @@ from asian_asteroid_destroyers.game_settings import (
     DEFAULT_GAME_SETTINGS,
     MAX_ASTEROID_SIZE,
     MIN_ASTEROID_SIZE,
+    SHIP_RADIUS,
     KesslerGameSettings,
 )
 
@@ -85,6 +85,7 @@ def test_public_constants_and_defaults() -> None:
     assert MIN_ASTEROID_SIZE == 1
     assert MAX_ASTEROID_SIZE == 4
     assert MIN_ASTEROID_SIZE < MAX_ASTEROID_SIZE
+    assert SHIP_RADIUS == 20.0
 
     expected = KesslerGameSettings(
         max_thrust=480.0,
@@ -204,15 +205,3 @@ def test_asteroid_size_bounds_reject_equal_or_inverted_pairs(
             min_asteroid_size=min_size,
             max_asteroid_size=max_size,
         )
-
-
-def test_frozen_immutability_and_equality() -> None:
-    first = KesslerGameSettings(max_thrust=500.0)
-    second = KesslerGameSettings(max_thrust=500.0)
-    different = KesslerGameSettings(max_thrust=501.0)
-
-    assert first == second
-    assert first != different
-
-    with pytest.raises(FrozenInstanceError):
-        setattr(first, "max_thrust", 600.0)

@@ -115,14 +115,18 @@ def _make_sa(
     *,
     asteroids: list[AsteroidDataList] | None = None,
     ship_state: ShipState | None = None,
+    opponent_ships: list[ShipState] | None = None,
     map_size: tuple[int, int] = (1000, 800),
     time: float = 1.0,
     frame: int = 60,
     delta_time: float = 1.0 / 60.0,
 ) -> SituationalAwareness:
     active_ship = ship_state if ship_state is not None else _make_ship_state()
+    ships = [active_ship.compact]
+    if opponent_ships is not None:
+        ships.extend(opponent.compact for opponent in opponent_ships)
     game_state = GameState(
-        ships=[active_ship.compact],
+        ships=ships,
         asteroids=list(asteroids) if asteroids is not None else [],
         bullets=[],
         mines=[],
@@ -225,6 +229,11 @@ def test_executor_settings_and_empty_dag() -> None:
     assert result.per_asteroid_outputs == {}
     assert result.threat_summary.has_threat is True
     assert result.target_summary.has_target is True
+    assert result.opponent_summary.has_opponent is False
+    assert result.opponent_summary.opponent_threat_norm == 0.0
+    assert result.opponent_summary.opponent_bearing_signed == 0.0
+    assert result.opponent_summary.opponent_evade_turn_signed == 0.0
+    assert result.opponent_summary.opponent_mine_hazard_norm == 0.0
     assert math.isclose(result.kinematics.wrapped_distances.item(0), 150.0)
 
 
@@ -265,6 +274,7 @@ def test_empty_asteroids_produces_empty_arrays_and_fallback_aggregations() -> (
     assert result.threat_summary.max_threat == 0.0
     assert result.target_summary.has_target is False
     assert result.target_summary.target_index == -1
+    assert result.opponent_summary.has_opponent is False
 
     _assert_finite_1d_f64(result.per_asteroid_outputs["asteroid_threat"], 0)
     _assert_finite_1d_f64(result.kinematics.wrapped_distances, 0)
@@ -278,6 +288,305 @@ def test_empty_asteroids_produces_empty_arrays_and_fallback_aggregations() -> (
         result.role_ship_outputs["thrust"],
         expected_thrust,
     )
+
+
+def test_empty_asteroids_with_active_opponent_and_aggregation_fallbacks() -> (
+    None
+):
+    threat_node = SubsystemNode(
+        name="asteroid_threat",
+        scope="per_asteroid",
+        input_keys=("asteroid_range_norm",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[0.0],
+            offset=0.8,
+        ),
+        fallback_default=0.25,
+        role="threat",
+    )
+    ship_node = SubsystemNode(
+        name="aggregation_fallback_ship",
+        scope="ship",
+        input_keys=(
+            "opponent_threat_norm",
+            "asteroid_threat__mean",
+            "asteroid_threat__target",
+            "asteroid_threat__threat",
+        ),
+        subsystem=_always_firing_subsystem(
+            inputs_count=4,
+            coefficients=[1.0, 2.0, 3.0, 4.0],
+            offset=0.0,
+        ),
+        fallback_default=-0.5,
+        role="thrust",
+    )
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(threat_node, ship_node))
+    )
+    active_opponent = _make_ship_state(
+        position=(550.0, 400.0),
+        velocity=(-30.0, 0.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=2,
+    )
+    result = executor.execute(
+        _make_sa(asteroids=[], opponent_ships=[active_opponent])
+    )
+
+    assert result.opponent_summary.has_opponent is True
+    expected = 1.0 * result.opponent_summary.opponent_threat_norm + (
+        2.0 + 3.0 + 4.0
+    ) * (-0.5)
+    assert math.isclose(
+        result.ship_outputs["aggregation_fallback_ship"],
+        expected,
+    )
+    assert math.isclose(result.role_ship_outputs["thrust"], expected)
+
+
+def test_opponent_summary_defaults_when_absent_or_inactive() -> None:
+    executor = FuzzyDagExecutor(ControllerChromosome(nodes=()))
+
+    result_none = executor.execute(_make_sa(asteroids=[]))
+    assert result_none.opponent_summary.has_opponent is False
+    assert result_none.opponent_summary.opponent_threat_norm == 0.0
+    assert result_none.opponent_summary.opponent_bearing_signed == 0.0
+    assert result_none.opponent_summary.opponent_evade_turn_signed == 0.0
+    assert result_none.opponent_summary.opponent_mine_hazard_norm == 0.0
+
+    dead_opponent = _make_ship_state(
+        position=(600.0, 400.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=0,
+    )
+    result_dead = executor.execute(
+        _make_sa(asteroids=[], opponent_ships=[dead_opponent])
+    )
+    assert result_dead.opponent_summary.has_opponent is False
+    assert result_dead.opponent_summary.opponent_threat_norm == 0.0
+    assert result_dead.opponent_summary.opponent_bearing_signed == 0.0
+    assert result_dead.opponent_summary.opponent_evade_turn_signed == 0.0
+    assert result_dead.opponent_summary.opponent_mine_hazard_norm == 0.0
+
+
+def test_ship_node_consumes_all_opponent_keys() -> None:
+    opponent_ship_node = SubsystemNode(
+        name="opponent_blender",
+        scope="ship",
+        input_keys=(
+            "opponent_threat_norm",
+            "opponent_bearing_signed",
+            "opponent_evade_turn_signed",
+            "opponent_mine_hazard_norm",
+        ),
+        subsystem=_always_firing_subsystem(
+            inputs_count=4,
+            coefficients=[1.0, 2.0, 3.0, 4.0],
+            offset=0.5,
+        ),
+        role="turn_rate",
+    )
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(opponent_ship_node,))
+    )
+
+    active_opponent = _make_ship_state(
+        position=(580.0, 440.0),
+        velocity=(-50.0, -25.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    result = executor.execute(
+        _make_sa(asteroids=[], opponent_ships=[active_opponent])
+    )
+
+    opponent = result.opponent_summary
+    assert opponent.has_opponent is True
+    expected = (
+        0.5
+        + 1.0 * opponent.opponent_threat_norm
+        + 2.0 * opponent.opponent_bearing_signed
+        + 3.0 * opponent.opponent_evade_turn_signed
+        + 4.0 * opponent.opponent_mine_hazard_norm
+    )
+    assert math.isclose(result.ship_outputs["opponent_blender"], expected)
+    assert math.isclose(result.role_ship_outputs["turn_rate"], expected)
+
+
+def test_per_asteroid_node_consumes_opponent_keys_before_role_nodes() -> None:
+    opponent_aware_asteroid = SubsystemNode(
+        name="opponent_scaled_asteroid",
+        scope="per_asteroid",
+        input_keys=(
+            "opponent_threat_norm",
+            "opponent_bearing_signed",
+            "opponent_evade_turn_signed",
+            "opponent_mine_hazard_norm",
+        ),
+        subsystem=_always_firing_subsystem(
+            inputs_count=4,
+            coefficients=[1.0, 2.0, 3.0, 4.0],
+            offset=0.25,
+        ),
+    )
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(opponent_aware_asteroid,))
+    )
+
+    active_opponent = _make_ship_state(
+        position=(550.0, 400.0),
+        velocity=(-40.0, 0.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=2,
+    )
+    sa = _make_sa(
+        asteroids=[
+            _make_asteroid_entry(position=(650.0, 400.0)),
+            _make_asteroid_entry(position=(750.0, 400.0)),
+        ],
+        opponent_ships=[active_opponent],
+    )
+    result = executor.execute(sa)
+
+    opponent = result.opponent_summary
+    assert opponent.has_opponent is True
+    expected = (
+        0.25
+        + 1.0 * opponent.opponent_threat_norm
+        + 2.0 * opponent.opponent_bearing_signed
+        + 3.0 * opponent.opponent_evade_turn_signed
+        + 4.0 * opponent.opponent_mine_hazard_norm
+    )
+    _assert_finite_1d_f64(
+        result.per_asteroid_outputs["opponent_scaled_asteroid"],
+        2,
+    )
+    assert np.allclose(
+        result.per_asteroid_outputs["opponent_scaled_asteroid"],
+        expected,
+    )
+    assert result.threat_summary.has_threat is True
+    assert result.threat_summary.max_threat == 0.0
+    assert result.target_summary.has_target is True
+    assert result.target_summary.best_target_score == 0.0
+
+
+def test_opponent_key_after_threat_role_node_preserves_role_scores() -> None:
+    threat_node = SubsystemNode(
+        name="raw_threat",
+        scope="per_asteroid",
+        input_keys=("asteroid_range_norm",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[0.0],
+            offset=0.7,
+        ),
+        role="threat",
+    )
+    opponent_ship_node = SubsystemNode(
+        name="opponent_reactor",
+        scope="ship",
+        input_keys=("opponent_threat_norm", "max_threat"),
+        subsystem=_always_firing_subsystem(
+            inputs_count=2,
+            coefficients=[0.5, 1.0],
+            offset=0.0,
+        ),
+        role="thrust",
+    )
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(threat_node, opponent_ship_node))
+    )
+
+    active_opponent = _make_ship_state(
+        position=(560.0, 400.0),
+        velocity=(-20.0, 0.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=1,
+    )
+    sa = _make_sa(
+        asteroids=[_make_asteroid_entry(position=(650.0, 400.0))],
+        opponent_ships=[active_opponent],
+    )
+    result = executor.execute(sa)
+
+    assert math.isclose(result.threat_summary.max_threat, 0.7)
+    assert result.opponent_summary.has_opponent is True
+    expected = 0.5 * result.opponent_summary.opponent_threat_norm + 1.0 * 0.7
+    assert math.isclose(result.ship_outputs["opponent_reactor"], expected)
+    assert math.isclose(result.role_ship_outputs["thrust"], expected)
+
+
+def test_opponent_lifecycle_across_ticks_no_stale_values() -> None:
+    opponent_ship_node = SubsystemNode(
+        name="opponent_threat_reader",
+        scope="ship",
+        input_keys=("opponent_threat_norm", "opponent_mine_hazard_norm"),
+        subsystem=_always_firing_subsystem(
+            inputs_count=2,
+            coefficients=[1.0, 1.0],
+            offset=0.0,
+        ),
+        role="mine",
+    )
+    executor = FuzzyDagExecutor(
+        ControllerChromosome(nodes=(opponent_ship_node,))
+    )
+
+    result_1 = executor.execute(_make_sa(asteroids=[], time=1.0, frame=60))
+    assert result_1.opponent_summary.has_opponent is False
+    assert math.isclose(result_1.ship_outputs["opponent_threat_reader"], 0.0)
+
+    active_opponent = _make_ship_state(
+        position=(540.0, 400.0),
+        velocity=(-50.0, 0.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=3,
+    )
+    result_2 = executor.execute(
+        _make_sa(
+            asteroids=[],
+            opponent_ships=[active_opponent],
+            time=2.0,
+            frame=120,
+        )
+    )
+    assert result_2.opponent_summary.has_opponent is True
+    assert result_2.opponent_summary.opponent_threat_norm > 0.0
+    assert result_2.opponent_summary.opponent_mine_hazard_norm > 0.0
+    assert result_2.ship_outputs["opponent_threat_reader"] > 0.0
+
+    dead_opponent = _make_ship_state(
+        position=(540.0, 400.0),
+        velocity=(-50.0, 0.0),
+        ship_id=2,
+        team=2,
+        lives_remaining=0,
+    )
+    result_3 = executor.execute(
+        _make_sa(
+            asteroids=[],
+            opponent_ships=[dead_opponent],
+            time=3.0,
+            frame=180,
+        )
+    )
+    assert result_3.opponent_summary.has_opponent is False
+    assert result_3.opponent_summary.opponent_threat_norm == 0.0
+    assert result_3.opponent_summary.opponent_mine_hazard_norm == 0.0
+    assert math.isclose(result_3.ship_outputs["opponent_threat_reader"], 0.0)
+
+    assert result_2.ship_outputs is result_1.ship_outputs
+    assert result_3.ship_outputs is result_1.ship_outputs
+    assert result_3.role_ship_outputs is result_1.role_ship_outputs
 
 
 def test_fallback_default_used_when_no_rules_fire() -> None:
@@ -636,6 +945,7 @@ def test_per_asteroid_node_can_consume_summary_and_ship_node_outputs() -> None:
     [
         ("asteroid_range_norm",),
         ("nonexistent_key",),
+        ("opponent_threat",),
     ],
 )
 def test_ship_node_rejects_per_asteroid_or_unknown_input_keys(
@@ -695,7 +1005,7 @@ def test_ship_node_rejects_unsupported_aggregation_suffix() -> None:
 
 @pytest.mark.parametrize(
     "bad_key",
-    ["unknown_feature_key", "unknown_summary_key"],
+    ["unknown_feature_key", "unknown_summary_key", "opponent_threat"],
 )
 def test_per_asteroid_node_rejects_unknown_input_key(bad_key: str) -> None:
     bad_asteroid_node = SubsystemNode(
@@ -729,19 +1039,45 @@ def test_output_containers_are_reused_across_executions() -> None:
         ),
         role="threat",
     )
-    executor = FuzzyDagExecutor(ControllerChromosome(nodes=(node,)))
+    ship_node = SubsystemNode(
+        name="thrust_command",
+        scope="ship",
+        input_keys=("max_threat",),
+        subsystem=_always_firing_subsystem(
+            inputs_count=1,
+            coefficients=[1.0],
+            offset=0.0,
+        ),
+        role="thrust",
+    )
+    executor = FuzzyDagExecutor(ControllerChromosome(nodes=(node, ship_node)))
+
+    sa_empty = _make_sa(asteroids=[])
+    result_empty = executor.execute(sa_empty)
+    assert set(result_empty.per_asteroid_outputs) == {"asteroid_threat"}
+    _assert_finite_1d_f64(
+        result_empty.per_asteroid_outputs["asteroid_threat"],
+        0,
+    )
 
     sa_1 = _make_sa(asteroids=[_make_asteroid_entry(position=(600.0, 400.0))])
     result_1 = executor.execute(sa_1)
+    assert result_1.per_asteroid_outputs is result_empty.per_asteroid_outputs
+    assert result_1.ship_outputs is result_empty.ship_outputs
+    assert result_1.role_ship_outputs is result_empty.role_ship_outputs
+    _assert_finite_1d_f64(result_1.per_asteroid_outputs["asteroid_threat"], 1)
+    assert np.allclose(result_1.per_asteroid_outputs["asteroid_threat"], 0.5)
 
-    sa_2 = _make_sa(asteroids=[_make_asteroid_entry(position=(700.0, 400.0))])
-    result_2 = executor.execute(sa_2)
-
-    assert result_2.per_asteroid_outputs is result_1.per_asteroid_outputs
-    assert result_2.ship_outputs is result_1.ship_outputs
-    assert result_2.role_ship_outputs is result_1.role_ship_outputs
-    _assert_finite_1d_f64(result_2.per_asteroid_outputs["asteroid_threat"], 1)
-    assert np.allclose(result_2.per_asteroid_outputs["asteroid_threat"], 0.5)
+    sa_empty_2 = _make_sa(asteroids=[])
+    result_empty_2 = executor.execute(sa_empty_2)
+    assert result_empty_2.per_asteroid_outputs is result_1.per_asteroid_outputs
+    assert result_empty_2.ship_outputs is result_1.ship_outputs
+    assert result_empty_2.role_ship_outputs is result_1.role_ship_outputs
+    assert set(result_empty_2.per_asteroid_outputs) == {"asteroid_threat"}
+    _assert_finite_1d_f64(
+        result_empty_2.per_asteroid_outputs["asteroid_threat"],
+        0,
+    )
 
 
 @pytest.mark.parametrize("asteroid_counts", [[0, 1, 8, 2, 0, 12]])

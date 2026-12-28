@@ -4,10 +4,13 @@
     800
   ],
   "ship_spawn": [
-    500.0,
+    250.0,
     400.0
   ],
   "ship_heading": 90.0,
+  "opponent_spawn": {
+    "mode": "mirror"
+  },
   "scenarios": [
     {
       "name": "XFC_Drill_Tracking_Accuracy",
@@ -72,7 +75,7 @@
             {
               "x_range": [
                 50.0,
-                950.0
+                620.0
               ],
               "y_range": [
                 50.0,
@@ -81,7 +84,7 @@
             },
             {
               "x_range": [
-                50.0,
+                380.0,
                 950.0
               ],
               "y_range": [
@@ -254,15 +257,15 @@
       "ammo_limit_multiplier": 1.0,
       "asteroid_groups": [
         {
-          "count": 14,
+          "count": 7,
           "size": 4,
           "speed_range": [
             0.0,
             5.0
           ],
           "angle_range": [
-            0.0,
-            360.0
+            45.0,
+            135.0
           ],
           "pos_zones": [
             {
@@ -271,8 +274,32 @@
                 650.0
               ],
               "y_range": [
-                250.0,
-                550.0
+                50.0,
+                260.0
+              ]
+            }
+          ]
+        },
+        {
+          "count": 7,
+          "size": 4,
+          "speed_range": [
+            0.0,
+            5.0
+          ],
+          "angle_range": [
+            225.0,
+            315.0
+          ],
+          "pos_zones": [
+            {
+              "x_range": [
+                350.0,
+                650.0
+              ],
+              "y_range": [
+                540.0,
+                750.0
               ]
             }
           ]

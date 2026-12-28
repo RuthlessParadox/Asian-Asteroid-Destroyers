@@ -398,6 +398,10 @@ class SituationalAwareness:
     def mine_remaining_times(self) -> npt.NDArray[np.float64]:
         return self._mine_remaining_times[: self.mine_count]
 
+    @property
+    def active_red_ships(self) -> tuple[OpponentShipView, ...]:
+        return tuple(ship for ship in self.red_ships if ship.lives > 0)
+
     def update(self, ship_state: ShipState, game_state: GameState) -> None:
         self.time = game_state.time
         self.generation += 1

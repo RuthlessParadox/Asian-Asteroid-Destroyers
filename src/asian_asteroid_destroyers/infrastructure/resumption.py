@@ -14,6 +14,7 @@ from asian_asteroid_destroyers.evokit import (
     TrainingResult,
 )
 
+from .opponent_pools import POOL_DIRECTORY_NAME, require_opponent_pool_epoch
 from .recorder_artifacts import RECORDER_ARTIFACTS
 from .run_layout import POINTER_FILENAME
 from .runtime_checkpoints import (
@@ -37,8 +38,9 @@ if TYPE_CHECKING:
 
 
 class ResumptionWorkspace(NamedTuple):
-    algorithm: EvolutionAlgorithm[TrainingResult]
+    algorithm: EvolutionAlgorithm
     last_generation: int
+    pool_epoch: int
     saved_state: TrainingResult
     rng: np.random.Generator
     master_seed: int
@@ -69,7 +71,7 @@ def _is_time_saver(
     return recorder is None or isinstance(recorder, TimeSaver)
 
 
-def _load_algorithm(path_str: str) -> EvolutionAlgorithm[TrainingResult]:
+def _load_algorithm(path_str: str) -> EvolutionAlgorithm:
     try:
         module_path, function_name = path_str.rsplit(".", 1)
         module = importlib.import_module(module_path)
@@ -162,6 +164,12 @@ def load_resumption_workspace(
 
     algorithm = _load_algorithm(payload["algorithm_path"])
     last_generation = payload["generation"]
+    pool_epoch = payload["pool_epoch"]
+
+    _ = require_opponent_pool_epoch(
+        experiment_directory / POOL_DIRECTORY_NAME,
+        pool_epoch,
+    )
 
     mode: ArtifactMode = (
         "emergency"
@@ -193,6 +201,7 @@ def load_resumption_workspace(
     return ResumptionWorkspace(
         algorithm=algorithm,
         last_generation=last_generation,
+        pool_epoch=pool_epoch,
         saved_state=hydrated_state,
         rng=rng,
         master_seed=payload["master_seed"],

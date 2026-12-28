@@ -1,5 +1,7 @@
 from .algorithms import (
+    CheckpointCallback as CheckpointCallback,
     EvolutionAlgorithm as EvolutionAlgorithm,
+    PoolRefreshHook as PoolRefreshHook,
     TrainingResult as TrainingResult,
     run_nsga_evolution as run_nsga_evolution,
 )
@@ -11,7 +13,10 @@ from .fitness import (
     DYNAMIC_FITNESS_PREFIX as DYNAMIC_FITNESS_PREFIX,
     Fitness as Fitness,
     clear_fitness_cache as clear_fitness_cache,
+    clear_fitness_cache_teardown_hooks as clear_fitness_cache_teardown_hooks,
     get_fitness_class as get_fitness_class,
+    register_fitness_cache_teardown_hook as register_fitness_cache_teardown_hook,
+    unregister_fitness_cache_teardown_hook as unregister_fitness_cache_teardown_hook,
 )
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
@@ -48,6 +53,7 @@ from .toolbox import (
 from .types import (
     CloneMethod as CloneMethod,
     CrossoverOperator as CrossoverOperator,
+    EvaluationTask as EvaluationTask,
     FitnessEvaluator as FitnessEvaluator,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
@@ -64,8 +70,10 @@ from .weight_codec import (
 __all__ = [
     "DYNAMIC_FITNESS_PREFIX",
     "DYNAMIC_INDIVIDUAL_PREFIX",
+    "CheckpointCallback",
     "CloneMethod",
     "CrossoverOperator",
+    "EvaluationTask",
     "EvolutionAlgorithm",
     "Fitness",
     "FitnessEvaluator",
@@ -79,6 +87,7 @@ __all__ = [
     "MapMethod",
     "MutationOperator",
     "ParetoFront",
+    "PoolRefreshHook",
     "Population",
     "PopulationGenerator",
     "PopulationMetric",
@@ -96,6 +105,7 @@ __all__ = [
     "build_toolbox",
     "clear_dynamic_namespace_cache",
     "clear_fitness_cache",
+    "clear_fitness_cache_teardown_hooks",
     "clear_individual_cache",
     "cx_fuzzy_blend",
     "derive_generation_seed",
@@ -104,7 +114,9 @@ __all__ = [
     "get_individual_class",
     "mut_fuzzy_gaussian",
     "reconstruct_weights",
+    "register_fitness_cache_teardown_hook",
     "run_nsga_evolution",
     "sel_nsga_3",
     "sel_random",
+    "unregister_fitness_cache_teardown_hook",
 ]

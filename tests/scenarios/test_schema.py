@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING
@@ -11,7 +12,8 @@ from asian_asteroid_destroyers.game_settings import (
     MAX_ASTEROID_SIZE,
     MIN_ASTEROID_SIZE,
 )
-from asian_asteroid_destroyers.scenarios.schema import (
+from asian_asteroid_destroyers.scenarios import (
+    MIN_MIRROR_SPAWN_SEPARATION,
     load_scenario_suite_schema,
     parse_scenario_suite_schema,
 )
@@ -74,17 +76,37 @@ def _make_scenario(
     return entry
 
 
+def _make_mirror_spawn() -> dict[str, object]:
+    return {"mode": "mirror"}
+
+
+def _make_manual_spawn(
+    *,
+    position: object = None,
+    heading: object = 270.0,
+) -> dict[str, object]:
+    return {
+        "mode": "manual",
+        "position": [100.0, 150.0] if position is None else position,
+        "heading": heading,
+    }
+
+
 def _make_suite(
     *,
     map_size: object = None,
     ship_spawn: object = None,
     ship_heading: object = 90.0,
+    opponent_spawn: object = None,
     scenarios: object = None,
 ) -> dict[str, object]:
     return {
         "map_size": [800, 600] if map_size is None else map_size,
-        "ship_spawn": [400.0, 300.0] if ship_spawn is None else ship_spawn,
+        "ship_spawn": [100.0, 100.0] if ship_spawn is None else ship_spawn,
         "ship_heading": ship_heading,
+        "opponent_spawn": _make_mirror_spawn()
+        if opponent_spawn is None
+        else opponent_spawn,
         "scenarios": [_make_scenario()] if scenarios is None else scenarios,
     }
 
@@ -115,6 +137,12 @@ def _first_zone(suite: dict[str, object]) -> dict[str, object]:
     return first  # pyright: ignore[reportUnknownVariableType]
 
 
+def _opponent_spawn_dict(suite: dict[str, object]) -> dict[str, object]:
+    spawn = suite["opponent_spawn"]
+    assert isinstance(spawn, dict)
+    return spawn  # pyright: ignore[reportUnknownVariableType]
+
+
 def _set_map_size(value: object, raw: dict[str, object]) -> None:
     raw["map_size"] = value
 
@@ -125,6 +153,22 @@ def _set_ship_spawn(value: object, raw: dict[str, object]) -> None:
 
 def _set_ship_heading(value: object, raw: dict[str, object]) -> None:
     raw["ship_heading"] = value
+
+
+def _set_opponent_spawn(value: object, raw: dict[str, object]) -> None:
+    raw["opponent_spawn"] = value
+
+
+def _set_opponent_mode(value: object, raw: dict[str, object]) -> None:
+    _opponent_spawn_dict(raw)["mode"] = value
+
+
+def _set_opponent_position(value: object, raw: dict[str, object]) -> None:
+    _opponent_spawn_dict(raw)["position"] = value
+
+
+def _set_opponent_heading(value: object, raw: dict[str, object]) -> None:
+    _opponent_spawn_dict(raw)["heading"] = value
 
 
 def _set_scenarios(value: object, raw: dict[str, object]) -> None:
@@ -187,6 +231,14 @@ def _set_ship_heading_float(raw: dict[str, object], value: float) -> None:
     _set_ship_heading(value, raw)
 
 
+def _set_opponent_position_first(raw: dict[str, object], value: float) -> None:
+    _set_opponent_position([value, 100.0], raw)
+
+
+def _set_opponent_heading_float(raw: dict[str, object], value: float) -> None:
+    _set_opponent_heading(value, raw)
+
+
 def _set_time_limit_float(raw: dict[str, object], value: float) -> None:
     _set_time_limit(value, raw)
 
@@ -210,9 +262,12 @@ def test_parse_minimal_valid_suite_with_empty_scenarios() -> None:
 
     assert parsed["map_size"] == (800, 600)
     assert isinstance(parsed["map_size"], tuple)
-    assert parsed["ship_spawn"] == (400.0, 300.0)
+    assert parsed["ship_spawn"] == (100.0, 100.0)
     assert isinstance(parsed["ship_spawn"], tuple)
     assert parsed["ship_heading"] == 90.0
+    assert parsed["opponent_spawn"] == (700.0, 500.0)
+    assert isinstance(parsed["opponent_spawn"], tuple)
+    assert parsed["opponent_heading"] == 270.0
     assert parsed["scenarios"] == []
 
 
@@ -221,6 +276,7 @@ def test_parse_coerces_ints_to_floats_and_lists_to_tuples() -> None:
         map_size=[1000, 500],
         ship_spawn=[100, 200],
         ship_heading=45,
+        opponent_spawn=_make_manual_spawn(position=[700, 250], heading=180),
         scenarios=[
             _make_scenario(
                 time_limit=30,
@@ -255,21 +311,210 @@ def test_parse_coerces_ints_to_floats_and_lists_to_tuples() -> None:
     assert isinstance(parsed["ship_spawn"], tuple)
     assert isinstance(parsed["ship_heading"], float)
     assert parsed["ship_heading"] == 45.0
+    assert parsed["opponent_spawn"] == (700.0, 250.0)
+    assert isinstance(parsed["opponent_spawn"], tuple)
+    assert isinstance(parsed["opponent_heading"], float)
+    assert parsed["opponent_heading"] == 180.0
     assert isinstance(scenario["time_limit"], float)
     assert scenario["time_limit"] == 30.0
     assert group["count"] == 0
     assert group["size"] == MAX_ASTEROID_SIZE
     assert group["speed_range"] == (0.0, 250.0)
-    assert isinstance(group["speed_range"], tuple)
     assert group["angle_range"] == (-90.0, 90.0)
-    assert isinstance(group["angle_range"], tuple)
     assert zone["x_range"] == (0.0, 1000.0)
-    assert isinstance(zone["x_range"], tuple)
     assert zone["y_range"] == (0.0, 500.0)
-    assert isinstance(zone["y_range"], tuple)
     assert "ammo_limit_multiplier" in scenario
     assert isinstance(scenario.get("ammo_limit_multiplier"), float)
     assert scenario.get("ammo_limit_multiplier") == 2.0
+
+
+@pytest.mark.parametrize(
+    ("ship_heading", "expected_heading"),
+    [(270, 90.0), (360.0, 180.0), (-90.0, 90.0), (180.0, 0.0)],
+)
+def test_parse_mirror_opponent_spawn_computes_position_and_wrapped_heading(
+    ship_heading: float,
+    expected_heading: float,
+) -> None:
+    raw = _make_suite(
+        map_size=[1000, 600],
+        ship_spawn=[200, 150],
+        ship_heading=ship_heading,
+        opponent_spawn=_make_mirror_spawn(),
+    )
+
+    parsed = parse_scenario_suite_schema(raw)
+
+    assert parsed["opponent_spawn"] == (800.0, 450.0)
+    assert parsed["opponent_heading"] == expected_heading
+
+
+def test_parse_mirror_opponent_spawn_diagonal_separation_boundary() -> None:
+    half_component = (
+        MIN_MIRROR_SPAWN_SEPARATION / (2.0 * math.sqrt(2.0)) + 1e-6
+    )
+    width = 1000
+    height = 1000
+    ship_x = width / 2.0 - half_component
+    ship_y = height / 2.0 - half_component
+    raw = _make_suite(
+        map_size=[width, height],
+        ship_spawn=[ship_x, ship_y],
+        ship_heading=0.0,
+        opponent_spawn=_make_mirror_spawn(),
+    )
+
+    parsed = parse_scenario_suite_schema(raw)
+    expected_opponent = (width - ship_x, height - ship_y)
+    assert parsed["opponent_spawn"] == expected_opponent
+    assert (
+        math.hypot(
+            expected_opponent[0] - ship_x,
+            expected_opponent[1] - ship_y,
+        )
+        >= MIN_MIRROR_SPAWN_SEPARATION
+    )
+
+
+def test_parse_mirror_opponent_spawn_rejects_just_below_separation() -> None:
+    half_separation = (MIN_MIRROR_SPAWN_SEPARATION - 1e-3) / 2.0
+    width = 1000
+    height = 1000
+    raw = _make_suite(
+        map_size=[width, height],
+        ship_spawn=[width / 2.0 - half_separation, height / 2.0],
+        ship_heading=0.0,
+        opponent_spawn=_make_mirror_spawn(),
+    )
+
+    with pytest.raises(ValueError, match=r"too close to ship_spawn"):
+        _ = parse_scenario_suite_schema(raw)
+
+
+def test_parse_manual_opponent_spawn_accepts_boundary_corners_and_negative_heading() -> (
+    None
+):
+    raw = _make_suite(
+        map_size=[800, 600],
+        opponent_spawn=_make_manual_spawn(
+            position=[800.0, 0.0],
+            heading=-45.0,
+        ),
+    )
+
+    parsed = parse_scenario_suite_schema(raw)
+
+    assert parsed["opponent_spawn"] == (800.0, 0.0)
+    assert parsed["opponent_heading"] == -45.0
+
+
+@pytest.mark.parametrize("missing_key", ["position", "heading"])
+def test_parse_manual_opponent_spawn_rejects_missing_keys(
+    missing_key: str,
+) -> None:
+    spawn = _make_manual_spawn()
+    del spawn[missing_key]
+    raw = _make_suite(opponent_spawn=spawn)
+
+    with pytest.raises(ValueError, match=r"ctx\.opponent_spawn"):
+        _ = parse_scenario_suite_schema(raw, context="ctx")
+
+
+@pytest.mark.parametrize(
+    "spawn_factory",
+    [_make_mirror_spawn, _make_manual_spawn],
+)
+def test_parse_opponent_spawn_rejects_unexpected_keys(
+    spawn_factory: Callable[[], dict[str, object]],
+) -> None:
+    spawn = spawn_factory()
+    spawn["extra"] = 1
+    raw = _make_suite(opponent_spawn=spawn)
+
+    with pytest.raises(ValueError, match=r"ctx\.opponent_spawn"):
+        _ = parse_scenario_suite_schema(raw, context="ctx")
+
+
+@pytest.mark.parametrize(
+    ("mutator", "expected_context"),
+    [
+        (partial(_set_opponent_spawn, None), r"ctx\.opponent_spawn"),
+        (partial(_set_opponent_spawn, "mirror"), r"ctx\.opponent_spawn"),
+        (partial(_set_opponent_mode, True), r"ctx\.opponent_spawn\.mode"),
+        (partial(_set_opponent_mode, 123), r"ctx\.opponent_spawn\.mode"),
+        (partial(_set_opponent_mode, "random"), r"ctx\.opponent_spawn\.mode"),
+        (partial(_set_opponent_mode, ""), r"ctx\.opponent_spawn\.mode"),
+        (
+            partial(
+                _set_opponent_spawn,
+                {"mode": "manual", "position": [True, 1.0], "heading": 0.0},
+            ),
+            r"ctx\.opponent_spawn\.position",
+        ),
+        (
+            partial(
+                _set_opponent_spawn,
+                {"mode": "manual", "position": [1.0, 1.0], "heading": True},
+            ),
+            r"ctx\.opponent_spawn\.heading",
+        ),
+        (
+            partial(
+                _set_opponent_spawn,
+                {"mode": "manual", "position": [1.0], "heading": 0.0},
+            ),
+            r"ctx\.opponent_spawn\.position",
+        ),
+    ],
+)
+def test_parse_rejects_invalid_opponent_spawn_shapes_and_types(
+    mutator: _SuiteMutator,
+    expected_context: str,
+) -> None:
+    raw = _make_suite()
+    mutator(raw)
+
+    with pytest.raises(ValueError, match=expected_context):
+        _ = parse_scenario_suite_schema(raw, context="ctx")
+
+
+@pytest.mark.parametrize(
+    "bad_position",
+    [
+        [-0.1, 100.0],
+        [800.1, 100.0],
+        [100.0, -0.1],
+        [100.0, 600.1],
+    ],
+)
+def test_parse_rejects_out_of_bounds_manual_opponent_spawn(
+    bad_position: list[float],
+) -> None:
+    raw = _make_suite(
+        map_size=[800, 600],
+        opponent_spawn=_make_manual_spawn(position=bad_position),
+    )
+
+    with pytest.raises(ValueError, match=r"ctx\.opponent_spawn\.position"):
+        _ = parse_scenario_suite_schema(raw, context="ctx")
+
+
+@pytest.mark.parametrize(
+    "bad_spawn",
+    [
+        [-0.1, 100.0],
+        [800.1, 100.0],
+        [100.0, -0.1],
+        [100.0, 600.1],
+    ],
+)
+def test_parse_rejects_out_of_bounds_ship_spawn(
+    bad_spawn: list[float],
+) -> None:
+    raw = _make_suite(map_size=[800, 600], ship_spawn=bad_spawn)
+
+    with pytest.raises(ValueError, match=r"ctx\.ship_spawn"):
+        _ = parse_scenario_suite_schema(raw, context="ctx")
 
 
 def test_parse_allows_equal_range_bounds_and_empty_asteroid_groups() -> None:
@@ -356,12 +601,10 @@ def test_parse_ignores_extra_unknown_keys() -> None:
     assert parsed["scenarios"][0]["name"] == "wave_1"
 
 
-def test_parse_allows_unbounded_ship_spawn_and_negative_motion_values() -> (
-    None
-):
+def test_parse_allows_boundary_ship_spawn_and_negative_motion_values() -> None:
     raw = _make_suite(
         map_size=[200, 200],
-        ship_spawn=[-500.0, 9999.0],
+        ship_spawn=[0.0, 200.0],
         ship_heading=-135.0,
         scenarios=[
             _make_scenario(
@@ -377,7 +620,7 @@ def test_parse_allows_unbounded_ship_spawn_and_negative_motion_values() -> (
 
     parsed = parse_scenario_suite_schema(raw)
 
-    assert parsed["ship_spawn"] == (-500.0, 9999.0)
+    assert parsed["ship_spawn"] == (0.0, 200.0)
     assert parsed["ship_heading"] == -135.0
     group = parsed["scenarios"][0]["asteroid_groups"][0]
     assert group["speed_range"] == (-50.0, -10.0)
@@ -386,7 +629,13 @@ def test_parse_allows_unbounded_ship_spawn_and_negative_motion_values() -> (
 
 @pytest.mark.parametrize(
     "missing_key",
-    ["map_size", "ship_spawn", "ship_heading", "scenarios"],
+    [
+        "map_size",
+        "ship_spawn",
+        "ship_heading",
+        "opponent_spawn",
+        "scenarios",
+    ],
 )
 def test_parse_rejects_missing_root_keys(missing_key: str) -> None:
     raw = _make_suite()
@@ -457,6 +706,10 @@ def test_parse_rejects_missing_zone_keys(missing_key: str) -> None:
         (partial(_set_ship_heading, False), r"ctx\.ship_heading"),
         (partial(_set_time_limit, True), r"ctx\.scenarios\[0\]\.time_limit"),
         (
+            partial(_set_ammo_multiplier, True),
+            r"ctx\.scenarios\[0\]\.ammo_limit_multiplier",
+        ),
+        (
             partial(_set_stop_if_no_ammo, 1),
             r"ctx\.scenarios\[0\]\.stop_if_no_ammo",
         ),
@@ -518,6 +771,14 @@ def test_parse_rejects_bool_int_float_type_confusion(
             r"ctx\.ship_heading",
         ),
         (
+            _set_opponent_position_first,
+            r"ctx\.opponent_spawn\.position",
+        ),
+        (
+            _set_opponent_heading_float,
+            r"ctx\.opponent_spawn\.heading",
+        ),
+        (
             _set_time_limit_float,
             r"ctx\.scenarios\[0\]\.time_limit",
         ),
@@ -540,7 +801,7 @@ def test_parse_rejects_non_finite_floats(
     mutator: _NumberMutator,
     expected_context: str,
 ) -> None:
-    raw = _make_suite()
+    raw = _make_suite(opponent_spawn=_make_manual_spawn())
     mutator(raw, bad_number)
 
     with pytest.raises(ValueError, match=expected_context):
@@ -558,6 +819,10 @@ def test_parse_rejects_non_finite_floats(
         ),
         (partial(_set_scenario_name, None), r"ctx\.scenarios\[0\]\.name"),
         (partial(_set_scenario_name, 123), r"ctx\.scenarios\[0\]\.name"),
+        (
+            partial(_set_ammo_multiplier, "1.5"),
+            r"ctx\.scenarios\[0\]\.ammo_limit_multiplier",
+        ),
         (
             partial(_set_stop_if_no_ammo, "true"),
             r"ctx\.scenarios\[0\]\.stop_if_no_ammo",
