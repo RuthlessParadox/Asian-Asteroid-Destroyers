@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
     from .individual import Individual
-    from .types import MutationOperator
+    from .types import Gene, MutationOperator
 
 
 def mut_fuzzy_gaussian(
@@ -25,7 +25,7 @@ def mut_fuzzy_gaussian(
     sigma: float = 0.05,
     independent_probability: float = 0.05,
     gate_flip_probability: float = 0.04,
-) -> MutationOperator:
+) -> MutationOperator[list[Gene]]:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
     genome_length = len(flatten_chromosome(template))
@@ -35,9 +35,9 @@ def mut_fuzzy_gaussian(
         non_gate_mask[gate_indices] = False
 
     def mut_fuzzy_gaussian_wrapper(
-        individual: Individual,
-    ) -> tuple[Individual]:
-        genes = np.array(individual, dtype=np.float64)
+        individual: Individual[list[Gene]],
+    ) -> tuple[Individual[list[Gene]]]:
+        genes = np.asarray(individual.genome, dtype=np.float64)
         mutation_draws = rng.random(size=genes.size) < independent_probability
         param_mask = mutation_draws & non_gate_mask
 
@@ -60,7 +60,7 @@ def mut_fuzzy_gaussian(
             trapezoidal_array,
         )
 
-        individual[:] = genes.tolist()
+        individual.genome = genes.tolist()
 
         return (individual,)
 

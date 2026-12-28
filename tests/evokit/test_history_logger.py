@@ -5,19 +5,15 @@ from typing import TYPE_CHECKING, TypedDict
 import polars as pl
 
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
     HistoryLogger,
+    Individual,
     ParetoFront,
-    get_individual_class,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-
-    from asian_asteroid_destroyers.evokit import (
-        Gene,
-        Individual,
-        Population,
-    )
 
 
 class _SnapshotDict(TypedDict):
@@ -29,10 +25,10 @@ class _SnapshotDict(TypedDict):
 class _StubHallOfFame:
     def __init__(
         self,
-        items: Sequence[Individual] = (),
+        items: Sequence[Individual[list[Gene]]] = (),
         max_size: int | None = None,
     ) -> None:
-        self._items: list[Individual] = list(items)
+        self._items: list[Individual[list[Gene]]] = list(items)
         self._max_size: int | None = max_size
 
     @property
@@ -40,13 +36,13 @@ class _StubHallOfFame:
         return self._max_size
 
     @property
-    def items(self) -> Population:
+    def items(self) -> Sequence[Individual[list[Gene]]]:
         return tuple(self._items)
 
-    def update(self, population: Population) -> None:
+    def update(self, population: Sequence[Individual[list[Gene]]]) -> None:
         self._items.extend(population)
 
-    def insert(self, individual: Individual) -> None:
+    def insert(self, individual: Individual[list[Gene]]) -> None:
         self._items.append(individual)
 
     def remove(self, index: int) -> None:
@@ -58,10 +54,10 @@ class _StubHallOfFame:
     def __len__(self) -> int:
         return len(self._items)
 
-    def __getitem__(self, index: int) -> Individual:
+    def __getitem__(self, index: int) -> Individual[list[Gene]]:
         return self._items[index]
 
-    def __iter__(self) -> Iterator[Individual]:
+    def __iter__(self) -> Iterator[Individual[list[Gene]]]:
         return iter(self._items)
 
 
@@ -69,12 +65,11 @@ def _make_individual(
     genes: Sequence[Gene],
     weights: tuple[float, ...],
     fitness_values: tuple[float, ...] | None,
-) -> Individual:
-    individual_class = get_individual_class(weights)
-    individual = individual_class(genes)
-    if fitness_values is not None:
-        individual.fitness.values = fitness_values
-    return individual
+) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=list(genes),
+        fitness=Fitness(weights=weights, values=fitness_values),
+    )
 
 
 def _expected_schema() -> pl.Schema:
@@ -130,7 +125,7 @@ def _extract_hof_rows(df: pl.DataFrame) -> list[list[_SnapshotDict]]:
 
 
 def test_empty_logger_dataframe_has_expected_schema() -> None:
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
 
     df = logger.dataframe
 
@@ -140,10 +135,10 @@ def test_empty_logger_dataframe_has_expected_schema() -> None:
 
 def test_str_representation_for_empty_and_populated_logger() -> None:
     weights = (1.0,)
-    front = ParetoFront()
+    front = ParetoFront[list[Gene]]()
     front.insert(_make_individual([1.5, 2.5], weights, (4.0,)))
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     empty_text = str(logger)
     assert isinstance(empty_text, str)
     assert "generation" in empty_text
@@ -161,10 +156,10 @@ def test_record_single_generation_captures_ranks_fitness_and_genomes() -> None:
     individual_a = _make_individual([0.1, 0.2, 0.3], weights, (10.0, 2.0))
     individual_b = _make_individual([0.4, 0.5, 0.6], weights, (8.0, 1.0))
 
-    front = ParetoFront()
+    front = ParetoFront[list[Gene]]()
     front.update([individual_a, individual_b])
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=0, source=front)
 
     df = logger.dataframe
@@ -190,8 +185,8 @@ def test_record_multiple_generations_preserves_order_and_generation_numbers() ->
     None
 ):
     weights = (1.0,)
-    front = ParetoFront()
-    logger = HistoryLogger()
+    front = ParetoFront[list[Gene]]()
+    logger = HistoryLogger[list[Gene]]()
 
     front.insert(_make_individual([1.0, 2.0], weights, (3.5,)))
     logger.record(generation=0, source=front)
@@ -220,7 +215,7 @@ def test_record_duplicate_and_out_of_order_generations_appends_in_call_order() -
     individual_second = _make_individual([2.0], weights, (4.0,))
     stub_hall_of_fame = _StubHallOfFame([individual_first])
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=10, source=stub_hall_of_fame)
 
     stub_hall_of_fame.insert(individual_second)
@@ -243,8 +238,8 @@ def test_record_duplicate_and_out_of_order_generations_appends_in_call_order() -
 
 
 def test_record_empty_hall_of_fame_logs_empty_list() -> None:
-    front = ParetoFront()
-    logger = HistoryLogger()
+    front = ParetoFront[list[Gene]]()
+    logger = HistoryLogger[list[Gene]]()
 
     logger.record(generation=1, source=front)
 
@@ -256,10 +251,10 @@ def test_record_empty_hall_of_fame_logs_empty_list() -> None:
 
 def test_record_negative_and_zero_generations() -> None:
     weights = (1.0,)
-    front = ParetoFront()
+    front = ParetoFront[list[Gene]]()
     front.insert(_make_individual([2.5], weights, (1.0,)))
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=-3, source=front)
     logger.record(generation=0, source=front)
 
@@ -270,10 +265,10 @@ def test_record_negative_and_zero_generations() -> None:
 
 def test_record_individual_with_empty_genome() -> None:
     weights = (1.0,)
-    front = ParetoFront()
+    front = ParetoFront[list[Gene]]()
     front.insert(_make_individual([], weights, (4.0,)))
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=0, source=front)
 
     df = logger.dataframe
@@ -294,7 +289,7 @@ def test_record_individual_with_invalid_fitness_falls_back_to_empty_list() -> (
 
     stub_hall_of_fame = _StubHallOfFame([unassessed, invalidated, valid])
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=2, source=stub_hall_of_fame)
 
     df = logger.dataframe
@@ -313,11 +308,11 @@ def test_record_isolates_history_from_subsequent_mutations() -> None:
     original_individual = _make_individual([1.0, 2.0, 3.0], weights, (5.0,))
     stub_hall_of_fame = _StubHallOfFame([original_individual])
 
-    logger = HistoryLogger()
+    logger = HistoryLogger[list[Gene]]()
     logger.record(generation=0, source=stub_hall_of_fame)
 
-    original_individual[0] = 999.0
-    original_individual.append(888.0)
+    original_individual.genome[0] = 999.0
+    original_individual.genome.append(888.0)
     original_individual.fitness.invalidate()
     stub_hall_of_fame.clear()
 

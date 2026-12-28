@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict
+import copy
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 import polars as pl
-from typing_extensions import override
+from typing_extensions import TypedDict, override
 
 from .hall_of_fame import HallOfFame
 from .recorder import Recorder
@@ -11,26 +12,33 @@ from .recorder import Recorder
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from .individual import Gene
+GenomeT = TypeVar("GenomeT")
 
 
-class _IndividualSnapshot(TypedDict):
+class _IndividualSnapshot(TypedDict, Generic[GenomeT]):
     rank: int
     fitness: Sequence[float]
-    genome: list[Gene]
+    genome: GenomeT
 
 
-class _HistoryRow(TypedDict):
+class _HistoryRow(TypedDict, Generic[GenomeT]):
     generation: int
-    hall_of_fame: list[_IndividualSnapshot]
+    hall_of_fame: list[_IndividualSnapshot[GenomeT]]
 
 
-class HistoryLogger(Recorder[HallOfFame, _HistoryRow]):
+class HistoryLogger(
+    Recorder[HallOfFame[GenomeT], _HistoryRow[GenomeT]],
+    Generic[GenomeT],
+):
     __slots__: tuple[str, ...] = ()
 
     @override
-    def record(self, generation: int, source: HallOfFame) -> None:
-        hall_of_fame_records: list[_IndividualSnapshot] = []
+    def record(
+        self,
+        generation: int,
+        source: HallOfFame[GenomeT],
+    ) -> None:
+        hall_of_fame_records: list[_IndividualSnapshot[GenomeT]] = []
 
         for rank, individual in enumerate(source, start=1):
             values = individual.fitness.values
@@ -43,7 +51,7 @@ class HistoryLogger(Recorder[HallOfFame, _HistoryRow]):
                 {
                     "rank": rank,
                     "fitness": fitness_values,
-                    "genome": individual[:],
+                    "genome": copy.deepcopy(individual.genome),
                 }
             )
 

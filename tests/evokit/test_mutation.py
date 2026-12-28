@@ -16,13 +16,14 @@ from asian_asteroid_destroyers.chromosomes import (
     flatten_chromosome,
 )
 from asian_asteroid_destroyers.evokit import (
-    get_individual_class,
+    Fitness,
+    Gene,
+    Individual,
     mut_fuzzy_gaussian,
 )
 
 if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import MFParam
-    from asian_asteroid_destroyers.evokit import Individual
 
 _INDIVIDUAL_WEIGHTS = (1.0,)
 _PARAM_MIN = -1.5
@@ -30,9 +31,11 @@ _PARAM_MAX = 1.5
 _MIN_MF_WIDTH = 0.05
 
 
-def _make_individual(genes: list[float]) -> Individual:
-    individual_class = get_individual_class(_INDIVIDUAL_WEIGHTS)
-    return individual_class(genes)
+def _make_individual(genes: list[float]) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=list(genes),
+        fitness=Fitness(weights=_INDIVIDUAL_WEIGHTS),
+    )
 
 
 def _make_rule(
@@ -143,9 +146,10 @@ def test_mutates_in_place_and_returns_same_individual_tuple() -> None:
     assert isinstance(result, tuple)
     assert len(result) == 1
     assert result[0] is individual
-    assert len(individual) == len(base_genes)
+    assert len(individual.genome) == len(base_genes)
     assert all(
-        isinstance(gene, float) and math.isfinite(gene) for gene in individual
+        isinstance(gene, float) and math.isfinite(gene)
+        for gene in individual.genome
     )
 
 
@@ -180,8 +184,8 @@ def test_same_seed_is_deterministic_and_different_seeds_can_differ() -> None:
     _ = mutator_a_2(individual_a_2)
     _ = mutator_b(individual_b)
 
-    assert individual_a_1 == individual_a_2
-    assert individual_a_1 != individual_b
+    assert individual_a_1.genome == individual_a_2.genome
+    assert individual_a_1.genome != individual_b.genome
 
 
 def test_zero_probabilities_skip_random_changes_but_still_repair_genome() -> (
@@ -207,15 +211,15 @@ def test_zero_probabilities_skip_random_changes_but_still_repair_genome() -> (
     )
     _ = mutator(individual)
 
-    for i, value in enumerate(individual):
+    for i, value in enumerate(individual.genome):
         if i in gate_positions:
             assert 0.0 <= value <= 1.0
         elif i >= 11:
             if i in (14, 15, 16, 17):
                 assert _PARAM_MIN <= value <= _PARAM_MAX
 
-    assert individual[1] >= individual[0] + _MIN_MF_WIDTH - 1e-12
-    assert individual[2] >= individual[1] + _MIN_MF_WIDTH - 1e-12
+    assert individual.genome[1] >= individual.genome[0] + _MIN_MF_WIDTH - 1e-12
+    assert individual.genome[2] >= individual.genome[1] + _MIN_MF_WIDTH - 1e-12
 
 
 def test_gate_flip_probability_one_flips_gates_without_gaussian_noise() -> (
@@ -241,13 +245,13 @@ def test_gate_flip_probability_one_flips_gates_without_gaussian_noise() -> (
     _ = mutator(individual)
 
     for position in gate_positions:
-        assert individual[position] == pytest.approx(0.75)
+        assert individual.genome[position] == pytest.approx(0.75)
 
     non_gate_indices = [
         i for i in range(len(initial_genes)) if i not in gate_set
     ]
     for i in non_gate_indices:
-        assert individual[i] == pytest.approx(initial_genes[i])
+        assert individual.genome[i] == pytest.approx(initial_genes[i])
 
 
 def test_out_of_range_gate_flip_is_clamped_to_unit_interval() -> None:
@@ -278,8 +282,8 @@ def test_out_of_range_gate_flip_is_clamped_to_unit_interval() -> None:
     )
     _ = mutator(individual)
 
-    assert individual[2] == pytest.approx(1.0)
-    assert individual[5] == pytest.approx(0.0)
+    assert individual.genome[2] == pytest.approx(1.0)
+    assert individual.genome[5] == pytest.approx(0.0)
 
 
 def test_independent_probability_one_perturbs_non_gates_and_respects_mu() -> (
@@ -315,10 +319,12 @@ def test_independent_probability_one_perturbs_non_gates_and_respects_mu() -> (
     for _ in range(25):
         individual = _make_individual(list(base_genes))
         _ = mutator(individual)
-        assert individual[3] == pytest.approx(0.4)
+        assert individual.genome[3] == pytest.approx(0.4)
         for index in (0, 1, 2):
-            assert _PARAM_MIN <= individual[index] <= _PARAM_MAX
-            non_gate_deltas.append(individual[index] - base_genes[index])
+            assert _PARAM_MIN <= individual.genome[index] <= _PARAM_MAX
+            non_gate_deltas.append(
+                individual.genome[index] - base_genes[index]
+            )
 
     assert sum(non_gate_deltas) / len(non_gate_deltas) > 0.2
 
@@ -341,7 +347,7 @@ def test_exact_index_alignment_across_multi_node_chromosome() -> None:
     )
     _ = mutator(individual)
 
-    for index, value in enumerate(individual):
+    for index, value in enumerate(individual.genome):
         if index in gate_set:
             assert value == pytest.approx(1.0 - initial_genes[index])
         else:
@@ -365,7 +371,7 @@ def test_repeated_calls_on_same_mutator_advance_rng_state() -> None:
     _ = mutator(first)
     _ = mutator(second)
 
-    assert first != second
+    assert first.genome != second.genome
 
 
 def test_empty_chromosome_handles_empty_individual() -> None:
@@ -382,7 +388,7 @@ def test_empty_chromosome_handles_empty_individual() -> None:
     (returned,) = mutator(individual)
 
     assert returned is individual
-    assert individual == []
+    assert individual.genome == []
 
 
 def test_subsystem_with_zero_rules_has_no_gates() -> None:
@@ -411,8 +417,10 @@ def test_subsystem_with_zero_rules_has_no_gates() -> None:
     )
     _ = mutator(individual)
 
-    assert len(individual) == len(genes)
-    assert all(_PARAM_MIN <= value <= _PARAM_MAX for value in individual)
+    assert len(individual.genome) == len(genes)
+    assert all(
+        _PARAM_MIN <= value <= _PARAM_MAX for value in individual.genome
+    )
 
 
 def test_subsystem_with_zero_mfs_still_flips_gates() -> None:
@@ -440,6 +448,6 @@ def test_subsystem_with_zero_mfs_still_flips_gates() -> None:
     )
     _ = mutator(individual)
 
-    assert individual[0] == pytest.approx(0.2)
-    assert individual[1] == pytest.approx(0.1)
-    assert individual[2] == pytest.approx(0.7)
+    assert individual.genome[0] == pytest.approx(0.2)
+    assert individual.genome[1] == pytest.approx(0.1)
+    assert individual.genome[2] == pytest.approx(0.7)

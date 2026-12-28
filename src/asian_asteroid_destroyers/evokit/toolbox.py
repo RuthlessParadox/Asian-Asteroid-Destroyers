@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import copy
 import random
-from typing import TYPE_CHECKING, Literal, NoReturn, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    Generic,
+    Literal,
+    NoReturn,
+    TypeVar,
+    cast,
+    overload,
+)
 
-from .individual import get_individual_class
+from .fitness import Fitness
+from .individual import Individual
 from .types import (
     CloneMethod,
     CrossoverOperator,
     FitnessEvaluator,
+    Gene,
     IndividualGenerator,
     MapMethod,
     MutationOperator,
@@ -17,10 +27,9 @@ from .types import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
-    from .individual import Individual
-    from .types import Population
+GenomeT = TypeVar("GenomeT")
 
 SlotName = Literal[
     "clone",
@@ -45,7 +54,7 @@ def _unregistered_stub(slot_name: SlotName) -> Callable[..., NoReturn]:
     return _stub
 
 
-class Toolbox:
+class Toolbox(Generic[GenomeT]):
     __slots__: tuple[str, ...] = (
         "clone",
         "map",
@@ -59,16 +68,16 @@ class Toolbox:
         "select_survivors",
     )
 
-    clone: CloneMethod
-    map: MapMethod
-    individual: IndividualGenerator
-    population: PopulationGenerator
-    evaluate: FitnessEvaluator
-    mate: CrossoverOperator
-    mutate: MutationOperator
-    select: SelectionOperator
-    select_parents: SelectionOperator
-    select_survivors: SelectionOperator
+    clone: CloneMethod[GenomeT]
+    map: MapMethod[GenomeT]
+    individual: IndividualGenerator[GenomeT]
+    population: PopulationGenerator[GenomeT]
+    evaluate: FitnessEvaluator[GenomeT]
+    mate: CrossoverOperator[GenomeT]
+    mutate: MutationOperator[GenomeT]
+    select: SelectionOperator[GenomeT]
+    select_parents: SelectionOperator[GenomeT]
+    select_survivors: SelectionOperator[GenomeT]
 
     def __init__(self) -> None:
         self.clone = copy.deepcopy
@@ -86,52 +95,56 @@ class Toolbox:
     def register(
         self,
         alias: Literal["clone"],
-        function: CloneMethod,
+        function: CloneMethod[GenomeT],
     ) -> None: ...
 
     @overload
-    def register(self, alias: Literal["map"], function: MapMethod) -> None: ...
+    def register(
+        self,
+        alias: Literal["map"],
+        function: MapMethod[GenomeT],
+    ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["individual"],
-        function: IndividualGenerator,
+        function: IndividualGenerator[GenomeT],
     ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["population"],
-        function: PopulationGenerator,
+        function: PopulationGenerator[GenomeT],
     ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["evaluate"],
-        function: FitnessEvaluator,
+        function: FitnessEvaluator[GenomeT],
     ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["mate"],
-        function: CrossoverOperator,
+        function: CrossoverOperator[GenomeT],
     ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["mutate"],
-        function: MutationOperator,
+        function: MutationOperator[GenomeT],
     ) -> None: ...
 
     @overload
     def register(
         self,
         alias: Literal["select", "select_parents", "select_survivors"],
-        function: SelectionOperator,
+        function: SelectionOperator[GenomeT],
     ) -> None: ...
 
     def register(
@@ -141,25 +154,31 @@ class Toolbox:
     ) -> None:
         match alias:
             case "clone":
-                self.clone = cast(CloneMethod, function)
+                self.clone = cast(CloneMethod[GenomeT], function)
             case "map":
-                self.map = cast(MapMethod, function)
+                self.map = cast(MapMethod[GenomeT], function)
             case "individual":
-                self.individual = cast(IndividualGenerator, function)
+                self.individual = cast(IndividualGenerator[GenomeT], function)
             case "population":
-                self.population = cast(PopulationGenerator, function)
+                self.population = cast(PopulationGenerator[GenomeT], function)
             case "evaluate":
-                self.evaluate = cast(FitnessEvaluator, function)
+                self.evaluate = cast(FitnessEvaluator[GenomeT], function)
             case "mate":
-                self.mate = cast(CrossoverOperator, function)
+                self.mate = cast(CrossoverOperator[GenomeT], function)
             case "mutate":
-                self.mutate = cast(MutationOperator, function)
+                self.mutate = cast(MutationOperator[GenomeT], function)
             case "select":
-                self.select = cast(SelectionOperator, function)
+                self.select = cast(SelectionOperator[GenomeT], function)
             case "select_parents":
-                self.select_parents = cast(SelectionOperator, function)
+                self.select_parents = cast(
+                    SelectionOperator[GenomeT],
+                    function,
+                )
             case "select_survivors":
-                self.select_survivors = cast(SelectionOperator, function)
+                self.select_survivors = cast(
+                    SelectionOperator[GenomeT],
+                    function,
+                )
 
     def unregister(self, alias: SlotName) -> None:
         match alias:
@@ -186,22 +205,25 @@ class Toolbox:
 
 
 def _get_default_individual_factory(
-    individual_class: type[Individual],
+    weights: tuple[float, ...],
     gene_size: int,
-) -> IndividualGenerator:
+) -> IndividualGenerator[list[Gene]]:
     if gene_size < 0:
         raise ValueError(f"'gene_size' must be non-negative, got {gene_size}.")
 
-    def default_individual_factory() -> Individual:
-        return individual_class(random.random() for _ in range(gene_size))
+    def default_individual_factory() -> Individual[list[Gene]]:
+        return Individual[list[Gene]](
+            genome=[random.random() for _ in range(gene_size)],
+            fitness=Fitness(weights=weights),
+        )
 
     return default_individual_factory
 
 
 def _get_default_population_factory(
-    toolbox: Toolbox,
-) -> PopulationGenerator:
-    def default_population_factory(n: int) -> Population:
+    toolbox: Toolbox[GenomeT],
+) -> PopulationGenerator[GenomeT]:
+    def default_population_factory(n: int) -> Sequence[Individual[GenomeT]]:
         if n < 0:
             raise ValueError(
                 f"Population size 'n' must be non-negative, got {n}."
@@ -212,18 +234,18 @@ def _get_default_population_factory(
 
 
 def build_toolbox(
-    evaluation_function: FitnessEvaluator,
+    evaluation_function: FitnessEvaluator[list[Gene]],
     weights: tuple[float, ...] = (1.0,),
     gene_size: int | None = None,
-    individual_factory: IndividualGenerator | None = None,
-    population_factory: PopulationGenerator | None = None,
-    mate_operator: CrossoverOperator | None = None,
-    mutate_operator: MutationOperator | None = None,
-    select_operator: SelectionOperator | None = None,
-    select_parents_operator: SelectionOperator | None = None,
-    select_survivors_operator: SelectionOperator | None = None,
-) -> Toolbox:
-    toolbox = Toolbox()
+    individual_factory: IndividualGenerator[list[Gene]] | None = None,
+    population_factory: PopulationGenerator[list[Gene]] | None = None,
+    mate_operator: CrossoverOperator[list[Gene]] | None = None,
+    mutate_operator: MutationOperator[list[Gene]] | None = None,
+    select_operator: SelectionOperator[list[Gene]] | None = None,
+    select_parents_operator: SelectionOperator[list[Gene]] | None = None,
+    select_survivors_operator: SelectionOperator[list[Gene]] | None = None,
+) -> Toolbox[list[Gene]]:
+    toolbox = Toolbox[list[Gene]]()
     toolbox.register("evaluate", evaluation_function)
 
     resolved_individual_factory = individual_factory
@@ -236,10 +258,9 @@ def build_toolbox(
             raise ValueError(
                 f"'gene_size' must be non-negative, got {gene_size}."
             )
-        individual_class = get_individual_class(weights)
         resolved_individual_factory = _get_default_individual_factory(
-            individual_class,
-            gene_size,
+            weights=weights,
+            gene_size=gene_size,
         )
 
     toolbox.register("individual", resolved_individual_factory)

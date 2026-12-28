@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 import signal
-from collections.abc import Callable
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 import numpy as np
 from pathos.multiprocessing import ProcessPool
 
 from .hall_of_fame import HallOfFame
+from .individual import Individual
 from .seeding import derive_generation_seed
-from .types import Population
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, MutableSequence, Sequence
+    from collections.abc import Iterable, MutableSequence
 
     from .history_logger import HistoryLogger
-    from .individual import Individual
     from .logbook import Logbook
     from .statistics import Statistics
     from .time_saver import TimeSaver
@@ -23,35 +23,66 @@ if TYPE_CHECKING:
     from .toolbox import Toolbox
     from .types import EvaluationTask, FitnessEvaluator
 
+GenomeT = TypeVar("GenomeT")
 
-class TrainingResult(NamedTuple):
-    final_population: Population
+
+@dataclass(frozen=True, slots=True)
+class TrainingResult(Generic[GenomeT]):
+    final_population: Sequence[Individual[GenomeT]]
     logbook: Logbook | None
-    history_logger: HistoryLogger | None
+    history_logger: HistoryLogger[GenomeT] | None
     time_saver: TimeSaver | None
-    hall_of_fame: HallOfFame | None
+    hall_of_fame: HallOfFame[GenomeT] | None
 
 
-class _SeededEvaluationTask(NamedTuple):
-    individual: Individual
-    evaluation_seed: int | Sequence[int]
-    pool_epoch: int
+class _SeededEvaluationTask(Generic[GenomeT]):
+    __slots__: tuple[str, ...] = (
+        "_individual",
+        "_evaluation_seed",
+        "_pool_epoch",
+    )
+
+    _individual: Individual[GenomeT]
+    _evaluation_seed: int | Sequence[int]
+    _pool_epoch: int
+
+    def __init__(
+        self,
+        individual: Individual[GenomeT],
+        evaluation_seed: int | Sequence[int],
+        pool_epoch: int,
+    ) -> None:
+        self._individual = individual
+        self._evaluation_seed = evaluation_seed
+        self._pool_epoch = pool_epoch
+
+    @property
+    def individual(self) -> Individual[GenomeT]:
+        return self._individual
+
+    @property
+    def evaluation_seed(self) -> int | Sequence[int]:
+        return self._evaluation_seed
+
+    @property
+    def pool_epoch(self) -> int:
+        return self._pool_epoch
 
 
 PoolRefreshHook = Callable[
-    [int, Population, HallOfFame | None],
+    [int, Sequence[Individual[GenomeT]], HallOfFame[GenomeT] | None],
     tuple[int, bool],
 ]
-CheckpointCallback = Callable[[int, TrainingResult, int], None]
+CheckpointCallback = Callable[[int, TrainingResult[GenomeT], int], None]
 
 
-class EvolutionAlgorithm(Protocol):
+class EvolutionAlgorithm(Protocol[GenomeT]):
     __name__: str
     __module__: str
 
     def __call__(
         self,
-        toolbox: Toolbox,
+        toolbox: Toolbox[GenomeT],
         cx_pb: float,
         mut_pb: float,
         generations: int,
@@ -62,21 +93,21 @@ class EvolutionAlgorithm(Protocol):
         workers: int | None = None,
         re_evaluate_interval: int | None = None,
         initial_pool_epoch: int = 0,
-        refresh_pool_epoch: PoolRefreshHook | None = None,
-        hall_of_fame: HallOfFame | None = None,
-        statistics: Statistics | None = None,
+        refresh_pool_epoch: PoolRefreshHook[GenomeT] | None = None,
+        hall_of_fame: HallOfFame[GenomeT] | None = None,
+        statistics: Statistics[GenomeT] | None = None,
         training_timer: Timer | None = None,
         logbook: Logbook | None = None,
-        history_logger: HistoryLogger | None = None,
+        history_logger: HistoryLogger[GenomeT] | None = None,
         time_saver: TimeSaver | None = None,
-        checkpoint_callback: CheckpointCallback | None = None,
-        initial_population: Population | None = None,
+        checkpoint_callback: CheckpointCallback[GenomeT] | None = None,
+        initial_population: Sequence[Individual[GenomeT]] | None = None,
         start_generation: int = 1,
-    ) -> TrainingResult: ...
+    ) -> TrainingResult[GenomeT]: ...
 
 
 def run_nsga_evolution(
-    toolbox: Toolbox,
+    toolbox: Toolbox[GenomeT],
     cx_pb: float,
     mut_pb: float,
     generations: int,
@@ -87,17 +118,17 @@ def run_nsga_evolution(
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
     initial_pool_epoch: int = 0,
-    refresh_pool_epoch: PoolRefreshHook | None = None,
-    hall_of_fame: HallOfFame | None = None,
-    statistics: Statistics | None = None,
+    refresh_pool_epoch: PoolRefreshHook[GenomeT] | None = None,
+    hall_of_fame: HallOfFame[GenomeT] | None = None,
+    statistics: Statistics[GenomeT] | None = None,
     training_timer: Timer | None = None,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
+    history_logger: HistoryLogger[GenomeT] | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: CheckpointCallback | None = None,
-    initial_population: Population | None = None,
+    checkpoint_callback: CheckpointCallback[GenomeT] | None = None,
+    initial_population: Sequence[Individual[GenomeT]] | None = None,
     start_generation: int = 1,
-) -> TrainingResult:
+) -> TrainingResult[GenomeT]:
     _validate_parameters(
         cx_pb=cx_pb,
         mut_pb=mut_pb,
@@ -120,7 +151,7 @@ def run_nsga_evolution(
         if isinstance(seed, np.random.Generator)
         else np.random.default_rng(seed)
     )
-    population = (
+    population: Sequence[Individual[GenomeT]] = (
         initial_population
         if initial_population is not None
         else toolbox.population(population_size)
@@ -161,7 +192,9 @@ def run_nsga_evolution(
             )
 
             parents = toolbox.select_parents(population, population_size)
-            offspring = [toolbox.clone(individual) for individual in parents]
+            offspring: list[Individual[GenomeT]] = [
+                toolbox.clone(individual) for individual in parents
+            ]
 
             _apply_crossover(toolbox, offspring, cx_pb, rng)
             _apply_mutation(toolbox, offspring, mut_pb, rng)
@@ -260,7 +293,7 @@ def _validate_parameters(
     mut_pb: float,
     generations: int,
     population_size: int,
-    initial_population: Population | None,
+    initial_population: Sequence[Individual[GenomeT]] | None,
     start_generation: int,
     re_evaluate_interval: int | None,
     initial_pool_epoch: int,
@@ -331,10 +364,10 @@ def _ignore_sigint() -> None:
 
 
 def _make_evaluation_task(
-    individual: Individual,
+    individual: Individual[GenomeT],
     evaluation_seed: int,
     pool_epoch: int,
-) -> EvaluationTask:
+) -> EvaluationTask[Individual[GenomeT]]:
     return _SeededEvaluationTask(
         individual=individual,
         evaluation_seed=evaluation_seed,
@@ -344,8 +377,8 @@ def _make_evaluation_task(
 
 def _evaluate_seeded_individuals(
     pool: ProcessPool,
-    evaluate_function: FitnessEvaluator,
-    individuals: Population,
+    evaluate_function: FitnessEvaluator[GenomeT],
+    individuals: Sequence[Individual[GenomeT]],
     generation_seed: int,
     pool_epoch: int,
 ) -> None:
@@ -368,8 +401,8 @@ def _evaluate_seeded_individuals(
     ]
     typed_map: Callable[
         [
-            Callable[[EvaluationTask], tuple[float, ...]],
-            list[EvaluationTask],
+            Callable[[EvaluationTask[Individual[GenomeT]]], tuple[float, ...]],
+            list[EvaluationTask[Individual[GenomeT]]],
         ],
         Iterable[tuple[float, ...]],
     ] = pool.map
@@ -379,8 +412,8 @@ def _evaluate_seeded_individuals(
 
 
 def _apply_crossover(
-    toolbox: Toolbox,
-    offspring: MutableSequence[Individual],
+    toolbox: Toolbox[GenomeT],
+    offspring: MutableSequence[Individual[GenomeT]],
     cx_pb: float,
     rng: np.random.Generator,
 ) -> None:
@@ -395,8 +428,8 @@ def _apply_crossover(
 
 
 def _apply_mutation(
-    toolbox: Toolbox,
-    offspring: MutableSequence[Individual],
+    toolbox: Toolbox[GenomeT],
+    offspring: MutableSequence[Individual[GenomeT]],
     mut_pb: float,
     rng: np.random.Generator,
 ) -> None:
@@ -409,15 +442,15 @@ def _apply_mutation(
 def _record_generation_metrics(
     *,
     generation: int,
-    population: Population,
+    population: Sequence[Individual[GenomeT]],
     pool_epoch: int,
-    hall_of_fame: HallOfFame | None,
-    statistics: Statistics | None,
+    hall_of_fame: HallOfFame[GenomeT] | None,
+    statistics: Statistics[GenomeT] | None,
     training_timer: Timer | None,
     logbook: Logbook | None,
-    history_logger: HistoryLogger | None,
+    history_logger: HistoryLogger[GenomeT] | None,
     time_saver: TimeSaver | None,
-    checkpoint_callback: CheckpointCallback | None,
+    checkpoint_callback: CheckpointCallback[GenomeT] | None,
 ) -> None:
     elapsed_time: float | None = None
     if training_timer is not None:

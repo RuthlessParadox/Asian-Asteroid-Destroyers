@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
     HistoryLogger,
     Individual,
     Logbook,
@@ -19,14 +21,19 @@ from asian_asteroid_destroyers.infrastructure import (
 def _make_training_result(
     *,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
+    history_logger: HistoryLogger[list[Gene]] | None = None,
     time_saver: TimeSaver | None = None,
-    final_population: list[Individual] | None = None,
-) -> TrainingResult:
+    final_population: list[Individual[list[Gene]]] | None = None,
+) -> TrainingResult[list[Gene]]:
     population = (
         final_population
         if final_population is not None
-        else [Individual([0.25, 0.75])]
+        else [
+            Individual[list[Gene]](
+                genome=[0.25, 0.75],
+                fitness=Fitness(weights=(1.0,)),
+            )
+        ]
     )
     return TrainingResult(
         final_population=population,
@@ -37,8 +44,8 @@ def _make_training_result(
     )
 
 
-def _make_recorders() -> tuple[Logbook, HistoryLogger, TimeSaver]:
-    return Logbook(), HistoryLogger(), TimeSaver()
+def _make_recorders() -> tuple[Logbook, HistoryLogger[list[Gene]], TimeSaver]:
+    return Logbook(), HistoryLogger[list[Gene]](), TimeSaver()
 
 
 def test_registry_has_unique_slots_and_non_empty_metadata() -> None:

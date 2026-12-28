@@ -16,14 +16,14 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
     from .individual import Individual
-    from .types import CrossoverOperator
+    from .types import CrossoverOperator, Gene
 
 
 def cx_fuzzy_blend(
     template: ControllerChromosome,
     rng: np.random.Generator,
     alpha: float = 0.25,
-) -> CrossoverOperator:
+) -> CrossoverOperator[list[Gene]]:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
 
@@ -91,11 +91,11 @@ def cx_fuzzy_blend(
     )
 
     def cx_fuzzy_blend_wrapper(
-        individual_1: Individual,
-        individual_2: Individual,
-    ) -> tuple[Individual, Individual]:
-        array_1 = np.array(individual_1, dtype=np.float64)
-        array_2 = np.array(individual_2, dtype=np.float64)
+        individual_1: Individual[list[Gene]],
+        individual_2: Individual[list[Gene]],
+    ) -> tuple[Individual[list[Gene]], Individual[list[Gene]]]:
+        array_1 = np.asarray(individual_1.genome, dtype=np.float64)
+        array_2 = np.asarray(individual_2.genome, dtype=np.float64)
 
         output_1 = array_1.copy()
         output_2 = array_2.copy()
@@ -152,8 +152,8 @@ def cx_fuzzy_blend(
                 trapezoidal_array,
             )
 
-        individual_1[:] = output_1.tolist()
-        individual_2[:] = output_2.tolist()
+        individual_1.genome = output_1.tolist()
+        individual_2.genome = output_2.tolist()
 
         return individual_1, individual_2
 

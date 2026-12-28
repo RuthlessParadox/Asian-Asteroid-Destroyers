@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Generic, Literal, TypeVar
 
 import numpy as np
 import polars as pl
 
-from .types import Population
+from .individual import Individual
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
 
     import numpy.typing as npt
 
+
+GenomeT = TypeVar("GenomeT")
 StatReducerName = Literal["mean", "median", "min", "max", "std"]
 StatScalar = float | int | bool
-PopulationMetric = Callable[[Population], StatScalar]
+PopulationMetric = Callable[[Sequence[Individual[GenomeT]]], StatScalar]
 StatRow = dict[str, StatScalar]
 
 _DEFAULT_REDUCERS: tuple[StatReducerName, ...] = (
@@ -44,7 +46,7 @@ def _reduce_column(
             return float(np.std(column))
 
 
-class Statistics:
+class Statistics(Generic[GenomeT]):
     __slots__: tuple[str, ...] = (
         "_objective_indices",
         "_objective_names",
@@ -58,7 +60,10 @@ class Statistics:
     _objective_names: tuple[str, ...]
     _reducers: tuple[StatReducerName, ...]
     _weight_aligned: bool
-    _extra_metrics: dict[str, PopulationMetric]
+    _extra_metrics: dict[
+        str,
+        Callable[[Sequence[Individual[GenomeT]]], StatScalar],
+    ]
     _schema: dict[str, pl.DataType]
 
     def __init__(
@@ -68,7 +73,11 @@ class Statistics:
         objective_indices: Sequence[int] | None = None,
         reducers: Sequence[StatReducerName] = _DEFAULT_REDUCERS,
         weight_aligned: bool = False,
-        extra_metrics: Mapping[str, PopulationMetric] | None = None,
+        extra_metrics: Mapping[
+            str,
+            Callable[[Sequence[Individual[GenomeT]]], StatScalar],
+        ]
+        | None = None,
     ) -> None:
         if objective_indices is None and objective_names is None:
             resolved_indices = (0,)
@@ -107,9 +116,10 @@ class Statistics:
         for reducer in resolved_reducers:
             _ = _reduce_column(np.zeros(1, dtype=np.float64), reducer)
 
-        resolved_extra: dict[str, PopulationMetric] = (
-            dict(extra_metrics) if extra_metrics is not None else {}
-        )
+        resolved_extra: dict[
+            str,
+            Callable[[Sequence[Individual[GenomeT]]], StatScalar],
+        ] = dict(extra_metrics) if extra_metrics is not None else {}
 
         schema: dict[str, pl.DataType] = {}
         for name in resolved_names:
@@ -141,7 +151,7 @@ class Statistics:
 
     def _extract_objective_matrix(
         self,
-        population: Population,
+        population: Sequence[Individual[GenomeT]],
     ) -> npt.NDArray[np.float64]:
         population_size = len(population)
         objective_count = len(self._objective_indices)
@@ -191,7 +201,7 @@ class Statistics:
 
         return matrix
 
-    def compile(self, population: Population) -> StatRow:
+    def compile(self, population: Sequence[Individual[GenomeT]]) -> StatRow:
         if not population:
             raise ValueError(
                 "Cannot compile statistics from an empty population."

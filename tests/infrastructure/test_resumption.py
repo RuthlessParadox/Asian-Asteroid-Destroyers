@@ -10,12 +10,14 @@ import pytest
 
 from asian_asteroid_destroyers.evaluation import OpponentSpec
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
     HistoryLogger,
+    Individual,
     Logbook,
     ParetoFront,
     TimeSaver,
     TrainingResult,
-    get_individual_class,
 )
 from asian_asteroid_destroyers.infrastructure import (
     EMERGENCY_RUNTIME_FILENAME,
@@ -38,16 +40,18 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import (
         CheckpointCallback,
         HallOfFame,
-        Individual,
         PoolRefreshHook,
-        Population,
     )
     from asian_asteroid_destroyers.infrastructure import ArtifactMode
 
 
-def _make_individual(genes: Sequence[float] | None = None) -> Individual:
-    individual_class = get_individual_class((1.0, -1.0))
-    return individual_class(genes)
+def _make_individual(
+    genes: Sequence[float] | None = None,
+) -> Individual[list[Gene]]:
+    return Individual[list[Gene]](
+        genome=list(genes) if genes is not None else [],
+        fitness=Fitness(weights=(1.0, -1.0)),
+    )
 
 
 def _sample_algorithm(
@@ -62,17 +66,17 @@ def _sample_algorithm(
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
     initial_pool_epoch: int = 0,
-    refresh_pool_epoch: PoolRefreshHook | None = None,
-    hall_of_fame: HallOfFame | None = None,
+    refresh_pool_epoch: PoolRefreshHook[list[Gene]] | None = None,
+    hall_of_fame: HallOfFame[list[Gene]] | None = None,
     statistics: object = None,
     training_timer: object = None,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
+    history_logger: HistoryLogger[list[Gene]] | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: CheckpointCallback | None = None,
-    initial_population: Population | None = None,
+    checkpoint_callback: CheckpointCallback[list[Gene]] | None = None,
+    initial_population: Sequence[Individual[list[Gene]]] | None = None,
     start_generation: int = 1,
-) -> TrainingResult:
+) -> TrainingResult[list[Gene]]:
     _ = (
         toolbox,
         cx_pb,
@@ -106,10 +110,10 @@ def _sample_algorithm(
 
 def _make_sample_recorders(
     generations: Sequence[int],
-    hall_of_fame: HallOfFame | None = None,
-) -> tuple[Logbook, HistoryLogger, TimeSaver]:
+    hall_of_fame: HallOfFame[list[Gene]] | None = None,
+) -> tuple[Logbook, HistoryLogger[list[Gene]], TimeSaver]:
     logbook = Logbook()
-    history_logger = HistoryLogger()
+    history_logger = HistoryLogger[list[Gene]]()
     time_saver = TimeSaver()
 
     for generation in generations:
@@ -156,8 +160,8 @@ def _write_raw_payload(
     algorithm_path: str,
     generation: int,
     pool_epoch: int | None,
-    final_population: Population,
-    hall_of_fame: HallOfFame | None,
+    final_population: Sequence[Individual[list[Gene]]],
+    hall_of_fame: HallOfFame[list[Gene]] | None,
     rng: np.random.Generator,
     master_seed: int,
 ) -> None:
@@ -181,7 +185,7 @@ def _write_recorders(
     mode: ArtifactMode,
     generation: int | None,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
+    history_logger: HistoryLogger[list[Gene]] | None = None,
     time_saver: TimeSaver | None = None,
 ) -> None:
     recorders_by_slot = {
@@ -211,7 +215,7 @@ def test_load_resumption_workspace_periodic_round_trip(
     pool_epoch = 3
     rng = _advance_rng(seed=99, draws=7)
 
-    hall_of_fame = ParetoFront(max_size=4, seed=11)
+    hall_of_fame = ParetoFront[list[Gene]](max_size=4, seed=11)
     individual_a = _make_individual([1.5, -2.5])
     individual_a.fitness.values = (3.0, -1.0)
     individual_b = _make_individual([0.5, -4.0])
@@ -251,7 +255,10 @@ def test_load_resumption_workspace_periodic_round_trip(
     assert workspace.pool_epoch == pool_epoch
     assert workspace.master_seed == master_seed
     assert len(workspace.saved_state.final_population) == 2
-    assert list(workspace.saved_state.final_population[0]) == [1.5, -2.5]
+    assert list(workspace.saved_state.final_population[0].genome) == [
+        1.5,
+        -2.5,
+    ]
     assert workspace.saved_state.final_population[0].fitness.values == (
         3.0,
         -1.0,
@@ -261,8 +268,9 @@ def test_load_resumption_workspace_periodic_round_trip(
     assert workspace_hall_of_fame.max_size == 4
     assert len(workspace_hall_of_fame) == len(hall_of_fame)
     assert [
-        (list(item), item.fitness.values) for item in workspace_hall_of_fame
-    ] == [(list(item), item.fitness.values) for item in hall_of_fame]
+        (list(item.genome), item.fitness.values)
+        for item in workspace_hall_of_fame
+    ] == [(list(item.genome), item.fitness.values) for item in hall_of_fame]
     assert workspace.rng.random() == expected_rng.random()
 
     workspace_logbook = workspace.saved_state.logbook

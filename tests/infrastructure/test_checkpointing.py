@@ -3,7 +3,6 @@ from __future__ import annotations
 import gzip
 import inspect
 import pickle
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -11,13 +10,14 @@ import numpy as np
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
+    Fitness,
+    Gene,
     HistoryLogger,
     Individual,
     Logbook,
     ParetoFront,
     TimeSaver,
     TrainingResult,
-    get_individual_class,
 )
 from asian_asteroid_destroyers.infrastructure import (
     EMERGENCY_RUNTIME_FILENAME,
@@ -28,13 +28,12 @@ from asian_asteroid_destroyers.infrastructure import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from asian_asteroid_destroyers.evokit import (
         CheckpointCallback,
         HallOfFame,
         PoolRefreshHook,
-        Population,
         Statistics,
         Timer,
         Toolbox,
@@ -52,7 +51,7 @@ def _emergency_recorder_filename(stem: str) -> str:
 
 
 def _dummy_algorithm(
-    toolbox: Toolbox,
+    toolbox: Toolbox[list[Gene]],
     cx_pb: float,
     mut_pb: float,
     generations: int,
@@ -63,17 +62,17 @@ def _dummy_algorithm(
     workers: int | None = None,
     re_evaluate_interval: int | None = None,
     initial_pool_epoch: int = 0,
-    refresh_pool_epoch: PoolRefreshHook | None = None,
-    hall_of_fame: HallOfFame | None = None,
-    statistics: Statistics | None = None,
+    refresh_pool_epoch: PoolRefreshHook[list[Gene]] | None = None,
+    hall_of_fame: HallOfFame[list[Gene]] | None = None,
+    statistics: Statistics[list[Gene]] | None = None,
     training_timer: Timer | None = None,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger | None = None,
+    history_logger: HistoryLogger[list[Gene]] | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: CheckpointCallback | None = None,
-    initial_population: Population | None = None,
+    checkpoint_callback: CheckpointCallback[list[Gene]] | None = None,
+    initial_population: Sequence[Individual[list[Gene]]] | None = None,
     start_generation: int = 1,
-) -> TrainingResult:
+) -> TrainingResult[list[Gene]]:
     _ = (
         toolbox,
         cx_pb,
@@ -101,16 +100,24 @@ def _dummy_algorithm(
     )
 
 
-def _make_population(size: int = 2) -> list[Individual]:
-    return [Individual([float(i)]) for i in range(size)]
+def _make_population(size: int = 2) -> list[Individual[list[Gene]]]:
+    return [
+        Individual[list[Gene]](
+            genome=[float(i)],
+            fitness=Fitness(weights=(1.0,)),
+        )
+        for i in range(size)
+    ]
 
 
-def _make_populated_hof() -> ParetoFront:
-    hall_of_fame = ParetoFront(seed=42)
-    individual_class = get_individual_class((1.0, -1.0))
-    individual = individual_class([0.25, 0.75])
-    individual.fitness.values = (12.5, 3.0)
-    hall_of_fame.insert(individual)
+def _make_populated_hof() -> ParetoFront[list[Gene]]:
+    hall_of_fame = ParetoFront[list[Gene]](seed=42)
+    hall_of_fame.insert(
+        Individual[list[Gene]](
+            genome=[0.25, 0.75],
+            fitness=Fitness(weights=(1.0, -1.0), values=(12.5, 3.0)),
+        )
+    )
     return hall_of_fame
 
 
@@ -259,7 +266,7 @@ class TestMakeCheckpointSaver:
         final_population = payload["final_population"]
         assert isinstance(final_population, list)
         assert [
-            list(cast(Individual, individual))
+            list(cast(Individual[list[Gene]], individual).genome)
             for individual in final_population  # pyright: ignore[reportUnknownVariableType]
         ] == [
             [0.0],
@@ -269,7 +276,12 @@ class TestMakeCheckpointSaver:
         payload_hall_of_fame = payload["hall_of_fame"]
         assert payload_hall_of_fame is not None
         assert isinstance(payload_hall_of_fame, ParetoFront)
-        assert len(payload_hall_of_fame) == 1
+        assert (
+            len(
+                payload_hall_of_fame  # pyright: ignore[reportUnknownArgumentType]
+            )
+            == 1
+        )
         assert payload["master_seed"] == 2026
         assert payload["rng_state"] == expected_rng_state
 
@@ -293,7 +305,7 @@ class TestMakeCheckpointSaver:
             (Logbook(), None, None, {"logbook"}),
             (
                 Logbook(),
-                HistoryLogger(),
+                HistoryLogger[list[Gene]](),
                 TimeSaver(),
                 set(_ALL_RECORDER_STEMS),
             ),
@@ -303,7 +315,7 @@ class TestMakeCheckpointSaver:
         self,
         tmp_path: Path,
         logbook: Logbook | None,
-        history_logger: HistoryLogger | None,
+        history_logger: HistoryLogger[list[Gene]] | None,
         time_saver: TimeSaver | None,
         expected_stems: set[str],
     ) -> None:
@@ -473,42 +485,6 @@ class TestMakeCheckpointSaver:
             tmp_path / "output" / get_periodic_runtime_filename(1)
         ).is_file()
 
-    def test_checkpoint_payload_pickles_after_healed_main_attribute_drift(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        main_module = sys.modules["__main__"]
-        hall_of_fame = _make_populated_hof()
-        member = next(iter(hall_of_fame))
-        assert type(member).__name__.startswith("DynamicIndividual_")
-
-        fitness_class_name = get_individual_class(
-            (1.0, -1.0)
-        ).fitness_type.__name__
-
-        if hasattr(main_module, fitness_class_name):
-            delattr(main_module, fitness_class_name)
-
-        _ = get_individual_class((1.0, -1.0))
-
-        saver = make_checkpoint_saver(
-            output_directory=tmp_path,
-            rng=np.random.default_rng(777),
-            algorithm=_dummy_algorithm,
-            master_seed=2026,
-            save_interval=5,
-        )
-        state = TrainingResult(
-            final_population=_make_population(2),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=hall_of_fame,
-        )
-
-        saver(5, state, 1)
-        assert (tmp_path / get_periodic_runtime_filename(5)).is_file()
-
 
 class TestEmergencySaver:
     def test_snapshot_before_any_update_returns_false_without_writing(
@@ -626,7 +602,12 @@ class TestEmergencySaver:
         payload_hall_of_fame = payload["hall_of_fame"]
         assert payload_hall_of_fame is not None
         assert isinstance(payload_hall_of_fame, ParetoFront)
-        assert len(payload_hall_of_fame) == 1
+        assert (
+            len(
+                payload_hall_of_fame  # pyright: ignore[reportUnknownArgumentType]
+            )
+            == 1
+        )
         assert payload["master_seed"] == 808
         assert (
             payload["algorithm_path"]

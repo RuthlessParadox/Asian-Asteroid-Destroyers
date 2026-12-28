@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import numpy.typing as npt
 
-    from .types import Population, SelectionOperator
+    from .individual import Individual
+    from .types import SelectionOperator
 
+GenomeT = TypeVar("GenomeT")
 
 _DOMINANCE_CHUNK_SIZE = 64
 _ASF_PENALTY_SCALE = 1e6
@@ -25,7 +29,7 @@ def sel_nsga_3(
     inner_subdivisions: int | None = None,
     inner_scale: float = 0.5,
     seed: int | np.random.Generator | None = None,
-) -> SelectionOperator:
+) -> SelectionOperator[GenomeT]:
     if objective_count < 2:
         raise ValueError(
             f"'objective_count' must be at least 2. Got: {objective_count}"
@@ -60,7 +64,10 @@ def sel_nsga_3(
     cached_weights: tuple[float, ...] | None = None
     cached_min_sign: npt.NDArray[np.float64] | None = None
 
-    def sel_nsga_3_wrapper(population: Population, k: int) -> Population:
+    def sel_nsga_3_wrapper(
+        population: Sequence[Individual[GenomeT]],
+        k: int,
+    ) -> Sequence[Individual[GenomeT]]:
         nonlocal cached_weights, cached_min_sign
 
         population_size = len(population)
@@ -173,7 +180,7 @@ def _normalize_reference_directions(
 
 
 def _extract_minimization_objectives(
-    population: Population,
+    population: Sequence[Individual[GenomeT]],
     expected_objectives: int,
     cached_weights: tuple[float, ...] | None,
     cached_min_sign: npt.NDArray[np.float64] | None,
@@ -522,14 +529,17 @@ def sel_random(
     seed: int | np.random.Generator | None = None,
     *,
     replace: bool = True,
-) -> SelectionOperator:
+) -> SelectionOperator[GenomeT]:
     rng = (
         seed
         if isinstance(seed, np.random.Generator)
         else np.random.default_rng(seed)
     )
 
-    def sel_random_wrapper(population: Population, k: int) -> Population:
+    def sel_random_wrapper(
+        population: Sequence[Individual[GenomeT]],
+        k: int,
+    ) -> Sequence[Individual[GenomeT]]:
         population_size = len(population)
         if population_size == 0:
             raise ValueError("'population' must not be empty.")

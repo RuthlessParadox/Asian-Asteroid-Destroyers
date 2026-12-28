@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, TypeVar
 
 import numpy as np
 
@@ -14,7 +14,9 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
-    from asian_asteroid_destroyers.evokit import HallOfFame, Individual
+    from asian_asteroid_destroyers.evokit import Gene, HallOfFame, Individual
+
+GenomeT = TypeVar("GenomeT")
 
 _NORM_EPSILON: Final[float] = 1e-12
 
@@ -37,7 +39,7 @@ def _validate_layout_indices(
 
 
 def _objective_minimization_vector(
-    individual: Individual,
+    individual: Individual[GenomeT],
     weights: tuple[float, ...],
 ) -> npt.NDArray[np.float64]:
     fitness = individual.fitness
@@ -93,7 +95,7 @@ def _farthest_point_index(
 
 
 def select_hall_of_fame_indices(
-    items: Sequence[Individual],
+    items: Sequence[Individual[GenomeT]],
     weights: tuple[float, ...],
     max_snapshots: int,
     layout: ObjectiveLayout | None,
@@ -142,7 +144,7 @@ def select_hall_of_fame_indices(
 
 
 def build_opponent_pool(
-    hall_of_fame: HallOfFame | None,
+    hall_of_fame: HallOfFame[list[Gene]] | None,
     template: ControllerChromosome,
     weights: tuple[float, ...],
     generation: int,
@@ -166,7 +168,10 @@ def build_opponent_pool(
     pool = [anchor]
     for slot, index in enumerate(indices):
         individual = items[index]
-        chromosome = hydrate_chromosome_blueprint(individual[:], template)
+        chromosome = hydrate_chromosome_blueprint(
+            individual.genome,
+            template,
+        )
         pool.append(
             OpponentSpec(
                 kind="chromosome",
