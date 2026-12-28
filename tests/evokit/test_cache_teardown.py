@@ -1,4 +1,5 @@
 import sys
+import types
 
 import pytest
 
@@ -20,6 +21,16 @@ def _cleanup_attributes(module: object, attribute_names: list[str]) -> None:
     for attribute_name in attribute_names:
         if hasattr(module, attribute_name):
             delattr(module, attribute_name)
+
+
+def _install_stand_in_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> types.ModuleType:
+    stand_in_main = types.ModuleType("__main__")
+    patched_modules = dict(sys.modules)
+    patched_modules["__main__"] = stand_in_main
+    monkeypatch.setattr(sys, "modules", patched_modules)
+    return stand_in_main
 
 
 def test_clears_cache_and_deletes_matching_main_module_attributes(
@@ -174,3 +185,86 @@ def test_empty_cache_is_safe_noop(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert cache == {}
     assert getattr(main_module, sentinel_attribute) == 123
+
+
+def test_missing_main_module_in_sys_modules_still_clears_cache_and_runs_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    modules_without_main = {
+        name: module
+        for name, module in sys.modules.items()
+        if name != "__main__"
+    }
+    monkeypatch.setattr(sys, "modules", modules_without_main)
+
+    key: tuple[float, ...] = (1.5, -0.25)
+    cache: dict[tuple[float, ...], type[object]] = {
+        key: _make_dummy_type("Dummy"),
+    }
+    calls: list[bool] = []
+
+    def on_clear() -> None:
+        calls.append(True)
+
+    clear_dynamic_namespace_cache(cache, "DynamicTest_", on_clear=on_clear)
+
+    assert cache == {}
+    assert calls == [True]
+
+
+def test_on_clear_runs_after_cache_and_module_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stand_in_main = _install_stand_in_main(monkeypatch)
+
+    prefix = "DynamicTest_"
+    key: tuple[float, ...] = (0.75, -1.25)
+    attribute_name = f"{prefix}{get_clean_weight_string(key)}"
+    dummy_class = _make_dummy_type(attribute_name)
+    setattr(stand_in_main, attribute_name, dummy_class)
+    cache: dict[tuple[float, ...], type[object]] = {key: dummy_class}
+
+    observed_states: list[tuple[bool, bool]] = []
+
+    def on_clear() -> None:
+        observed_states.append(
+            (
+                cache == {},
+                not hasattr(stand_in_main, attribute_name),
+            )
+        )
+
+    clear_dynamic_namespace_cache(cache, prefix, on_clear=on_clear)
+
+    assert observed_states == [(True, True)]
+    assert cache == {}
+    assert not hasattr(stand_in_main, attribute_name)
+
+
+def test_on_clear_exception_propagates_after_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stand_in_main = _install_stand_in_main(monkeypatch)
+
+    prefix = "DynamicTest_"
+    key: tuple[float, ...] = (-3.5,)
+    attribute_name = f"{prefix}{get_clean_weight_string(key)}"
+    dummy_class = _make_dummy_type(attribute_name)
+    setattr(stand_in_main, attribute_name, dummy_class)
+    cache: dict[tuple[float, ...], type[object]] = {key: dummy_class}
+
+    class _HookFailure(RuntimeError):
+        pass
+
+    def failing_on_clear() -> None:
+        raise _HookFailure("teardown hook failed")
+
+    with pytest.raises(_HookFailure, match="teardown hook failed"):
+        clear_dynamic_namespace_cache(
+            cache,
+            prefix,
+            on_clear=failing_on_clear,
+        )
+
+    assert cache == {}
+    assert not hasattr(stand_in_main, attribute_name)
