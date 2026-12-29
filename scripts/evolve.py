@@ -206,7 +206,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
             trapezoidal_array,
         )
         return Individual(
-            genome=genes.tolist(),  # pyright: ignore[reportAny]
+            genome=genes,
             fitness=Fitness(weights=weights),
         )
 
