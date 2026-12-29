@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import polars as pl
 from kesslergame import TrainerEnvironment
 
@@ -57,7 +58,7 @@ def _parse_finite_gene_list(raw_item: object) -> FlatGenome | None:
     if not isinstance(raw_item, (list, tuple)) or not raw_item:
         return None
 
-    genes: FlatGenome = []
+    genes: list[float] = []
     for entry in cast(Sequence[object], raw_item):
         if isinstance(entry, bool) or not isinstance(entry, (int, float)):
             return None
@@ -66,7 +67,7 @@ def _parse_finite_gene_list(raw_item: object) -> FlatGenome | None:
             return None
         genes.append(value)
 
-    return genes
+    return np.ascontiguousarray(genes, dtype=np.float64)
 
 
 def _extract_candidate_genomes(history_path: Path) -> list[FlatGenome]:
@@ -98,13 +99,13 @@ def _extract_candidate_genomes(history_path: Path) -> list[FlatGenome]:
     )
 
     candidates: list[FlatGenome] = []
-    seen: set[tuple[float, ...]] = set()
+    seen: set[bytes] = set()
 
     for item in raw_genomes:
         genes = _parse_finite_gene_list(item)
         if genes is None:
             continue
-        key = tuple(genes)
+        key = genes.tobytes()
         if key not in seen:
             seen.add(key)
             candidates.append(genes)
@@ -205,8 +206,8 @@ def _select_best_genome(
         ]
 
     zero_death_results = [
-        (deaths, hits, genome_list)
-        for deaths, hits, genome_list in results
+        (deaths, hits, genome_array)
+        for deaths, hits, genome_array in results
         if deaths == 0
     ]
 
@@ -239,9 +240,10 @@ def _select_demo_individual(args: DemoSelectionArgs) -> None:
         scenarios_path=args.scenarios_path,
         workers=args.workers,
     )
+    genome_values: list[float] = best_genome.tolist()  # pyright: ignore[reportAny]
     artifact = _SelectedIndividualArtifact(
-        genome=best_genome,
-        gene_count=len(best_genome),
+        genome=genome_values,
+        gene_count=best_genome.size,
         total_asteroids_hit=best_hits,
         scenarios_evaluated=scenario_count,
         source_parquet=str(args.history_path),

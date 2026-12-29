@@ -27,7 +27,7 @@ def mut_fuzzy_gaussian_batch(
 ) -> BatchMutationOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
-    genome_length = len(flatten_chromosome(template))
+    genome_length = flatten_chromosome(template).size
 
     non_gate_mask = np.ones(genome_length, dtype=bool)
     if gate_indices.size > 0:

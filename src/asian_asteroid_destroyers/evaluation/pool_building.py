@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, TypeVar
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
@@ -14,9 +14,7 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
-    from asian_asteroid_destroyers.evokit import Gene, HallOfFame, Individual
-
-GenomeT = TypeVar("GenomeT")
+    from asian_asteroid_destroyers.evokit import HallOfFame, Individual
 
 _NORM_EPSILON: Final[float] = 1e-12
 
@@ -39,7 +37,7 @@ def _validate_layout_indices(
 
 
 def _objective_minimization_vector(
-    individual: Individual[GenomeT],
+    individual: Individual,
     weights: tuple[float, ...],
 ) -> npt.NDArray[np.float64]:
     fitness = individual.fitness
@@ -95,7 +93,7 @@ def _farthest_point_index(
 
 
 def select_hall_of_fame_indices(
-    items: Sequence[Individual[GenomeT]],
+    items: Sequence[Individual],
     weights: tuple[float, ...],
     max_snapshots: int,
     layout: ObjectiveLayout | None,
@@ -144,7 +142,7 @@ def select_hall_of_fame_indices(
 
 
 def build_opponent_pool(
-    hall_of_fame: HallOfFame[list[Gene]] | None,
+    hall_of_fame: HallOfFame | None,
     template: ControllerChromosome,
     weights: tuple[float, ...],
     generation: int,

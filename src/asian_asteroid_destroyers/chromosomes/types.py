@@ -1,6 +1,9 @@
 from typing import Literal, NamedTuple, Protocol
 
-FlatGenome = list[float]
+import numpy as np
+import numpy.typing as npt
+
+FlatGenome = npt.NDArray[np.float64]
 NodeScope = Literal["per_asteroid", "ship"]
 NodeRole = Literal["threat", "target", "thrust", "turn_rate", "fire", "mine"]
 

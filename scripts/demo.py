@@ -4,6 +4,7 @@ import json
 import math
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
 from kesslergame import KesslerGame
 from kesslergame.graphics import GraphicsType
 
@@ -53,7 +54,7 @@ def _load_genome(individual_path: Path) -> FlatGenome:
             + f"{individual_path}"
         )
 
-    genome: FlatGenome = []
+    genes: list[float] = []
     for entry in genome_raw:  # pyright: ignore[reportUnknownVariableType]
         if isinstance(entry, bool) or not isinstance(entry, (int, float)):
             raise ValueError(
@@ -66,9 +67,9 @@ def _load_genome(individual_path: Path) -> FlatGenome:
                 "Individual 'genome' must contain finite numbers: "
                 + f"{individual_path}"
             )
-        genome.append(value)
+        genes.append(value)
 
-    return genome
+    return np.ascontiguousarray(genes, dtype=np.float64)
 
 
 def _build_controller(

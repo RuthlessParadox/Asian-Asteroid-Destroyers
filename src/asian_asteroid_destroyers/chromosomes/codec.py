@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from .types import (
     ControllerChromosome,
     MFParamTrapezoidal,
@@ -38,7 +40,7 @@ def _membership_function_iterator(param: MFParam) -> Iterator[float]:
 
 def _flatten_subsystem(
     blueprint: SubsystemChromosome,
-    target: FlatGenome,
+    target: list[float],
 ) -> None:
     for param in blueprint.membership_function_pool:
         target.extend(_membership_function_iterator(param))
@@ -50,11 +52,10 @@ def _flatten_subsystem(
 
 
 def flatten_chromosome(chromosome: ControllerChromosome) -> FlatGenome:
-    """Flattens all DAG subsystem blueprints into a single float genome."""
-    flat_genes: FlatGenome = []
+    flat_genes: list[float] = []
     for node in chromosome.nodes:
         _flatten_subsystem(node.subsystem, flat_genes)
-    return flat_genes
+    return np.asarray(flat_genes, dtype=np.float64)
 
 
 def _ensure_available_genes(
@@ -144,16 +145,22 @@ def _hydrate_subsystem(
 
 
 def hydrate_chromosome_blueprint(
-    flat_genes: Sequence[float],
+    flat_genes: FlatGenome,
     template: ControllerChromosome,
 ) -> ControllerChromosome:
-    """Hydrates a flat sequence of float genes into a `ControllerChromosome`."""
+    if flat_genes.ndim != 1:
+        raise ValueError(
+            f"'flat_genes' must be 1D, got shape {flat_genes.shape}."
+        )
+    values: list[float] = (  # pyright: ignore[reportAny]
+        flat_genes.tolist()
+    )
     hydrated_nodes: list[SubsystemNode] = []
     current_index = 0
 
     for node_template in template.nodes:
         hydrated_subsystem, current_index = _hydrate_subsystem(
-            flat_genes,
+            values,
             current_index,
             node_template.subsystem,
         )

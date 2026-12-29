@@ -113,7 +113,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
     dill.settings["recurse"] = True
 
     template = get_default_controller_template()
-    baseline_genes = np.asarray(flatten_chromosome(template), dtype=np.float64)
+    baseline_genes = flatten_chromosome(template)
     flat_genes_length = baseline_genes.size
     weights = (1.0, 1.0, 1.0, -1.0, 1.0)
 
