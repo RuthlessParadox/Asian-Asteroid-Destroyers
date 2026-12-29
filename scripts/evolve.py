@@ -24,7 +24,6 @@ from asian_asteroid_destroyers.evaluation import (
 )
 from asian_asteroid_destroyers.evokit import (
     Fitness,
-    Gene,
     HistoryLogger,
     Individual,
     Logbook,
@@ -33,8 +32,8 @@ from asian_asteroid_destroyers.evokit import (
     Timer,
     TimeSaver,
     build_toolbox,
-    cx_fuzzy_blend,
-    mut_fuzzy_gaussian,
+    cx_fuzzy_blend_batch,
+    mut_fuzzy_gaussian_batch,
     run_nsga_evolution,
     sel_nsga_3,
     sel_random,
@@ -57,6 +56,7 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import (
         EvaluationTask,
         HallOfFame,
+        PopulationBatch,
         TrainingResult,
     )
 
@@ -78,16 +78,11 @@ class _MultiprocessingEvaluationWorker:
     def __init__(self, evaluator: FuzzyFitnessEvaluator) -> None:
         self.evaluator = evaluator
 
-    def __call__(
-        self,
-        task: EvaluationTask[Individual[list[Gene]]],
-    ) -> tuple[float, ...]:
+    def __call__(self, task: EvaluationTask) -> tuple[float, ...]:
         return self.evaluator.evaluate_task(task)
 
 
-def _zero_death_fraction(
-    population: Sequence[Individual[list[Gene]]],
-) -> float:
+def _zero_death_fraction(population: Sequence[Individual]) -> float:
     if not population:
         raise ValueError(
             "Cannot compute zero_death_fraction for an empty population."
@@ -122,7 +117,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
     flat_genes_length = baseline_genes.size
     weights = (1.0, 1.0, 1.0, -1.0, 1.0)
 
-    statistics = Statistics[list[Gene]](
+    statistics = Statistics(
         objective_names=_OBJECTIVE_NAMES,
         extra_metrics={"zero_death_fraction": _zero_death_fraction},
     )
@@ -171,12 +166,9 @@ def _run_evolution(args: EvolutionArgs) -> None:
         )
         rng = np.random.default_rng(master_seed)
         logbook = Logbook(schema=logbook_schema)
-        history_logger = HistoryLogger[list[Gene]]()
+        history_logger = HistoryLogger()
         time_saver = TimeSaver()
-        hall_of_fame = ParetoFront[list[Gene]](
-            max_size=2 * population_size,
-            seed=rng,
-        )
+        hall_of_fame = ParetoFront(max_size=2 * population_size, seed=rng)
         population = None
 
         pool_directory = data_directory / POOL_DIRECTORY_NAME
@@ -197,7 +189,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
     gate_indices = create_gate_indices(template)
     seed_baseline_probability = 0.2
 
-    def fuzzy_individual_factory() -> Individual[list[Gene]]:
+    def fuzzy_individual_factory() -> Individual:
         if rng.random() < seed_baseline_probability:
             genes = baseline_genes + rng.normal(
                 0.0,
@@ -213,13 +205,17 @@ def _run_evolution(args: EvolutionArgs) -> None:
             triangular_array,
             trapezoidal_array,
         )
-        return Individual[list[Gene]](
+        return Individual(
             genome=genes.tolist(),  # pyright: ignore[reportAny]
             fitness=Fitness(weights=weights),
         )
 
-    mate_operator = cx_fuzzy_blend(template=template, rng=rng, alpha=0.25)
-    mutate_operator = mut_fuzzy_gaussian(
+    mate_batch_operator = cx_fuzzy_blend_batch(
+        template=template,
+        rng=rng,
+        alpha=0.25,
+    )
+    mutate_batch_operator = mut_fuzzy_gaussian_batch(
         template=template,
         rng=rng,
         mu=0.0,
@@ -227,8 +223,8 @@ def _run_evolution(args: EvolutionArgs) -> None:
         independent_probability=0.08,
     )
 
-    select_parents_operator = sel_random(seed=rng)
-    select_survivors_operator = sel_nsga_3(
+    select_parent_indices_operator = sel_random(seed=rng)
+    select_survivor_indices_operator = sel_nsga_3(
         objective_count=5,
         subdivisions=4,
         seed=rng,
@@ -242,13 +238,13 @@ def _run_evolution(args: EvolutionArgs) -> None:
         gene_size=flat_genes_length,
         weights=weights,
         individual_factory=fuzzy_individual_factory,
-        mate_operator=mate_operator,
-        mutate_operator=mutate_operator,
-        select_parents_operator=select_parents_operator,
-        select_survivors_operator=select_survivors_operator,
+        mate_batch_operator=mate_batch_operator,
+        mutate_batch_operator=mutate_batch_operator,
+        select_parent_indices_operator=select_parent_indices_operator,
+        select_survivor_indices_operator=select_survivor_indices_operator,
     )
 
-    emergency_saver = EmergencySaver[list[Gene]](
+    emergency_saver = EmergencySaver(
         output_directory=data_directory,
         rng=rng,
         algorithm=algorithm,
@@ -266,7 +262,7 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
     def combined_callback(
         generation: int,
-        state: TrainingResult[list[Gene]],
+        state: TrainingResult,
         pool_epoch: int,
     ) -> None:
         emergency_saver.update_state(generation, state, pool_epoch)
@@ -287,8 +283,8 @@ def _run_evolution(args: EvolutionArgs) -> None:
 
     def refresh_pool_epoch(
         generation: int,
-        _population: Sequence[Individual[list[Gene]]],
-        hall_of_fame_: HallOfFame[list[Gene]] | None,
+        _population: PopulationBatch,
+        hall_of_fame_: HallOfFame | None,
     ) -> tuple[int, bool]:
         nonlocal active_epoch
         if generation % refresh_interval != 0:

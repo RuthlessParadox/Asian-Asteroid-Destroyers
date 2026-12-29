@@ -4,7 +4,7 @@ import gzip
 import pickle
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Generic, TypeVar
+from typing import TYPE_CHECKING
 
 from typing_extensions import TypedDict
 
@@ -18,7 +18,7 @@ from .runtime_checkpoints import (
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping
     from types import FrameType
 
     import numpy as np
@@ -26,21 +26,19 @@ if TYPE_CHECKING:
     from asian_asteroid_destroyers.evokit import (
         EvolutionAlgorithm,
         HallOfFame,
-        Individual,
+        PopulationBatch,
         TrainingResult,
     )
 
     from .recorder_artifacts import ArtifactMode
 
-GenomeT = TypeVar("GenomeT")
 
-
-class CheckpointPayload(TypedDict, Generic[GenomeT]):
+class CheckpointPayload(TypedDict):
     algorithm_path: str
     generation: int
     pool_epoch: int
-    final_population: Sequence[Individual[GenomeT]]
-    hall_of_fame: HallOfFame[GenomeT] | None
+    final_population: PopulationBatch
+    hall_of_fame: HallOfFame | None
     rng_state: Mapping[str, object]
     master_seed: int
 
@@ -55,7 +53,7 @@ def _validate_pool_epoch(pool_epoch: int) -> int:
 
 def _save_recorders_to_directory(
     directory: Path,
-    state: TrainingResult[GenomeT],
+    state: TrainingResult,
     mode: ArtifactMode,
     generation: int | None = None,
     *,
@@ -74,12 +72,12 @@ def _write_runtime_payload(
     algorithm_path: str,
     generation: int,
     pool_epoch: int,
-    state: TrainingResult[GenomeT],
+    state: TrainingResult,
     rng: np.random.Generator,
     master_seed: int,
 ) -> None:
     validated_epoch = _validate_pool_epoch(pool_epoch)
-    payload_data: CheckpointPayload[GenomeT] = {
+    payload_data: CheckpointPayload = {
         "algorithm_path": algorithm_path,
         "generation": generation,
         "pool_epoch": validated_epoch,
@@ -92,7 +90,7 @@ def _write_runtime_payload(
         pickle.dump(payload_data, file)
 
 
-class EmergencySaver(Generic[GenomeT]):
+class EmergencySaver:
     __slots__: tuple[str, ...] = (
         "output_directory",
         "_last_known_state",
@@ -104,7 +102,7 @@ class EmergencySaver(Generic[GenomeT]):
     )
 
     output_directory: Path
-    _last_known_state: TrainingResult[GenomeT] | None
+    _last_known_state: TrainingResult | None
     _last_known_generation: int
     _last_known_pool_epoch: int
     _rng: np.random.Generator
@@ -115,7 +113,7 @@ class EmergencySaver(Generic[GenomeT]):
         self,
         output_directory: str | os.PathLike[str],
         rng: np.random.Generator,
-        algorithm: EvolutionAlgorithm[GenomeT],
+        algorithm: EvolutionAlgorithm,
         master_seed: int,
     ) -> None:
         self.output_directory = Path(output_directory)
@@ -129,7 +127,7 @@ class EmergencySaver(Generic[GenomeT]):
     def update_state(
         self,
         generation: int,
-        state: TrainingResult[GenomeT],
+        state: TrainingResult,
         pool_epoch: int,
     ) -> None:
         _ = _validate_pool_epoch(pool_epoch)
@@ -201,10 +199,10 @@ class EmergencySaver(Generic[GenomeT]):
 def make_checkpoint_saver(
     output_directory: str | os.PathLike[str],
     rng: np.random.Generator,
-    algorithm: EvolutionAlgorithm[GenomeT],
+    algorithm: EvolutionAlgorithm,
     master_seed: int,
     save_interval: int = 10,
-) -> Callable[[int, TrainingResult[GenomeT], int], None]:
+) -> Callable[[int, TrainingResult, int], None]:
     path = Path(output_directory)
     path.mkdir(parents=True, exist_ok=True)
     algorithm_path = f"{algorithm.__module__}.{algorithm.__name__}"
@@ -212,7 +210,7 @@ def make_checkpoint_saver(
 
     def saver_callback(
         generation: int,
-        current_state: TrainingResult[GenomeT],
+        current_state: TrainingResult,
         pool_epoch: int,
     ) -> None:
         if generation % save_interval == 0:
