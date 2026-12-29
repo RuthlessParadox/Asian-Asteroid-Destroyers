@@ -1,28 +1,47 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Iterable, Sequence
-from typing import Protocol, TypeVar
+from typing import Protocol
+
+import numpy as np
+import numpy.typing as npt
 
 from .individual import Individual
 
-GenomeT = TypeVar("GenomeT")
-IndT_co = TypeVar("IndT_co", covariant=True)
-
 Gene = float
-
-IndividualGenerator = Callable[[], Individual[GenomeT]]
-PopulationGenerator = Callable[[int], Sequence[Individual[GenomeT]]]
-CloneMethod = Callable[[Individual[GenomeT]], Individual[GenomeT]]
-MapMethod = Callable[
-    [
-        Callable[[Individual[GenomeT]], tuple[float, ...]],
-        list[Individual[GenomeT]],
-    ],
-    Iterable[tuple[float, ...]],
-]
+Weights = tuple[float, ...]
+GenomeArray = npt.NDArray[np.float64]
+FitnessArray = npt.NDArray[np.float64]
+ValidityMask = npt.NDArray[np.bool]
+IndexArray = npt.NDArray[np.intp]
 
 
-class EvaluationTask(Protocol[IndT_co]):
+class SelectionBatch(Protocol):
     @property
-    def individual(self) -> IndT_co: ...
+    def size(self) -> int: ...
+
+    @property
+    def genome_length(self) -> int: ...
+
+    @property
+    def objective_count(self) -> int: ...
+
+    @property
+    def weights(self) -> Weights: ...
+
+    @property
+    def genomes(self) -> GenomeArray: ...
+
+    @property
+    def fitness_values(self) -> FitnessArray: ...
+
+    @property
+    def fitness_valid(self) -> ValidityMask: ...
+
+
+class EvaluationTask(Protocol):
+    @property
+    def genome(self) -> GenomeArray: ...
 
     @property
     def evaluation_seed(self) -> int | Sequence[int]: ...
@@ -31,23 +50,18 @@ class EvaluationTask(Protocol[IndT_co]):
     def pool_epoch(self) -> int: ...
 
 
-class FitnessEvaluator(Protocol[GenomeT]):
-    def __call__(
-        self,
-        task: EvaluationTask[Individual[GenomeT]],
-        /,
-    ) -> tuple[float, ...]: ...
+class FitnessEvaluator(Protocol):
+    def __call__(self, task: EvaluationTask, /) -> tuple[float, ...]: ...
 
 
-CrossoverOperator = Callable[
-    [Individual[GenomeT], Individual[GenomeT]],
-    tuple[Individual[GenomeT], Individual[GenomeT]],
+IndividualGenerator = Callable[[], Individual]
+PopulationGenerator = Callable[[int], Sequence[Individual]]
+CloneMethod = Callable[[Individual], Individual]
+MapMethod = Callable[
+    [Callable[[EvaluationTask], tuple[float, ...]], list[EvaluationTask]],
+    Iterable[tuple[float, ...]],
 ]
-MutationOperator = Callable[
-    [Individual[GenomeT]],
-    tuple[Individual[GenomeT]],
-]
-SelectionOperator = Callable[
-    [Sequence[Individual[GenomeT]], int],
-    Sequence[Individual[GenomeT]],
-]
+
+BatchCrossoverOperator = Callable[[GenomeArray, GenomeArray], None]
+BatchMutationOperator = Callable[[GenomeArray], None]
+IndexSelectionOperator = Callable[[SelectionBatch, int], IndexArray]

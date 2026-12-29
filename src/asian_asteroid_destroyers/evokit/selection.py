@@ -1,19 +1,14 @@
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import numpy.typing as npt
 
-    from .individual import Individual
-    from .types import SelectionOperator
-
-GenomeT = TypeVar("GenomeT")
+    from .types import IndexArray, IndexSelectionOperator, SelectionBatch
 
 _DOMINANCE_CHUNK_SIZE = 64
 _ASF_PENALTY_SCALE = 1e6
@@ -29,7 +24,7 @@ def sel_nsga_3(
     inner_subdivisions: int | None = None,
     inner_scale: float = 0.5,
     seed: int | np.random.Generator | None = None,
-) -> SelectionOperator[GenomeT]:
+) -> IndexSelectionOperator:
     if objective_count < 2:
         raise ValueError(
             f"'objective_count' must be at least 2. Got: {objective_count}"
@@ -65,14 +60,14 @@ def sel_nsga_3(
     cached_min_sign: npt.NDArray[np.float64] | None = None
 
     def sel_nsga_3_wrapper(
-        population: Sequence[Individual[GenomeT]],
+        batch: SelectionBatch,
         k: int,
-    ) -> Sequence[Individual[GenomeT]]:
+    ) -> IndexArray:
         nonlocal cached_weights, cached_min_sign
 
-        population_size = len(population)
+        population_size = batch.size
         if population_size == 0:
-            raise ValueError("'population' must not be empty.")
+            raise ValueError("'batch' must not be empty.")
         if k <= 0 or k > population_size:
             raise ValueError(
                 f"'k' must be in [1, {population_size}]. Got: {k}"
@@ -80,7 +75,7 @@ def sel_nsga_3(
 
         objectives, cached_weights, cached_min_sign = (
             _extract_minimization_objectives(
-                population=population,
+                batch=batch,
                 expected_objectives=objective_count,
                 cached_weights=cached_weights,
                 cached_min_sign=cached_min_sign,
@@ -100,26 +95,25 @@ def sel_nsga_3(
                 break
 
         remaining_to_select_count = k - len(selected_indices)
-        if remaining_to_select_count == 0:
-            return [population[index] for index in selected_indices]
+        if remaining_to_select_count > 0:
+            critical_front = fronts[front_index]
+            combined_indices = selected_indices + critical_front
+            normalized = _normalize_objectives(
+                objectives=objectives[combined_indices],
+                objective_count=objective_count,
+                other_axis_indices=other_axis_indices,
+            )
+            chosen_from_critical = _niching_selection(
+                normalized_objectives=normalized,
+                selected_count=len(selected_indices),
+                critical_front=critical_front,
+                unit_reference_points=unit_reference_points,
+                remaining_to_select_count=remaining_to_select_count,
+                rng=rng,
+            )
+            selected_indices.extend(chosen_from_critical)
 
-        critical_front = fronts[front_index]
-        combined_indices = selected_indices + critical_front
-        normalized = _normalize_objectives(
-            objectives=objectives[combined_indices],
-            objective_count=objective_count,
-            other_axis_indices=other_axis_indices,
-        )
-        chosen_from_critical = _niching_selection(
-            normalized_objectives=normalized,
-            selected_count=len(selected_indices),
-            critical_front=critical_front,
-            unit_reference_points=unit_reference_points,
-            remaining_to_select_count=remaining_to_select_count,
-            rng=rng,
-        )
-        selected_indices.extend(chosen_from_critical)
-        return [population[index] for index in selected_indices]
+        return np.asarray(selected_indices, dtype=np.intp)
 
     return sel_nsga_3_wrapper
 
@@ -180,7 +174,7 @@ def _normalize_reference_directions(
 
 
 def _extract_minimization_objectives(
-    population: Sequence[Individual[GenomeT]],
+    batch: SelectionBatch,
     expected_objectives: int,
     cached_weights: tuple[float, ...] | None,
     cached_min_sign: npt.NDArray[np.float64] | None,
@@ -189,50 +183,25 @@ def _extract_minimization_objectives(
     tuple[float, ...],
     npt.NDArray[np.float64],
 ]:
-    weights_tuple: tuple[float, ...] | None = cached_weights
-    population_size = len(population)
-    raw_matrix = np.empty(
-        (population_size, expected_objectives),
-        dtype=np.float64,
-    )
+    if not np.all(batch.fitness_valid):
+        raise ValueError(
+            "All individuals in batch must have valid fitness values."
+        )
 
-    for row_index, individual in enumerate(population):
-        fitness = individual.fitness
-        if not fitness.valid:
-            raise ValueError(
-                "All individuals in population must have valid fitness values."
-            )
-        values = fitness.values
-        assert values is not None
-        weights = fitness.weights
-        if (
-            len(values) != expected_objectives
-            or len(weights) != expected_objectives
-        ):
-            raise ValueError(
-                f"Expected {expected_objectives} objectives/weights, "
-                + f"got {len(values)} values and {len(weights)} weights."
-            )
-        if weights_tuple is None:
-            weights_tuple = weights
-        elif weights != weights_tuple:
-            raise ValueError(
-                "All individuals in population must share identical "
-                + "fitness weights."
-            )
-        raw_matrix[row_index] = values
-
-    assert weights_tuple is not None
+    weights_tuple = batch.weights
+    if len(weights_tuple) != expected_objectives:
+        raise ValueError(
+            f"Expected {expected_objectives} objectives, "
+            + f"got {len(weights_tuple)}."
+        )
 
     if cached_min_sign is None or cached_weights != weights_tuple:
         weights_array = np.asarray(weights_tuple, dtype=np.float64)
-        if np.any(weights_array == 0.0):  # pyright: ignore[reportAny]
-            raise ValueError("Fitness weights must be non-zero.")
         min_sign = np.where(weights_array > 0.0, -1.0, 1.0)
     else:
         min_sign = cached_min_sign
 
-    minimized = raw_matrix * min_sign
+    minimized = batch.fitness_values * min_sign
     return minimized, weights_tuple, min_sign
 
 
@@ -529,7 +498,7 @@ def sel_random(
     seed: int | np.random.Generator | None = None,
     *,
     replace: bool = True,
-) -> SelectionOperator[GenomeT]:
+) -> IndexSelectionOperator:
     rng = (
         seed
         if isinstance(seed, np.random.Generator)
@@ -537,32 +506,24 @@ def sel_random(
     )
 
     def sel_random_wrapper(
-        population: Sequence[Individual[GenomeT]],
+        batch: SelectionBatch,
         k: int,
-    ) -> Sequence[Individual[GenomeT]]:
-        population_size = len(population)
-        if population_size == 0:
-            raise ValueError("'population' must not be empty.")
+    ) -> IndexArray:
+        population_size = batch.size
+        if population_size <= 0:
+            raise ValueError("'batch' must not be empty.")
         if k <= 0:
             raise ValueError(f"'k' must be positive. Got: {k}")
         if not replace and k > population_size:
             raise ValueError(
-                f"'k' ({k}) cannot exceed population size ({population_size}) "
+                f"'k' ({k}) cannot exceed batch size ({population_size}) "
                 + "when sampling without replacement."
             )
 
         if replace:
-            indices = rng.integers(0, population_size, size=k, dtype=np.int64)
-        else:
-            indices = rng.choice(
-                population_size,
-                size=k,
-                replace=False,
-            ).astype(np.int64)
-
-        return [
-            population[int(index)]  # pyright: ignore[reportAny]
-            for index in indices.tolist()  # pyright: ignore[reportAny]
-        ]
+            return rng.integers(0, population_size, size=k, dtype=np.intp)
+        return rng.choice(population_size, size=k, replace=False).astype(
+            np.intp
+        )
 
     return sel_random_wrapper

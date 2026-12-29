@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import polars as pl
 
+from .fitness import Fitness
 from .individual import Individual
 
 if TYPE_CHECKING:
@@ -13,11 +14,11 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
+    from .types import SelectionBatch
 
-GenomeT = TypeVar("GenomeT")
 StatReducerName = Literal["mean", "median", "min", "max", "std"]
 StatScalar = float | int | bool
-PopulationMetric = Callable[[Sequence[Individual[GenomeT]]], StatScalar]
+PopulationMetric = Callable[[Sequence[Individual]], StatScalar]
 StatRow = dict[str, StatScalar]
 
 _DEFAULT_REDUCERS: tuple[StatReducerName, ...] = (
@@ -46,7 +47,7 @@ def _reduce_column(
             return float(np.std(column))
 
 
-class Statistics(Generic[GenomeT]):
+class Statistics:
     __slots__: tuple[str, ...] = (
         "_objective_indices",
         "_objective_names",
@@ -60,10 +61,7 @@ class Statistics(Generic[GenomeT]):
     _objective_names: tuple[str, ...]
     _reducers: tuple[StatReducerName, ...]
     _weight_aligned: bool
-    _extra_metrics: dict[
-        str,
-        Callable[[Sequence[Individual[GenomeT]]], StatScalar],
-    ]
+    _extra_metrics: dict[str, PopulationMetric]
     _schema: dict[str, pl.DataType]
 
     def __init__(
@@ -73,11 +71,7 @@ class Statistics(Generic[GenomeT]):
         objective_indices: Sequence[int] | None = None,
         reducers: Sequence[StatReducerName] = _DEFAULT_REDUCERS,
         weight_aligned: bool = False,
-        extra_metrics: Mapping[
-            str,
-            Callable[[Sequence[Individual[GenomeT]]], StatScalar],
-        ]
-        | None = None,
+        extra_metrics: Mapping[str, PopulationMetric] | None = None,
     ) -> None:
         if objective_indices is None and objective_names is None:
             resolved_indices = (0,)
@@ -116,10 +110,9 @@ class Statistics(Generic[GenomeT]):
         for reducer in resolved_reducers:
             _ = _reduce_column(np.zeros(1, dtype=np.float64), reducer)
 
-        resolved_extra: dict[
-            str,
-            Callable[[Sequence[Individual[GenomeT]]], StatScalar],
-        ] = dict(extra_metrics) if extra_metrics is not None else {}
+        resolved_extra: dict[str, PopulationMetric] = (
+            dict(extra_metrics) if extra_metrics is not None else {}
+        )
 
         schema: dict[str, pl.DataType] = {}
         for name in resolved_names:
@@ -149,9 +142,19 @@ class Statistics(Generic[GenomeT]):
     def polars_schema(self) -> dict[str, pl.DataType]:
         return {"generation": pl.Int64(), **self._schema}
 
+    def _compile_matrix(self, matrix: npt.NDArray[np.float64]) -> StatRow:
+        row: StatRow = {}
+        for column_index, name in enumerate(self._objective_names):
+            for reducer in self._reducers:
+                row[f"{name}_{reducer}"] = _reduce_column(
+                    matrix[:, column_index],
+                    reducer,
+                )
+        return row
+
     def _extract_objective_matrix(
         self,
-        population: Sequence[Individual[GenomeT]],
+        population: Sequence[Individual],
     ) -> npt.NDArray[np.float64]:
         population_size = len(population)
         objective_count = len(self._objective_indices)
@@ -171,11 +174,6 @@ class Statistics(Generic[GenomeT]):
                 if not weights:
                     raise ValueError(
                         "Weight-aligned statistics require non-empty fitness "
-                        + "weights."
-                    )
-                if any(weight == 0.0 for weight in weights):
-                    raise ValueError(
-                        "Weight-aligned statistics require non-zero fitness "
                         + "weights."
                     )
                 signs = tuple(
@@ -201,22 +199,54 @@ class Statistics(Generic[GenomeT]):
 
         return matrix
 
-    def compile(self, population: Sequence[Individual[GenomeT]]) -> StatRow:
+    def compile(self, population: Sequence[Individual]) -> StatRow:
         if not population:
             raise ValueError(
                 "Cannot compile statistics from an empty population."
             )
 
         matrix = self._extract_objective_matrix(population)
-        row: StatRow = {}
-
-        for column_index, name in enumerate(self._objective_names):
-            column = matrix[:, column_index]
-            for reducer in self._reducers:
-                row[f"{name}_{reducer}"] = _reduce_column(column, reducer)
+        row = self._compile_matrix(matrix)
 
         for metric_name, metric_function in self._extra_metrics.items():
-            value = metric_function(population)
-            row[metric_name] = value
+            row[metric_name] = metric_function(population)
+
+        return row
+
+    def compile_batch(self, batch: SelectionBatch) -> StatRow:
+        if batch.size == 0:
+            raise ValueError("Cannot compile statistics from an empty batch.")
+        if not np.all(batch.fitness_valid):
+            raise ValueError(
+                "Cannot compile statistics from a batch with invalid fitness."
+            )
+
+        indices = np.asarray(self._objective_indices, dtype=np.intp)
+        matrix = batch.fitness_values[:, indices]
+        if self._weight_aligned:
+            weights = np.asarray(batch.weights, dtype=np.float64)
+            signs = np.where(weights > 0.0, 1.0, -1.0)[indices]
+            matrix = matrix * signs
+
+        row = self._compile_matrix(matrix)
+        if self._extra_metrics:
+            individuals = [
+                Individual(
+                    genome=(
+                        batch.genomes[i].copy()  # pyright: ignore[reportAny]
+                    ),
+                    fitness=Fitness(
+                        weights=batch.weights,
+                        values=tuple(
+                            batch.fitness_values[  # pyright: ignore[reportAny]
+                                i
+                            ].tolist()
+                        ),
+                    ),
+                )
+                for i in range(batch.size)
+            ]
+            for metric_name, metric_function in self._extra_metrics.items():
+                row[metric_name] = metric_function(individuals)
 
         return row

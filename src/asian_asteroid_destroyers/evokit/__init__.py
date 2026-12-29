@@ -5,7 +5,8 @@ from .algorithms import (
     TrainingResult as TrainingResult,
     run_nsga_evolution as run_nsga_evolution,
 )
-from .crossover import cx_fuzzy_blend as cx_fuzzy_blend
+from .batch import PopulationBatch as PopulationBatch
+from .crossover import cx_fuzzy_blend_batch as cx_fuzzy_blend_batch
 from .fitness import Fitness as Fitness
 from .hall_of_fame import (
     HallOfFame as HallOfFame,
@@ -15,7 +16,7 @@ from .hall_of_fame import (
 from .history_logger import HistoryLogger as HistoryLogger
 from .individual import Individual as Individual
 from .logbook import Logbook as Logbook
-from .mutation import mut_fuzzy_gaussian as mut_fuzzy_gaussian
+from .mutation import mut_fuzzy_gaussian_batch as mut_fuzzy_gaussian_batch
 from .recorder import Recorder as Recorder
 from .seeding import derive_generation_seed as derive_generation_seed
 from .selection import sel_nsga_3 as sel_nsga_3, sel_random as sel_random
@@ -34,41 +35,53 @@ from .toolbox import (
     build_toolbox as build_toolbox,
 )
 from .types import (
+    BatchCrossoverOperator as BatchCrossoverOperator,
+    BatchMutationOperator as BatchMutationOperator,
     CloneMethod as CloneMethod,
-    CrossoverOperator as CrossoverOperator,
     EvaluationTask as EvaluationTask,
+    FitnessArray as FitnessArray,
     FitnessEvaluator as FitnessEvaluator,
     Gene as Gene,
+    GenomeArray as GenomeArray,
+    IndexArray as IndexArray,
+    IndexSelectionOperator as IndexSelectionOperator,
     IndividualGenerator as IndividualGenerator,
     MapMethod as MapMethod,
-    MutationOperator as MutationOperator,
     PopulationGenerator as PopulationGenerator,
-    SelectionOperator as SelectionOperator,
+    SelectionBatch as SelectionBatch,
+    ValidityMask as ValidityMask,
+    Weights as Weights,
 )
+from .weights import validate_weights as validate_weights
 
 __all__ = [
+    "BatchCrossoverOperator",
+    "BatchMutationOperator",
     "CheckpointCallback",
     "CloneMethod",
-    "CrossoverOperator",
     "EvaluationTask",
     "EvolutionAlgorithm",
     "Fitness",
+    "FitnessArray",
     "FitnessEvaluator",
     "Gene",
+    "GenomeArray",
     "HallOfFame",
     "HistoryLogger",
+    "IndexArray",
+    "IndexSelectionOperator",
     "Individual",
     "IndividualGenerator",
     "IndividualSimilarityChecker",
     "Logbook",
     "MapMethod",
-    "MutationOperator",
     "ParetoFront",
     "PoolRefreshHook",
+    "PopulationBatch",
     "PopulationGenerator",
     "PopulationMetric",
     "Recorder",
-    "SelectionOperator",
+    "SelectionBatch",
     "SlotName",
     "StatReducerName",
     "StatRow",
@@ -78,11 +91,14 @@ __all__ = [
     "Timer",
     "Toolbox",
     "TrainingResult",
+    "ValidityMask",
+    "Weights",
     "build_toolbox",
-    "cx_fuzzy_blend",
+    "cx_fuzzy_blend_batch",
     "derive_generation_seed",
-    "mut_fuzzy_gaussian",
+    "mut_fuzzy_gaussian_batch",
     "run_nsga_evolution",
     "sel_nsga_3",
     "sel_random",
+    "validate_weights",
 ]

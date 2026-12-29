@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .fitness import Fitness
+    import numpy as np
+    import numpy.typing as npt
 
-GenomeT = TypeVar("GenomeT")
+    from .fitness import Fitness
 
 
 @dataclass(slots=True, eq=False)
-class Individual(Generic[GenomeT]):
-    genome: GenomeT
+class Individual:
+    genome: npt.NDArray[np.float64]
     fitness: Fitness
+
+    def copy(self) -> Individual:
+        return Individual(
+            genome=self.genome.copy(),
+            fitness=self.fitness.copy(),
+        )

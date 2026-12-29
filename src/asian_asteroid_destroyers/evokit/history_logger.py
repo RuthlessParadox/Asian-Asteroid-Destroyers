@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import copy
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING
 
 import polars as pl
 from typing_extensions import TypedDict, override
@@ -12,33 +11,28 @@ from .recorder import Recorder
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-GenomeT = TypeVar("GenomeT")
 
-
-class _IndividualSnapshot(TypedDict, Generic[GenomeT]):
+class _IndividualSnapshot(TypedDict):
     rank: int
     fitness: Sequence[float]
-    genome: GenomeT
+    genome: list[float]
 
 
-class _HistoryRow(TypedDict, Generic[GenomeT]):
+class _HistoryRow(TypedDict):
     generation: int
-    hall_of_fame: list[_IndividualSnapshot[GenomeT]]
+    hall_of_fame: list[_IndividualSnapshot]
 
 
-class HistoryLogger(
-    Recorder[HallOfFame[GenomeT], _HistoryRow[GenomeT]],
-    Generic[GenomeT],
-):
+class HistoryLogger(Recorder[HallOfFame, _HistoryRow]):
     __slots__: tuple[str, ...] = ()
 
     @override
     def record(
         self,
         generation: int,
-        source: HallOfFame[GenomeT],
+        source: HallOfFame,
     ) -> None:
-        hall_of_fame_records: list[_IndividualSnapshot[GenomeT]] = []
+        hall_of_fame_records: list[_IndividualSnapshot] = []
 
         for rank, individual in enumerate(source, start=1):
             values = individual.fitness.values
@@ -47,11 +41,14 @@ class HistoryLogger(
                 if individual.fitness.valid and values is not None
                 else ()
             )
+            genome_list: list[float] = (  # pyright: ignore[reportAny]
+                individual.genome.tolist()
+            )
             hall_of_fame_records.append(
                 {
                     "rank": rank,
                     "fitness": fitness_values,
-                    "genome": copy.deepcopy(individual.genome),
+                    "genome": genome_list,
                 }
             )
 

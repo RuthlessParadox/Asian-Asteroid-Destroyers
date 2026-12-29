@@ -1,16 +1,10 @@
+from __future__ import annotations
+
 import math
 
 from typing_extensions import override
 
-
-def _validate_weights(weights: tuple[float, ...]) -> tuple[float, ...]:
-    if not weights:
-        raise ValueError("Fitness weights must be non-empty.")
-    if any(not math.isfinite(weight) for weight in weights):
-        raise ValueError(
-            "Fitness weights must be finite numbers (e.g., 1.0, -1.0)."
-        )
-    return tuple(weights)
+from .weights import validate_weights
 
 
 class Fitness:
@@ -24,7 +18,7 @@ class Fitness:
         weights: tuple[float, ...],
         values: tuple[float, ...] | None = None,
     ) -> None:
-        self._weights = _validate_weights(weights)
+        self._weights = validate_weights(weights)
         self._values = None
         if values is not None:
             self.values = values
@@ -72,3 +66,6 @@ class Fitness:
             f"{type(self).__name__}(weights={self._weights!r}, "
             + f"values={self._values!r})"
         )
+
+    def copy(self) -> Fitness:
+        return Fitness(weights=self._weights, values=self._values)

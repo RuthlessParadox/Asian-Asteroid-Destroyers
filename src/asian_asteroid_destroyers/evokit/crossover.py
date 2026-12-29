@@ -15,15 +15,14 @@ if TYPE_CHECKING:
 
     from asian_asteroid_destroyers.chromosomes import ControllerChromosome
 
-    from .individual import Individual
-    from .types import CrossoverOperator, Gene
+    from .types import BatchCrossoverOperator, GenomeArray
 
 
-def cx_fuzzy_blend(
+def cx_fuzzy_blend_batch(
     template: ControllerChromosome,
     rng: np.random.Generator,
     alpha: float = 0.25,
-) -> CrossoverOperator[list[Gene]]:
+) -> BatchCrossoverOperator:
     triangular_array, trapezoidal_array = create_geometry_repair_maps(template)
     gate_indices = create_gate_indices(template)
 
@@ -78,7 +77,6 @@ def cx_fuzzy_blend(
         if membership_function_block_ids
         else np.empty(0, dtype=np.intp)
     )
-
     rule_flat_indices = (
         np.concatenate(rule_arrays)
         if rule_arrays
@@ -90,71 +88,78 @@ def cx_fuzzy_blend(
         else np.empty(0, dtype=np.intp)
     )
 
-    def cx_fuzzy_blend_wrapper(
-        individual_1: Individual[list[Gene]],
-        individual_2: Individual[list[Gene]],
-    ) -> tuple[Individual[list[Gene]], Individual[list[Gene]]]:
-        array_1 = np.asarray(individual_1.genome, dtype=np.float64)
-        array_2 = np.asarray(individual_2.genome, dtype=np.float64)
-
-        output_1 = array_1.copy()
-        output_2 = array_2.copy()
+    def cx_fuzzy_blend_batch_wrapper(
+        genomes_1: GenomeArray,
+        genomes_2: GenomeArray,
+    ) -> None:
+        if genomes_1.shape != genomes_2.shape:
+            raise ValueError(
+                f"Crossover genome shapes must match: {genomes_1.shape} "
+                + f"vs {genomes_2.shape}."
+            )
+        pair_count = genomes_1.shape[0]
+        if pair_count == 0:
+            return
 
         if (
             membership_function_block_count > 0
             and membership_function_flat_indices.size > 0
         ):
             membership_function_decisions = (
-                rng.random(size=membership_function_block_count) < 0.7
+                rng.random(size=(pair_count, membership_function_block_count))
+                < 0.7
             )
             gene_should_blend = membership_function_decisions[
-                membership_function_gene_block_ids
+                :, membership_function_gene_block_ids
             ]
 
-            blend_indices = membership_function_flat_indices[gene_should_blend]
-            if blend_indices.size > 0:
-                min_values = np.minimum(
-                    array_1[blend_indices],
-                    array_2[blend_indices],
+            blend_rows, blend_columns = np.nonzero(gene_should_blend)
+            if blend_rows.size > 0:
+                columns = membership_function_flat_indices[blend_columns]
+                a = genomes_1[blend_rows, columns]
+                b = genomes_2[blend_rows, columns]
+                mins = np.minimum(a, b)
+                maxs = np.maximum(a, b)
+                differences = maxs - mins
+                blended = rng.uniform(
+                    mins - alpha * differences,
+                    maxs + alpha * differences,
                 )
-                max_values = np.maximum(
-                    array_1[blend_indices],
-                    array_2[blend_indices],
-                )
-                differences = max_values - min_values
+                genomes_1[blend_rows, columns] = blended
+                genomes_2[blend_rows, columns] = blended
 
-                lows = min_values - alpha * differences
-                highs = max_values + alpha * differences
-
-                blended = rng.uniform(lows, highs)
-                output_1[blend_indices] = blended
-                output_2[blend_indices] = blended
-
-            swap_indices = membership_function_flat_indices[~gene_should_blend]
-            if swap_indices.size > 0:
-                output_1[swap_indices] = array_2[swap_indices]
-                output_2[swap_indices] = array_1[swap_indices]
+            swap_rows, swap_columns = np.nonzero(~gene_should_blend)
+            if swap_rows.size > 0:
+                columns = membership_function_flat_indices[swap_columns]
+                temp = genomes_1[swap_rows, columns].copy()
+                genomes_1[swap_rows, columns] = genomes_2[swap_rows, columns]
+                genomes_2[swap_rows, columns] = temp
 
         if rule_block_count > 0 and rule_flat_indices.size > 0:
-            rule_decisions = rng.random(size=rule_block_count) < 0.5
-            gene_should_swap = rule_decisions[rule_gene_block_ids]
-            rule_swap_indices = rule_flat_indices[gene_should_swap]
+            rule_decisions = (
+                rng.random(size=(pair_count, rule_block_count)) < 0.5
+            )
+            swap_rows, swap_columns = np.nonzero(
+                rule_decisions[:, rule_gene_block_ids]
+            )
+            if swap_rows.size > 0:
+                columns = rule_flat_indices[swap_columns]
+                temp = genomes_1[swap_rows, columns].copy()
+                genomes_1[swap_rows, columns] = genomes_2[swap_rows, columns]
+                genomes_2[swap_rows, columns] = temp
 
-            if rule_swap_indices.size > 0:
-                output_1[rule_swap_indices] = array_2[rule_swap_indices]
-                output_2[rule_swap_indices] = array_1[rule_swap_indices]
-
-        for output_array in (output_1, output_2):
+        for row_index in range(pair_count):
             clamp_and_repair_genome(
-                output_array,
+                genomes_1[row_index],  # pyright: ignore[reportAny]
+                gate_indices,
+                triangular_array,
+                trapezoidal_array,
+            )
+            clamp_and_repair_genome(
+                genomes_2[row_index],  # pyright: ignore[reportAny]
                 gate_indices,
                 triangular_array,
                 trapezoidal_array,
             )
 
-        individual_1.genome = output_1.tolist()
-        individual_2.genome = output_2.tolist()
-
-        return individual_1, individual_2
-
-    return cx_fuzzy_blend_wrapper
+    return cx_fuzzy_blend_batch_wrapper
