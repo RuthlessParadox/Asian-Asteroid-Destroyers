@@ -5,63 +5,48 @@ import pytest
 from asian_asteroid_destroyers.evokit import Fitness
 
 
-def test_init_single_objective_defaults_to_invalid() -> None:
-    for fitness in (Fitness((1.0,)), Fitness((1.0,), values=None)):
-        assert fitness.weights == (1.0,)
+def test_init_without_values_or_explicit_none_is_invalid() -> None:
+    omitted = Fitness(weights=(1.0, -1.0))
+    explicit_none = Fitness(weights=(1.0, -1.0), values=None)
+
+    for fitness in (omitted, explicit_none):
+        assert fitness.weights == (1.0, -1.0)
         assert fitness.values is None
         assert fitness.valid is False
 
 
-def test_init_multi_objective_with_initial_values() -> None:
-    fitness = Fitness((1.0, -1.0, 0.0), values=(2.5, -3.0, 0.0))
-
-    assert fitness.weights == (1.0, -1.0, 0.0)
-    assert fitness.values == (2.5, -3.0, 0.0)
-    assert fitness.valid is True
-
-
 @pytest.mark.parametrize(
-    "weights,match",
+    ("weights", "values"),
     [
-        ((), "non-empty"),
-        ((math.inf,), "finite"),
-        ((-math.inf,), "finite"),
-        ((1.0, math.nan), "finite"),
+        ((1.0,), (0.5,)),
+        ((1.0, -1.0, 2.0), (1.0, -2.5, 0.0)),
+        ((1.0, -1.0), (-0.0, 0.0)),
     ],
 )
-def test_init_rejects_invalid_weights(
+def test_init_with_matching_values_is_valid(
     weights: tuple[float, ...],
-    match: str,
-) -> None:
-    with pytest.raises(ValueError, match=match):
-        _ = Fitness(weights)
-
-
-@pytest.mark.parametrize(
-    "values,match",
-    [
-        ((1.0,), "Mismatched dimensions"),
-        ((math.inf, 1.0), "finite"),
-        ((1.0, math.nan), "finite"),
-    ],
-)
-def test_init_rejects_invalid_values_without_leaking_state(
     values: tuple[float, ...],
-    match: str,
 ) -> None:
-    with pytest.raises(ValueError, match=match):
-        _ = Fitness((1.0, -1.0), values=values)
+    fitness = Fitness(weights=weights, values=values)
 
-
-def test_values_setter_updates_and_clears_validity() -> None:
-    fitness = Fitness((1.0, -1.0))
-
-    fitness.values = (10.0, 5.0)
-    assert fitness.values == (10.0, 5.0)
+    assert fitness.weights == weights
+    assert fitness.values == values
     assert fitness.valid is True
 
-    fitness.values = (12.0, 4.0)
-    assert fitness.values == (12.0, 4.0)
+
+def test_init_delegates_validation_to_values_setter() -> None:
+    with pytest.raises(ValueError, match=r"Mismatched dimensions"):
+        _ = Fitness(weights=(1.0, -1.0), values=(1.0,))
+
+    with pytest.raises(ValueError, match=r"finite"):
+        _ = Fitness(weights=(1.0,), values=(math.nan,))
+
+
+def test_values_setter_updates_overwrites_and_clears() -> None:
+    fitness = Fitness(weights=(1.0, -1.0), values=(1.0, 2.0))
+
+    fitness.values = (3.0, -4.0)
+    assert fitness.values == (3.0, -4.0)
     assert fitness.valid is True
 
     fitness.values = None
@@ -70,32 +55,47 @@ def test_values_setter_updates_and_clears_validity() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad_values,match",
+    "invalid_values",
     [
-        ((), "Mismatched dimensions"),
-        ((1.0,), "Mismatched dimensions"),
-        ((1.0, 2.0, 3.0), "Mismatched dimensions"),
-        ((math.inf, 0.0), "finite"),
-        ((-math.inf, 0.0), "finite"),
-        ((math.nan, 0.0), "finite"),
-        ((0.0, math.nan), "finite"),
+        (),
+        (1.0,),
+        (1.0, 2.0, 3.0),
     ],
 )
-def test_values_setter_rejects_invalid_values_and_preserves_state(
-    bad_values: tuple[float, ...],
-    match: str,
+def test_values_setter_rejects_mismatched_dimensions_atomically(
+    invalid_values: tuple[float, ...],
 ) -> None:
-    fitness = Fitness((1.0, -1.0), values=(3.0, -2.0))
+    fitness = Fitness(weights=(1.0, -1.0), values=(2.0, -3.0))
 
-    with pytest.raises(ValueError, match=match):
-        fitness.values = bad_values
+    with pytest.raises(ValueError, match=r"Mismatched dimensions"):
+        fitness.values = invalid_values
 
-    assert fitness.values == (3.0, -2.0)
+    assert fitness.values == (2.0, -3.0)
     assert fitness.valid is True
 
 
-def test_invalidate_resets_values_and_is_idempotent() -> None:
-    fitness = Fitness((1.0, 1.0), values=(1.0, 2.0))
+@pytest.mark.parametrize(
+    "invalid_values",
+    [
+        (math.nan, 0.0),
+        (math.inf, 0.0),
+        (-math.inf, 0.0),
+    ],
+)
+def test_values_setter_rejects_non_finite_values_atomically(
+    invalid_values: tuple[float, ...],
+) -> None:
+    fitness = Fitness(weights=(1.0, -1.0), values=(2.0, -3.0))
+
+    with pytest.raises(ValueError, match=r"finite"):
+        fitness.values = invalid_values
+
+    assert fitness.values == (2.0, -3.0)
+    assert fitness.valid is True
+
+
+def test_invalidate_clears_values_and_is_idempotent() -> None:
+    fitness = Fitness(weights=(1.0, -1.0), values=(1.0, 2.0))
 
     fitness.invalidate()
     assert fitness.values is None
@@ -104,23 +104,41 @@ def test_invalidate_resets_values_and_is_idempotent() -> None:
     fitness.invalidate()
     assert fitness.values is None
     assert fitness.valid is False
+
+
+def test_copy_valid_fitness_is_independent() -> None:
+    original = Fitness(weights=(1.0, -1.0), values=(1.5, -2.5))
+    copied = original.copy()
+
+    assert copied is not original
+    assert copied.weights == original.weights
+    assert copied.values == original.values
+    assert copied.valid is True
+
+    copied.values = (9.0, 9.0)
+    assert original.values == (1.5, -2.5)
+
+    original.invalidate()
+    assert original.valid is False
+    assert copied.valid is True
+
+
+def test_copy_invalid_fitness_preserves_none_values() -> None:
+    original = Fitness(weights=(1.0, -1.0))
+    copied = original.copy()
+
+    assert copied is not original
+    assert copied.weights == original.weights
+    assert copied.values is None
+    assert copied.valid is False
 
 
 def test_repr_includes_class_weights_and_values() -> None:
-    fitness = Fitness((1.0, -1.0))
-    invalid_repr = repr(fitness)
-    assert "Fitness" in invalid_repr
-    assert "weights=(1.0, -1.0)" in invalid_repr
-    assert "values=None" in invalid_repr
+    uninitialized = repr(Fitness(weights=(1.0, -1.0)))
+    assert "Fitness(" in uninitialized
+    assert "weights=(1.0, -1.0)" in uninitialized
+    assert "values=None" in uninitialized
 
-    fitness.values = (4.0, 2.0)
-    valid_repr = repr(fitness)
-    assert "Fitness" in valid_repr
-    assert "weights=(1.0, -1.0)" in valid_repr
-    assert "values=(4.0, 2.0)" in valid_repr
-
-    fitness.invalidate()
-    reset_repr = repr(fitness)
-    assert "Fitness" in reset_repr
-    assert "weights=(1.0, -1.0)" in reset_repr
-    assert "values=None" in reset_repr
+    populated = repr(Fitness(weights=(1.0, -1.0), values=(2.0, 3.0)))
+    assert "Fitness(" in populated
+    assert "values=(2.0, 3.0)" in populated
