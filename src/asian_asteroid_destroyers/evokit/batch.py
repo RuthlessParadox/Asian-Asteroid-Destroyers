@@ -66,18 +66,6 @@ class PopulationBatch:
         self.fitness_values = fitness_values
         self.fitness_valid = fitness_valid
 
-    @property
-    def size(self) -> int:
-        return int(self.genomes.shape[0])
-
-    @property
-    def genome_length(self) -> int:
-        return int(self.genomes.shape[1])
-
-    @property
-    def objective_count(self) -> int:
-        return len(self.weights)
-
     @classmethod
     def empty(
         cls,
@@ -149,41 +137,6 @@ class PopulationBatch:
             weights=resolved_weights,
         )
 
-    def to_individuals(self) -> list[Individual]:
-        result: list[Individual] = []
-        for i in range(self.size):
-            is_valid = self.fitness_valid.item(i)
-            values: tuple[float, ...] | None = None
-            if is_valid:
-                values = tuple(
-                    self.fitness_values[  # pyright: ignore[reportAny]
-                        i
-                    ].tolist()
-                )
-            result.append(
-                Individual(
-                    genome=(
-                        self.genomes[i].copy()  # pyright: ignore[reportAny]
-                    ),
-                    fitness=Fitness(weights=self.weights, values=values),
-                )
-            )
-        return result
-
-    def clone_rows(self, indices: IndexArray) -> PopulationBatch:
-        return PopulationBatch(
-            genomes=self.genomes[indices].copy(),
-            fitness_values=self.fitness_values[indices].copy(),
-            fitness_valid=self.fitness_valid[indices].copy(),
-            weights=self.weights,
-        )
-
-    def invalidate(self, mask: ValidityMask | IndexArray) -> None:
-        self.fitness_valid[mask] = False
-
-    def invalid_indices(self) -> IndexArray:
-        return np.flatnonzero(~self.fitness_valid)
-
     @classmethod
     def concatenate(
         cls,
@@ -221,3 +174,50 @@ class PopulationBatch:
             ),
             weights=first_weights,
         )
+
+    @property
+    def size(self) -> int:
+        return int(self.genomes.shape[0])
+
+    @property
+    def genome_length(self) -> int:
+        return int(self.genomes.shape[1])
+
+    @property
+    def objective_count(self) -> int:
+        return len(self.weights)
+
+    def to_individuals(self) -> list[Individual]:
+        result: list[Individual] = []
+        for i in range(self.size):
+            is_valid = self.fitness_valid.item(i)
+            values: tuple[float, ...] | None = None
+            if is_valid:
+                values = tuple(
+                    self.fitness_values[  # pyright: ignore[reportAny]
+                        i
+                    ].tolist()
+                )
+            result.append(
+                Individual(
+                    genome=(
+                        self.genomes[i].copy()  # pyright: ignore[reportAny]
+                    ),
+                    fitness=Fitness(weights=self.weights, values=values),
+                )
+            )
+        return result
+
+    def clone_rows(self, indices: IndexArray) -> PopulationBatch:
+        return PopulationBatch(
+            genomes=self.genomes[indices].copy(),
+            fitness_values=self.fitness_values[indices].copy(),
+            fitness_valid=self.fitness_valid[indices].copy(),
+            weights=self.weights,
+        )
+
+    def invalidate(self, mask: ValidityMask | IndexArray) -> None:
+        self.fitness_valid[mask] = False
+
+    def invalid_indices(self) -> IndexArray:
+        return np.flatnonzero(~self.fitness_valid)
