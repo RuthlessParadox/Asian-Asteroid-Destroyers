@@ -23,13 +23,6 @@ class Fitness:
         if values is not None:
             self.values = values
 
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"{type(self).__name__}(weights={self._weights!r}, "
-            + f"values={self._values!r})"
-        )
-
     @property
     def weights(self) -> tuple[float, ...]:
         return self._weights
@@ -69,3 +62,10 @@ class Fitness:
 
     def copy(self) -> Fitness:
         return Fitness(weights=self._weights, values=self._values)
+
+    @override
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(weights={self._weights!r}, "
+            + f"values={self._values!r})"
+        )
