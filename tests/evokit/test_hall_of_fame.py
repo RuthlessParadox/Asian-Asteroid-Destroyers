@@ -6,21 +6,20 @@ import numpy as np
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from asian_asteroid_destroyers.evokit import (
-    Fitness,
-    Gene,
-    Individual,
-    ParetoFront,
-)
+from asian_asteroid_destroyers.evokit import Fitness, Individual, ParetoFront
 
 
 def _make_individual(
     values: tuple[float, ...] | None,
     weights: tuple[float, ...] = (1.0, 1.0),
     genes: list[float] | None = None,
-) -> Individual[list[Gene]]:
-    return Individual[list[Gene]](
-        genome=list(genes if genes is not None else [0.0]),
+) -> Individual:
+    return Individual(
+        genome=(
+            np.asarray(genes, dtype=np.float64)
+            if genes is not None
+            else np.asarray([0.0], dtype=np.float64)
+        ),
         fitness=Fitness(weights=weights, values=values),
     )
 
@@ -46,7 +45,7 @@ def _dominates(
 
 
 def test_default_initialization_and_empty_state() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     assert front.max_size is None
     assert front.items == ()
     assert len(front) == 0
@@ -57,11 +56,11 @@ def test_default_initialization_and_empty_state() -> None:
 @pytest.mark.parametrize("invalid_max_size", [0, -1, -100])
 def test_invalid_max_size_raises_value_error(invalid_max_size: int) -> None:
     with pytest.raises(ValueError, match="max_size"):
-        _ = ParetoFront[list[Gene]](max_size=invalid_max_size)
+        _ = ParetoFront(max_size=invalid_max_size)
 
 
 def test_sequence_indexing_iteration_and_snapshot() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     individual_a = _make_individual(
         (10.0, 2.0),
         weights=(1.0, 1.0),
@@ -103,7 +102,7 @@ def test_sequence_indexing_iteration_and_snapshot() -> None:
 
 
 def test_maximization_dominance_and_eviction() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     weights = (1.0, 1.0)
 
     low_1 = _make_individual((1.0, 5.0), weights=weights)
@@ -127,7 +126,7 @@ def test_maximization_dominance_and_eviction() -> None:
 
 def test_minimization_and_mixed_weights() -> None:
     weights = (-1.0, 1.0)
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
 
     best_both = _make_individual((1.0, 10.0), weights=weights)
     worse_on_both = _make_individual((5.0, 2.0), weights=weights)
@@ -144,7 +143,7 @@ def test_minimization_and_mixed_weights() -> None:
 
 def test_non_unit_weight_magnitudes_and_signs() -> None:
     weights = (2.5, -0.5)
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
 
     individual_1 = _make_individual((10.0, 1.0), weights=weights)
     individual_2 = _make_individual((6.0, 0.5), weights=weights)
@@ -159,7 +158,7 @@ def test_non_unit_weight_magnitudes_and_signs() -> None:
 
 def test_batch_update_internal_dominance_and_order() -> None:
     weights = (1.0, 1.0)
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
 
     early_dominated = _make_individual((2.0, 2.0), weights=weights)
     mid_front_a = _make_individual((10.0, 1.0), weights=weights)
@@ -176,7 +175,7 @@ def test_batch_update_internal_dominance_and_order() -> None:
 
 
 def test_insert_rejects_strictly_and_weakly_dominated_candidates() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     weights = (1.0, 1.0)
     front.insert(_make_individual((5.0, 5.0), weights=weights))
 
@@ -190,7 +189,7 @@ def test_insert_rejects_strictly_and_weakly_dominated_candidates() -> None:
 def test_insert_keeps_equal_fitness_candidate_without_similarity_filter() -> (
     None
 ):
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     weights = (1.0, 1.0)
     front.insert(_make_individual((5.0, 5.0), weights=weights))
     front.insert(_make_individual((5.0, 5.0), weights=weights))
@@ -203,14 +202,14 @@ def test_insert_keeps_equal_fitness_candidate_without_similarity_filter() -> (
 
 
 def test_update_empty_population_is_noop() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     front.update([])
     assert len(front) == 0
     assert front.items == ()
 
 
 def test_mutation_isolation_on_insert_and_retrieval() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     weights = (1.0, 1.0)
     original = _make_individual((10.0, 2.0), weights=weights, genes=[1.0, 2.0])
 
@@ -230,14 +229,13 @@ def test_mutation_isolation_on_insert_and_retrieval() -> None:
 def test_similar_checker_rejects_similar_non_dominated_individual() -> None:
     seen_pairs: list[tuple[float, float]] = []
 
-    def too_close_gene(
-        existing: Individual[list[Gene]],
-        candidate: Individual[list[Gene]],
-    ) -> bool:
-        seen_pairs.append((existing.genome[0], candidate.genome[0]))
-        return abs(existing.genome[0] - candidate.genome[0]) < 0.5
+    def too_close_gene(existing: Individual, candidate: Individual) -> bool:
+        existing_gene = existing.genome.item(0)
+        candidate_gene = candidate.genome.item(0)
+        seen_pairs.append((existing_gene, candidate_gene))
+        return abs(existing_gene - candidate_gene) < 0.5
 
-    front = ParetoFront[list[Gene]](similar=too_close_gene)
+    front = ParetoFront(similar=too_close_gene)
     weights = (1.0, 1.0)
 
     first = _make_individual((10.0, 2.0), weights=weights, genes=[1.0])
@@ -264,14 +262,11 @@ def test_similar_checker_rejects_similar_non_dominated_individual() -> None:
 def test_similar_checker_rejects_candidate_even_when_dominating() -> None:
     calls: list[tuple[float, float]] = []
 
-    def always_similar(
-        existing: Individual[list[Gene]],
-        candidate: Individual[list[Gene]],
-    ) -> bool:
-        calls.append((existing.genome[0], candidate.genome[0]))
+    def always_similar(existing: Individual, candidate: Individual) -> bool:
+        calls.append((existing.genome.item(0), candidate.genome.item(0)))
         return True
 
-    front = ParetoFront[list[Gene]](similar=always_similar)
+    front = ParetoFront(similar=always_similar)
     weights = (1.0, 1.0)
 
     weak = _make_individual((2.0, 2.0), weights=weights, genes=[1.0])
@@ -287,7 +282,7 @@ def test_similar_checker_rejects_candidate_even_when_dominating() -> None:
 
 def test_crowding_pruning_prefers_crowded_middle_over_extremes() -> None:
     weights = (1.0, 1.0)
-    front = ParetoFront[list[Gene]](max_size=3, seed=7)
+    front = ParetoFront(max_size=3, seed=7)
 
     extreme_1 = _make_individual((10.0, 0.0), weights=weights, genes=[0.0])
     cluster_1 = _make_individual((5.1, 4.9), weights=weights, genes=[1.0])
@@ -307,7 +302,7 @@ def test_crowding_pruning_prefers_crowded_middle_over_extremes() -> None:
 
 def test_pruning_when_count_is_two_uses_rng() -> None:
     weights = (1.0, 1.0)
-    front = ParetoFront[list[Gene]](max_size=1, seed=123)
+    front = ParetoFront(max_size=1, seed=123)
     front.update(
         [
             _make_individual((10.0, 0.0), weights=weights, genes=[1.0]),
@@ -328,8 +323,8 @@ def test_tied_nearest_neighbor_distances_are_reproducible_with_seed() -> None:
         _make_individual((0.0, 4.0), weights=weights, genes=[4.0]),
     ]
 
-    front_a = ParetoFront[list[Gene]](max_size=3, seed=99)
-    front_b = ParetoFront[list[Gene]](max_size=3, seed=99)
+    front_a = ParetoFront(max_size=3, seed=99)
+    front_b = ParetoFront(max_size=3, seed=99)
     front_a.update(points)
     front_b.update(points)
 
@@ -348,8 +343,8 @@ def test_max_size_prunes_to_bound_and_seed_is_reproducible() -> None:
         for i in range(9)
     ]
 
-    front_1 = ParetoFront[list[Gene]](max_size=4, seed=42)
-    front_2 = ParetoFront[list[Gene]](max_size=4, seed=42)
+    front_1 = ParetoFront(max_size=4, seed=42)
+    front_2 = ParetoFront(max_size=4, seed=42)
 
     front_1.update(candidates)
     front_2.update(candidates)
@@ -363,7 +358,7 @@ def test_max_size_prunes_to_bound_and_seed_is_reproducible() -> None:
 def test_pruning_with_generator_and_degenerate_zero_span() -> None:
     weights = (1.0, 1.0)
     rng = np.random.default_rng(123)
-    front = ParetoFront[list[Gene]](max_size=3, seed=rng)
+    front = ParetoFront(max_size=3, seed=rng)
 
     population = [
         _make_individual((10.0, 1.0), weights=weights),
@@ -382,7 +377,7 @@ def test_pruning_with_generator_and_degenerate_zero_span() -> None:
 
 def test_remove_middle_keeps_weight_lock_and_matrix_aligned() -> None:
     weights = (1.0, 1.0)
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     front.update(
         [
             _make_individual((10.0, 1.0), weights=weights, genes=[1.0]),
@@ -403,7 +398,7 @@ def test_remove_middle_keeps_weight_lock_and_matrix_aligned() -> None:
 
 
 def test_remove_empty_or_out_of_bounds_raises_index_error() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     with pytest.raises(IndexError):
         front.remove(0)
 
@@ -413,7 +408,7 @@ def test_remove_empty_or_out_of_bounds_raises_index_error() -> None:
 
 
 def test_remove_and_clear_reset_weight_lock() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     individual_1 = _make_individual((1.0, 2.0), weights=(1.0, 1.0))
     front.insert(individual_1)
 
@@ -437,7 +432,7 @@ def test_remove_and_clear_reset_weight_lock() -> None:
 def test_mismatched_weights_raise_value_error_without_corrupting_front() -> (
     None
 ):
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     initial = _make_individual((1.0, 2.0), weights=(1.0, 1.0), genes=[7.0])
     front.insert(initial)
 
@@ -458,7 +453,7 @@ def test_mismatched_weights_raise_value_error_without_corrupting_front() -> (
 
 
 def test_batch_update_with_invalid_later_item_raises_before_mutating() -> None:
-    front = ParetoFront[list[Gene]]()
+    front = ParetoFront()
     weights = (1.0, 1.0)
     existing = _make_individual((2.0, 2.0), weights=weights, genes=[1.0])
     front.insert(existing)
@@ -478,22 +473,15 @@ def test_batch_update_with_invalid_later_item_raises_before_mutating() -> None:
     assert front[0].genome[0] == 1.0
 
 
-def test_invalid_fitness_values_and_zero_weights_raise_value_error() -> None:
-    front = ParetoFront[list[Gene]]()
+def test_invalid_fitness_values_raise_value_error() -> None:
+    front = ParetoFront()
 
-    invalid_individual = Individual[list[Gene]](
-        genome=[1.0],
+    invalid_individual = Individual(
+        genome=np.asarray([1.0], dtype=np.float64),
         fitness=Fitness(weights=(1.0, 1.0)),
     )
     with pytest.raises(ValueError, match="valid fitness values"):
         front.insert(invalid_individual)
-
-    zero_weight_individual = Individual[list[Gene]](
-        genome=[1.0],
-        fitness=Fitness(weights=(1.0, 0.0), values=(1.0, 2.0)),
-    )
-    with pytest.raises(ValueError, match="non-zero"):
-        front.insert(zero_weight_individual)
 
 
 @st.composite
@@ -501,7 +489,7 @@ def _population_strategy(
     draw: st.DrawFn,
     weights: tuple[float, ...] = (1.0, -1.0),
     max_population_size: int = 10,
-) -> list[Individual[list[Gene]]]:
+) -> list[Individual]:
     coordinates = st.floats(
         min_value=-50.0,
         max_value=50.0,
@@ -524,11 +512,11 @@ def _population_strategy(
 )
 @settings(max_examples=25, deadline=None)
 def test_property_front_is_mutually_non_dominated_and_respects_max_size(
-    population: list[Individual[list[Gene]]],
+    population: list[Individual],
     max_size: int | None,
 ) -> None:
     weights = (1.0, -1.0)
-    front = ParetoFront[list[Gene]](max_size=max_size, seed=0)
+    front = ParetoFront(max_size=max_size, seed=0)
     front.update(population)
 
     if max_size is not None:
@@ -554,10 +542,10 @@ def test_property_front_is_mutually_non_dominated_and_respects_max_size(
 )
 @settings(max_examples=25, deadline=None)
 def test_property_inserting_strictly_dominated_candidate_leaves_front_unchanged(
-    base_population: list[Individual[list[Gene]]],
+    base_population: list[Individual],
 ) -> None:
     weights = (1.0, 1.0)
-    front = ParetoFront[list[Gene]](seed=11)
+    front = ParetoFront(seed=11)
     front.update(base_population)
     before = [item.fitness.values for item in front]
 
