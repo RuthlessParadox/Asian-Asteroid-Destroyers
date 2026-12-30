@@ -99,6 +99,10 @@ class PopulationBatch:
         population_size = len(individuals)
 
         first_genome = np.asarray(individuals[0].genome, dtype=np.float64)
+        if first_genome.ndim != 1:
+            raise ValueError(
+                f"Individual 0 genome shape {first_genome.shape} != 1D."
+            )
         genome_length = first_genome.shape[0]
 
         genomes = np.empty((population_size, genome_length), dtype=np.float64)
