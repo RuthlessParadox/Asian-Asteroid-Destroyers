@@ -188,13 +188,14 @@ def _extract_minimization_objectives(
             "All individuals in batch must have valid fitness values."
         )
 
-    weights_tuple = batch.weights
-    if len(weights_tuple) != expected_objectives:
+    objective_count = batch.objective_count
+    if objective_count != expected_objectives:
         raise ValueError(
             f"Expected {expected_objectives} objectives, "
-            + f"got {len(weights_tuple)}."
+            + f"got {objective_count}."
         )
 
+    weights_tuple = batch.weights
     if cached_min_sign is None or cached_weights != weights_tuple:
         weights_array = np.asarray(weights_tuple, dtype=np.float64)
         min_sign = np.where(weights_array > 0.0, -1.0, 1.0)
