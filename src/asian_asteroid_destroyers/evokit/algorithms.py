@@ -14,8 +14,10 @@ from .seeding import derive_generation_seed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
+    from types import TracebackType
 
     import numpy.typing as npt
+    from typing_extensions import Self
 
     from .history_logger import HistoryLogger
     from .individual import Individual
@@ -30,6 +32,27 @@ PoolRefreshHook = Callable[
     [int, PopulationBatch, HallOfFame | None],
     tuple[int, bool],
 ]
+
+
+class TaskPool(Protocol):
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+        /,
+    ) -> bool | None: ...
+
+    def map(
+        self,
+        f: Callable[[EvaluationTask], tuple[float, ...]],
+        iterable: list[EvaluationTask],
+    ) -> Iterable[tuple[float, ...]]: ...
+
+
+PoolFactory = Callable[[int | None], TaskPool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +89,7 @@ class EvolutionAlgorithm(Protocol):
         seed: int | np.random.Generator | None = None,
         master_seed: int | None = None,
         workers: int | None = None,
+        pool_factory: PoolFactory | None = None,
         re_evaluate_interval: int | None = None,
         initial_pool_epoch: int = 0,
         refresh_pool_epoch: PoolRefreshHook | None = None,
@@ -91,6 +115,7 @@ def run_nsga_evolution(
     seed: int | np.random.Generator | None = None,
     master_seed: int | None = None,
     workers: int | None = None,
+    pool_factory: PoolFactory | None = None,
     re_evaluate_interval: int | None = None,
     initial_pool_epoch: int = 0,
     refresh_pool_epoch: PoolRefreshHook | None = None,
@@ -134,8 +159,11 @@ def run_nsga_evolution(
         population = PopulationBatch.from_individuals(initial_individuals)
 
     current_pool_epoch = initial_pool_epoch
+    resolved_pool_factory = (
+        pool_factory if pool_factory is not None else _create_process_pool
+    )
 
-    with _create_process_pool(workers) as executor:
+    with resolved_pool_factory(workers) as executor:
         if start_generation == 1:
             _evaluate_batch(
                 pool=executor,
@@ -329,7 +357,7 @@ def _validate_parameters(
         )
 
 
-def _create_process_pool(workers: int | None) -> ProcessPool:
+def _create_process_pool(workers: int | None) -> TaskPool:
     if workers is not None:
         if workers <= 0:
             raise ValueError(
@@ -356,7 +384,7 @@ def _make_evaluation_task(
 
 
 def _evaluate_batch(
-    pool: ProcessPool,
+    pool: TaskPool,
     evaluate_function: FitnessEvaluator,
     batch: PopulationBatch,
     generation_seed: int,
@@ -378,14 +406,7 @@ def _evaluate_batch(
         )
         for row_index in invalid_indices.tolist()  # pyright: ignore[reportAny]
     ]
-    typed_map: Callable[
-        [
-            Callable[[EvaluationTask], tuple[float, ...]],
-            list[EvaluationTask],
-        ],
-        Iterable[tuple[float, ...]],
-    ] = pool.map
-    fitnesses = list(typed_map(evaluate_function, tasks))
+    fitnesses = list(pool.map(evaluate_function, tasks))
 
     for (
         row_index,  # pyright: ignore[reportAny]

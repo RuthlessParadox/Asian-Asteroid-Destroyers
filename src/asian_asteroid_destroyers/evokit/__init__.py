@@ -1,7 +1,9 @@
 from .algorithms import (
     CheckpointCallback as CheckpointCallback,
     EvolutionAlgorithm as EvolutionAlgorithm,
+    PoolFactory as PoolFactory,
     PoolRefreshHook as PoolRefreshHook,
+    TaskPool as TaskPool,
     TrainingResult as TrainingResult,
     run_nsga_evolution as run_nsga_evolution,
 )
@@ -76,6 +78,7 @@ __all__ = [
     "Logbook",
     "MapMethod",
     "ParetoFront",
+    "PoolFactory",
     "PoolRefreshHook",
     "PopulationBatch",
     "PopulationGenerator",
@@ -87,6 +90,7 @@ __all__ = [
     "StatRow",
     "StatScalar",
     "Statistics",
+    "TaskPool",
     "TimeSaver",
     "Timer",
     "Toolbox",
