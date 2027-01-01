@@ -79,7 +79,7 @@ class Toolbox:
 
     def __init__(self) -> None:
         self.clone = _clone_individual
-        self.map = map  # type: ignore[assignment]
+        self.map = map
         self.individual = _unregistered_stub("individual")
         self.population = _unregistered_stub("population")
         self.evaluate = _unregistered_stub("evaluate")
