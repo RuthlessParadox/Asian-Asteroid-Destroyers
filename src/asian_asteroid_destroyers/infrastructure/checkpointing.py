@@ -51,6 +51,14 @@ def _validate_pool_epoch(pool_epoch: int) -> int:
     return pool_epoch
 
 
+def _validate_save_interval(save_interval: int) -> int:
+    if isinstance(save_interval, bool) or save_interval <= 0:
+        raise ValueError(
+            f"'save_interval' must be a positive int, got {save_interval!r}."
+        )
+    return save_interval
+
+
 def _save_recorders_to_directory(
     directory: Path,
     state: TrainingResult,
@@ -203,17 +211,18 @@ def make_checkpoint_saver(
     master_seed: int,
     save_interval: int = 10,
 ) -> Callable[[int, TrainingResult, int], None]:
+    validated_interval = _validate_save_interval(save_interval)
     path = Path(output_directory)
     path.mkdir(parents=True, exist_ok=True)
     algorithm_path = f"{algorithm.__module__}.{algorithm.__name__}"
-    milestone_interval = save_interval * 10
+    milestone_interval = validated_interval * 10
 
     def saver_callback(
         generation: int,
         current_state: TrainingResult,
         pool_epoch: int,
     ) -> None:
-        if generation % save_interval == 0:
+        if generation % validated_interval == 0:
             validated_epoch = _validate_pool_epoch(pool_epoch)
             print(
                 f"Saving periodic checkpoint for generation {generation} "
@@ -245,7 +254,7 @@ def make_checkpoint_saver(
             prune_periodic_checkpoints(
                 path,
                 current_generation=generation,
-                save_interval=save_interval,
+                save_interval=validated_interval,
                 milestone_interval=milestone_interval,
             )
 
