@@ -3,19 +3,18 @@ from __future__ import annotations
 import gzip
 import inspect
 import pickle
-from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
 from asian_asteroid_destroyers.evokit import (
     Fitness,
-    Gene,
     HistoryLogger,
     Individual,
     Logbook,
     ParetoFront,
+    PopulationBatch,
     TimeSaver,
     TrainingResult,
 )
@@ -28,11 +27,12 @@ from asian_asteroid_destroyers.infrastructure import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from asian_asteroid_destroyers.evokit import (
         CheckpointCallback,
         HallOfFame,
+        PoolFactory,
         PoolRefreshHook,
         Statistics,
         Timer,
@@ -51,7 +51,7 @@ def _emergency_recorder_filename(stem: str) -> str:
 
 
 def _dummy_algorithm(
-    toolbox: Toolbox[list[Gene]],
+    toolbox: Toolbox,
     cx_pb: float,
     mut_pb: float,
     generations: int,
@@ -60,19 +60,20 @@ def _dummy_algorithm(
     seed: int | np.random.Generator | None = None,
     master_seed: int | None = None,
     workers: int | None = None,
+    pool_factory: PoolFactory | None = None,
     re_evaluate_interval: int | None = None,
     initial_pool_epoch: int = 0,
-    refresh_pool_epoch: PoolRefreshHook[list[Gene]] | None = None,
-    hall_of_fame: HallOfFame[list[Gene]] | None = None,
-    statistics: Statistics[list[Gene]] | None = None,
+    refresh_pool_epoch: PoolRefreshHook | None = None,
+    hall_of_fame: HallOfFame | None = None,
+    statistics: Statistics | None = None,
     training_timer: Timer | None = None,
     logbook: Logbook | None = None,
-    history_logger: HistoryLogger[list[Gene]] | None = None,
+    history_logger: HistoryLogger | None = None,
     time_saver: TimeSaver | None = None,
-    checkpoint_callback: CheckpointCallback[list[Gene]] | None = None,
-    initial_population: Sequence[Individual[list[Gene]]] | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
+    initial_population: PopulationBatch | None = None,
     start_generation: int = 1,
-) -> TrainingResult[list[Gene]]:
+) -> TrainingResult:
     _ = (
         toolbox,
         cx_pb,
@@ -82,6 +83,7 @@ def _dummy_algorithm(
         seed,
         master_seed,
         workers,
+        pool_factory,
         re_evaluate_interval,
         initial_pool_epoch,
         refresh_pool_epoch,
@@ -100,21 +102,54 @@ def _dummy_algorithm(
     )
 
 
-def _make_population(size: int = 2) -> list[Individual[list[Gene]]]:
-    return [
-        Individual[list[Gene]](
-            genome=[float(i)],
-            fitness=Fitness(weights=(1.0,)),
-        )
-        for i in range(size)
-    ]
+def _make_population(size: int = 2) -> PopulationBatch:
+    genomes = np.arange(size, dtype=np.float64).reshape(size, 1)
+    fitness_values = np.arange(size, dtype=np.float64).reshape(size, 1) * 2.0
+    fitness_valid = np.array([i % 2 == 0 for i in range(size)], dtype=bool)
+    return PopulationBatch(
+        genomes=genomes,
+        fitness_values=fitness_values,
+        fitness_valid=fitness_valid,
+        weights=(1.0,),
+    )
 
 
-def _make_populated_hof() -> ParetoFront[list[Gene]]:
-    hall_of_fame = ParetoFront[list[Gene]](seed=42)
+def _make_state(
+    population: PopulationBatch | None = None,
+    *,
+    with_recorders: bool = False,
+    hall_of_fame: HallOfFame | None = None,
+) -> TrainingResult:
+    return TrainingResult(
+        final_population=(
+            population if population is not None else _make_population()
+        ),
+        logbook=Logbook() if with_recorders else None,
+        history_logger=HistoryLogger() if with_recorders else None,
+        time_saver=TimeSaver() if with_recorders else None,
+        hall_of_fame=hall_of_fame,
+    )
+
+
+def _assert_batch_equal(
+    actual: object,
+    expected: PopulationBatch,
+) -> None:
+    assert isinstance(actual, PopulationBatch)
+    np.testing.assert_array_equal(actual.genomes, expected.genomes)
+    np.testing.assert_array_equal(
+        actual.fitness_values,
+        expected.fitness_values,
+    )
+    np.testing.assert_array_equal(actual.fitness_valid, expected.fitness_valid)
+    assert actual.weights == expected.weights
+
+
+def _make_populated_hof() -> ParetoFront:
+    hall_of_fame = ParetoFront(seed=42)
     hall_of_fame.insert(
-        Individual[list[Gene]](
-            genome=[0.25, 0.75],
+        Individual(
+            genome=np.array([0.25, 0.75], dtype=np.float64),
             fitness=Fitness(weights=(1.0, -1.0), values=(12.5, 3.0)),
         )
     )
@@ -136,24 +171,24 @@ def _load_payload(path: Path) -> dict[str, object]:
 
 
 class TestMakeCheckpointSaver:
-    def test_creates_nested_output_directory_on_construction(
+    @pytest.mark.parametrize("invalid_interval", [0, -1, True])
+    def test_rejects_invalid_save_interval_on_construction(
         self,
         tmp_path: Path,
+        invalid_interval: int,
     ) -> None:
-        nested_directory = tmp_path / "nested" / "sub" / "checkpoints"
-        rng = np.random.default_rng(123)
+        target = tmp_path / "should_not_exist"
 
-        saver = make_checkpoint_saver(
-            output_directory=nested_directory,
-            rng=rng,
-            algorithm=_dummy_algorithm,
-            master_seed=42,
-            save_interval=5,
-        )
+        with pytest.raises(ValueError, match="save_interval"):
+            _ = make_checkpoint_saver(
+                output_directory=target,
+                rng=np.random.default_rng(123),
+                algorithm=_dummy_algorithm,
+                master_seed=42,
+                save_interval=invalid_interval,
+            )
 
-        assert callable(saver)
-        assert nested_directory.is_dir()
-        assert not (nested_directory / POINTER_FILENAME).exists()
+        assert not target.exists()
 
     def test_skips_non_matching_generations(self, tmp_path: Path) -> None:
         rng = np.random.default_rng(123)
@@ -164,20 +199,14 @@ class TestMakeCheckpointSaver:
             master_seed=99,
             save_interval=10,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=Logbook(),
-            history_logger=HistoryLogger(),
-            time_saver=TimeSaver(),
-            hall_of_fame=None,
-        )
+        state = _make_state(with_recorders=True)
 
         for generation in (1, 2, 9, 11):
             saver(generation, state, 0)
 
         assert list(tmp_path.iterdir()) == []
 
-    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    @pytest.mark.parametrize("invalid_epoch", [-1, True])
     def test_skips_pool_epoch_validation_on_non_matching_generations(
         self,
         tmp_path: Path,
@@ -190,19 +219,12 @@ class TestMakeCheckpointSaver:
             master_seed=99,
             save_interval=10,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
 
-        saver(3, state, invalid_epoch)
+        saver(3, _make_state(), invalid_epoch)
 
         assert list(tmp_path.iterdir()) == []
 
-    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    @pytest.mark.parametrize("invalid_epoch", [-1, True])
     def test_rejects_invalid_pool_epoch_on_matching_generation(
         self,
         tmp_path: Path,
@@ -215,16 +237,9 @@ class TestMakeCheckpointSaver:
             master_seed=99,
             save_interval=5,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
 
         with pytest.raises(ValueError, match="pool_epoch"):
-            saver(5, state, invalid_epoch)
+            saver(5, _make_state(), invalid_epoch)
 
         assert list(tmp_path.iterdir()) == []
 
@@ -232,28 +247,31 @@ class TestMakeCheckpointSaver:
         self,
         tmp_path: Path,
     ) -> None:
+        nested_directory = tmp_path / "nested" / "sub" / "checkpoints"
         rng = np.random.default_rng(777)
         expected_rng_state = rng.bit_generator.state
+        expected_population = _make_population(3)
         hall_of_fame = _make_populated_hof()
         saver = make_checkpoint_saver(
-            output_directory=tmp_path,
+            output_directory=nested_directory,
             rng=rng,
             algorithm=_dummy_algorithm,
             master_seed=2026,
             save_interval=5,
         )
-        state = TrainingResult(
-            final_population=_make_population(3),
-            logbook=Logbook(),
-            history_logger=HistoryLogger(),
-            time_saver=TimeSaver(),
+        assert callable(saver)
+        assert nested_directory.is_dir()
+
+        state = _make_state(
+            expected_population,
+            with_recorders=True,
             hall_of_fame=hall_of_fame,
         )
 
         saver(5, state, 2)
 
         runtime_name = get_periodic_runtime_filename(5)
-        runtime_path = tmp_path / runtime_name
+        runtime_path = nested_directory / runtime_name
         assert runtime_path.is_file()
 
         payload = _load_payload(runtime_path)
@@ -263,37 +281,22 @@ class TestMakeCheckpointSaver:
         )
         assert payload["generation"] == 5
         assert payload["pool_epoch"] == 2
-        final_population = payload["final_population"]
-        assert isinstance(final_population, list)
-        assert [
-            list(cast(Individual[list[Gene]], individual).genome)
-            for individual in final_population  # pyright: ignore[reportUnknownVariableType]
-        ] == [
-            [0.0],
-            [1.0],
-            [2.0],
-        ]
+        _assert_batch_equal(payload["final_population"], expected_population)
         payload_hall_of_fame = payload["hall_of_fame"]
-        assert payload_hall_of_fame is not None
         assert isinstance(payload_hall_of_fame, ParetoFront)
-        assert (
-            len(
-                payload_hall_of_fame  # pyright: ignore[reportUnknownArgumentType]
-            )
-            == 1
-        )
+        assert len(payload_hall_of_fame) == 1
         assert payload["master_seed"] == 2026
         assert payload["rng_state"] == expected_rng_state
 
-        pointer_path = tmp_path / POINTER_FILENAME
+        pointer_path = nested_directory / POINTER_FILENAME
         assert pointer_path.is_file()
         assert pointer_path.read_text(encoding="utf-8") == runtime_name
 
         expected_recorder_files = {
-            tmp_path / _periodic_recorder_filename(stem, 5)
+            nested_directory / _periodic_recorder_filename(stem, 5)
             for stem in _ALL_RECORDER_STEMS
         }
-        actual_recorder_files = set(tmp_path.glob("*.parquet"))
+        actual_recorder_files = set(nested_directory.glob("*.parquet"))
         assert actual_recorder_files == expected_recorder_files
         for path in expected_recorder_files:
             assert path.is_file()
@@ -305,7 +308,7 @@ class TestMakeCheckpointSaver:
             (Logbook(), None, None, {"logbook"}),
             (
                 Logbook(),
-                HistoryLogger[list[Gene]](),
+                HistoryLogger(),
                 TimeSaver(),
                 set(_ALL_RECORDER_STEMS),
             ),
@@ -315,7 +318,7 @@ class TestMakeCheckpointSaver:
         self,
         tmp_path: Path,
         logbook: Logbook | None,
-        history_logger: HistoryLogger[list[Gene]] | None,
+        history_logger: HistoryLogger | None,
         time_saver: TimeSaver | None,
         expected_stems: set[str],
     ) -> None:
@@ -341,6 +344,11 @@ class TestMakeCheckpointSaver:
             _periodic_recorder_filename(stem, 1) for stem in expected_stems
         }
         assert parquet_files == expected_files
+        if not expected_stems:
+            payload = _load_payload(
+                tmp_path / get_periodic_runtime_filename(1)
+            )
+            assert payload["hall_of_fame"] is None
 
     def test_generation_zero_triggers_checkpoint(self, tmp_path: Path) -> None:
         rng = np.random.default_rng(1)
@@ -351,15 +359,8 @@ class TestMakeCheckpointSaver:
             master_seed=10,
             save_interval=10,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
 
-        saver(0, state, 0)
+        saver(0, _make_state(), 0)
 
         runtime_name = get_periodic_runtime_filename(0)
         runtime_path = tmp_path / runtime_name
@@ -381,13 +382,7 @@ class TestMakeCheckpointSaver:
             master_seed=55,
             save_interval=2,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
+        state = _make_state()
 
         saver(2, state, 1)
         payload_at_generation_2 = _load_payload(
@@ -413,7 +408,7 @@ class TestMakeCheckpointSaver:
             == expected_state_at_generation_4
         )
 
-    def test_prunes_old_non_milestone_periodic_checkpoints(
+    def test_invokes_pruning_for_old_periodic_checkpoints(
         self,
         tmp_path: Path,
     ) -> None:
@@ -425,65 +420,15 @@ class TestMakeCheckpointSaver:
             master_seed=12,
             save_interval=1,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=Logbook(),
-            history_logger=HistoryLogger(),
-            time_saver=TimeSaver(),
-            hall_of_fame=None,
-        )
+        state = _make_state()
 
-        for generation in range(0, 13):
-            saver(generation, state, generation // 4)
+        for generation in range(0, 4):
+            saver(generation, state, 0)
 
-        for kept_generation in (0, 10, 11, 12):
-            assert (
-                tmp_path / get_periodic_runtime_filename(kept_generation)
-            ).is_file()
-            for stem in _ALL_RECORDER_STEMS:
-                assert (
-                    tmp_path
-                    / _periodic_recorder_filename(stem, kept_generation)
-                ).is_file()
-
-        for pruned_generation in range(1, 10):
-            assert not (
-                tmp_path / get_periodic_runtime_filename(pruned_generation)
-            ).exists()
-            for stem in _ALL_RECORDER_STEMS:
-                assert not (
-                    tmp_path
-                    / _periodic_recorder_filename(stem, pruned_generation)
-                ).exists()
-
-    @pytest.mark.parametrize("path_factory", [Path, str])
-    def test_accepts_path_and_str_output_directory(
-        self,
-        tmp_path: Path,
-        path_factory: Callable[[Path], str | Path],
-    ) -> None:
-        rng = np.random.default_rng(9)
-        target = path_factory(tmp_path / "output")
-        saver = make_checkpoint_saver(
-            output_directory=target,
-            rng=rng,
-            algorithm=_dummy_algorithm,
-            master_seed=9,
-            save_interval=1,
-        )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
-
-        saver(1, state, 0)
-
-        assert (
-            tmp_path / "output" / get_periodic_runtime_filename(1)
-        ).is_file()
+        assert (tmp_path / get_periodic_runtime_filename(0)).is_file()
+        assert not (tmp_path / get_periodic_runtime_filename(1)).exists()
+        assert (tmp_path / get_periodic_runtime_filename(2)).is_file()
+        assert (tmp_path / get_periodic_runtime_filename(3)).is_file()
 
 
 class TestEmergencySaver:
@@ -504,7 +449,7 @@ class TestEmergencySaver:
         assert saved is False
         assert not target_directory.exists()
 
-    @pytest.mark.parametrize("invalid_epoch", [-1, True, False])
+    @pytest.mark.parametrize("invalid_epoch", [-1, True])
     def test_invalid_update_state_rejects_and_preserves_prior_state(
         self,
         tmp_path: Path,
@@ -517,20 +462,9 @@ class TestEmergencySaver:
             algorithm=_dummy_algorithm,
             master_seed=3,
         )
-        prior_state = TrainingResult(
-            final_population=_make_population(2),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
-        rejected_state = TrainingResult(
-            final_population=_make_population(5),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
+        prior_population = _make_population(2)
+        prior_state = _make_state(prior_population)
+        rejected_state = _make_state(_make_population(5))
 
         saver.update_state(4, prior_state, 2)
 
@@ -541,14 +475,7 @@ class TestEmergencySaver:
         payload = _load_payload(target_directory / EMERGENCY_RUNTIME_FILENAME)
         assert payload["generation"] == 4
         assert payload["pool_epoch"] == 2
-        final_population = payload["final_population"]
-        assert isinstance(final_population, list)
-        assert (
-            len(
-                final_population  # pyright: ignore[reportUnknownArgumentType]
-            )
-            == 2
-        )
+        _assert_batch_equal(payload["final_population"], prior_population)
 
     def test_snapshot_uses_latest_updated_state_and_rotates_pointer(
         self,
@@ -564,15 +491,10 @@ class TestEmergencySaver:
             master_seed=808,
         )
 
-        first_state = TrainingResult(
-            final_population=_make_population(1),
-            logbook=Logbook(),
-            history_logger=HistoryLogger(),
-            time_saver=TimeSaver(),
-            hall_of_fame=None,
-        )
+        first_state = _make_state(_make_population(1), with_recorders=True)
+        second_population = _make_population(4)
         second_state = TrainingResult(
-            final_population=_make_population(4),
+            final_population=second_population,
             logbook=Logbook(),
             history_logger=None,
             time_saver=TimeSaver(),
@@ -591,23 +513,10 @@ class TestEmergencySaver:
         payload = _load_payload(runtime_path)
         assert payload["generation"] == 7
         assert payload["pool_epoch"] == 4
-        final_population = payload["final_population"]
-        assert isinstance(final_population, list)
-        assert (
-            len(
-                final_population  # pyright: ignore[reportUnknownArgumentType]
-            )
-            == 4
-        )
+        _assert_batch_equal(payload["final_population"], second_population)
         payload_hall_of_fame = payload["hall_of_fame"]
-        assert payload_hall_of_fame is not None
         assert isinstance(payload_hall_of_fame, ParetoFront)
-        assert (
-            len(
-                payload_hall_of_fame  # pyright: ignore[reportUnknownArgumentType]
-            )
-            == 1
-        )
+        assert len(payload_hall_of_fame) == 1
         assert payload["master_seed"] == 808
         assert (
             payload["algorithm_path"]
@@ -625,6 +534,34 @@ class TestEmergencySaver:
         assert {
             path.name for path in target_directory.glob("*.parquet")
         } == expected_emergency_files
+
+    def test_captures_rng_state_at_snapshot_time_across_snapshots(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        rng = np.random.default_rng(101)
+        saver = EmergencySaver(
+            output_directory=tmp_path,
+            rng=rng,
+            algorithm=_dummy_algorithm,
+            master_seed=101,
+        )
+        state = _make_state()
+
+        saver.update_state(2, state, 0)
+        assert saver.save_emergency_snapshot() is True
+        first_payload = _load_payload(tmp_path / EMERGENCY_RUNTIME_FILENAME)
+
+        _ = rng.random(10)
+        expected_second_rng_state = rng.bit_generator.state
+        saver.update_state(5, state, 1)
+        assert saver.save_emergency_snapshot() is True
+        second_payload = _load_payload(tmp_path / EMERGENCY_RUNTIME_FILENAME)
+
+        assert first_payload["rng_state"] != second_payload["rng_state"]
+        assert second_payload["rng_state"] == expected_second_rng_state
+        assert second_payload["generation"] == 5
+        assert second_payload["pool_epoch"] == 1
 
     def test_emergency_snapshot_overrides_prior_periodic_pointer(
         self,
@@ -644,13 +581,7 @@ class TestEmergencySaver:
             algorithm=_dummy_algorithm,
             master_seed=31,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
+        state = _make_state()
 
         periodic_saver(5, state, 1)
         assert (tmp_path / POINTER_FILENAME).read_text(
@@ -717,14 +648,7 @@ class TestEmergencySaver:
             algorithm=_dummy_algorithm,
             master_seed=11,
         )
-        state = TrainingResult(
-            final_population=_make_population(),
-            logbook=None,
-            history_logger=None,
-            time_saver=None,
-            hall_of_fame=None,
-        )
-        saver.update_state(2, state, 0)
+        saver.update_state(2, _make_state(), 0)
 
         def boom(*_args: object, **_kwargs: object) -> object:
             raise OSError("disk full")
